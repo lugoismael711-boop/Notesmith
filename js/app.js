@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.3.1';
+export const VERSION = '1.3.2';
 
 // ---------- state ----------
 
@@ -468,9 +468,22 @@ function measureLines() {
   $('#blocks').style.setProperty('--b0', Math.round(b0) + 'px');
 }
 
+/**
+ * A text box is as tall as its text. The last one also covers all the empty paper below it,
+ * so writing anywhere there with Apple Pencil (Scribble) lands in the note as text.
+ */
 function autosize(ta) {
   ta.style.height = 'auto';
-  ta.style.height = ta.scrollHeight + 'px';
+  let h = ta.scrollHeight;
+  const all = $$('.tb-ta', blocksEl);
+  if (ta === all[all.length - 1]) {
+    const sc = $('#note-scroll'), lt = lineHeight();
+    const top = ta.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+    const toPageEnd = Math.ceil((sc.clientHeight * 1.25 - top) / lt) * lt;    // down past the bottom of the screen
+    const below = Math.ceil((sc.clientHeight * 0.6) / lt) * lt;              // and always room under the writing
+    h = Math.max(h + below, toPageEnd, lt * 4);
+  }
+  ta.style.height = h + 'px';
 }
 
 let blinkT;
@@ -599,7 +612,8 @@ function gestureBlocked() {
 }
 function showGesture(text) { toast(text, null, null, 900); }
 document.addEventListener('touchstart', (e) => {
-  if (!tap.on) {
+  // a new set of fingers (none were down): start over, whatever happened before
+  if (!tap.on || e.touches.length === e.changedTouches.length) {
     Object.assign(tap, { on: true, t0: performance.now(), max: 0, moved: false, start: new Map(),
       skip: gestureBlocked() || !e.target.closest || !e.target.closest('#note-pane') });
   }

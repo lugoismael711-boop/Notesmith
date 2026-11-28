@@ -174,8 +174,8 @@ body.show-note #note-pane { display: flex; }
 #blocks {
   --b0: 22px;
   margin: 12px calc(-1 * max(var(--pr), env(safe-area-inset-right))) 0 calc(-1 * (var(--pl) + env(safe-area-inset-left)));
-  padding: 0 max(var(--pr), env(safe-area-inset-right)) 45vh calc(var(--pl) + env(safe-area-inset-left));
-  min-height: 60vh;
+  /* no empty space of its own: the last text box covers the paper below (see autosize) */
+  padding: 0 max(var(--pr), env(safe-area-inset-right)) 0 calc(var(--pl) + env(safe-area-inset-left));
 }
 #note-pane[data-lines="ruled"] #blocks, #note-pane[data-lines="grid"] #blocks {
   background-image: repeating-linear-gradient(to bottom,

@@ -41,6 +41,13 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
 
   console.log('Text and lists');
   await page.click('#new-note');
+  // the empty paper is part of the text box, so Scribble works anywhere on the page
+  const writable = await page.evaluate(() => {
+    const sc = document.querySelector('#note-scroll').getBoundingClientRect();
+    const pts = [0.45, 0.7, 0.9].map((f) => document.elementFromPoint(sc.left + sc.width * 0.6, sc.top + sc.height * f));
+    return pts.every((e) => e && e.classList.contains('tb-ta'));
+  });
+  ok(writable, 'empty paper anywhere down the page is writable');
   ok((await page.getAttribute('#note-title', 'inputmode')) === 'none' && (await page.getAttribute('.tb-ta', 'inputmode')) === 'none',
     'iPad: the keyboard does not come up by itself');
   await page.fill('#note-title', 'Site walk — Level 4');
