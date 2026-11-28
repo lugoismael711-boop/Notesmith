@@ -9,12 +9,15 @@ It's a free web app that you install to the Home Screen. There's no account, no 
 - **A classic notebook.** Each note is a lined page with a red margin line (and punched holes on iPad). Photos are taped in, and the list of notes is the notebook's cover.
 - **Fonts and colors.** Tap **Aa Style** in a note to choose:
   - **Font:** Noteworthy, Bradley Hand, Marker Felt, Chalkboard, American Typewriter, Georgia or Helvetica. All are built into iPhone and iPad, so nothing downloads.
-  - **Size:** small, medium or large.
+  - **Font size:** 12 to 48 pt (A− / A+ or pick one).
   - **Ink color:** navy, blue, black, red, green, purple or brown.
   - **Paper:** classic cream, white, legal pad yellow, engineer green or pale blue.
   - **Lines:** ruled, grid, dots or plain.
 
   New notes start with the last look you picked. Change the cover color in the list's ⋯ menu.
+- **Pencil first.** On iPad the on-screen keyboard never comes up by itself; write with Apple Pencil, or tap **⌨** when you want the keyboard. (iPhone has no Pencil, so it keeps its keyboard.)
+- **Finger taps:** tap with **two fingers to undo**, **three fingers to redo**, in a note and on the handwriting pad.
+- **Hide the notes list** on iPad with the sidebar button at the top left of a note, so the page fills the screen.
 - **Type, or write with Apple Pencil.** The text area works with iPad **Scribble**, so writing with the Pencil becomes typed text as you go. Turn it on in **Settings › Apple Pencil › Scribble**. The on-screen keyboard stays down once a Pencil has been used; **⌨** brings it up.
 - **Lists.** Use **• List** and **1. List**, with **⇥** to indent and **⇤** to outdent (up to 8 levels deep). **↵** starts the next item, and ↵ on an empty item moves out one level. Bullets go • – › by level, and numbers go 1. a. i.
 - **Handwriting kept as ink.** Tap **✍︎ Write**, write big on the ruled pad, then **✓ Place**. The ink is shown small (S, M or L) in the note.

@@ -130,7 +130,7 @@ export function createPad() {
   const g = canvas.getContext('2d');
   let L = 64, penPx = 3.5, strokes = [], cur = null, fingerScroll = null;
   let color = COLORS[0], size = 'm', t0 = 0, tBase = 0, resolve = null, nextT = null, drawQueued = false;
-  let cw = 0, ch = 0, minLines = 0;
+  let cw = 0, ch = 0, minLines = 0, redoStack = [];
 
   // pad controls
   const colorBox = $('#pad-colors');
@@ -220,7 +220,11 @@ export function createPad() {
 
   canvas.addEventListener('pointerdown', (e) => {
     unselect();
-    if (cur) return;
+    if (cur) {
+      // a second finger: this is a gesture (two-finger tap to undo), not drawing
+      if (e.pointerType === 'touch' && cur.touch) { cur = null; requestDraw(); }
+      return;
+    }
     if (e.pointerType === 'touch' && fingersScroll()) {
       e.preventDefault();
       fingerScroll = { id: e.pointerId, x: e.clientX, y: e.clientY, top: scroller.scrollTop, left: scroller.scrollLeft };
@@ -230,7 +234,7 @@ export function createPad() {
     e.preventDefault();
     clearTimeout(nextT);
     try { canvas.setPointerCapture(e.pointerId); } catch {}
-    cur = { id: e.pointerId, pts: [pt(e)] };
+    cur = { id: e.pointerId, pts: [pt(e)], touch: e.pointerType === 'touch' };
     requestDraw();
   });
 
@@ -252,6 +256,7 @@ export function createPad() {
     if (!cur || e.pointerId !== cur.id) return;
     if (e.type !== 'pointercancel' || cur.pts.length > 2) {
       strokes.push(simplify(cur.pts, 0.35));
+      redoStack = [];
       // lifted on the last line in view: after a pause, move on to the next line
       const y = cur.pts[cur.pts.length - 1][1];
       const line = Math.floor(y / L);
@@ -284,7 +289,7 @@ export function createPad() {
     const b = e.target.closest('[data-pad]');
     if (!b) return;
     const a = b.dataset.pad;
-    if (a === 'undo') { strokes.pop(); requestDraw(); }
+    if (a === 'undo') padUndo();
     else if (a === 'clear') { strokes = []; minLines = 0; scroller.scrollTop = 0; requestDraw(); }
     else if (a === 'enter') {
       // a fresh line under the writing, scrolled into view
@@ -296,6 +301,19 @@ export function createPad() {
     else if (a === 'cancel') finish(null);
     else if (a === 'done') finish({ strokes, lineHeight: L, color, width: penPx, size });
   });
+
+  function padUndo() {
+    if (!strokes.length) return false;
+    redoStack.push(strokes.pop());
+    requestDraw();
+    return true;
+  }
+  function padRedo() {
+    if (!redoStack.length) return false;
+    strokes.push(redoStack.pop());
+    requestDraw();
+    return true;
+  }
 
   function finish(result) {
     clearTimeout(nextT);
@@ -317,6 +335,7 @@ export function createPad() {
       size = localStorage.getItem('padSize') || 'm';
     } catch {}
     strokes = [];
+    redoStack = [];
     tBase = 0;
     minLines = 0;
     if (block && block.strokes && block.strokes.length) {
@@ -337,5 +356,5 @@ export function createPad() {
     return new Promise((res) => { resolve = res; });
   }
 
-  return { open, close: () => finish(null), get isOpen() { return !sheet.hidden; } };
+  return { open, close: () => finish(null), undo: padUndo, redo: padRedo, get isOpen() { return !sheet.hidden; } };
 }
