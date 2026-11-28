@@ -273,6 +273,18 @@ body.show-note #note-pane { display: flex; }
 #keybar { display: flex; gap: 2px; }
 #keybar button { background: #fffdf6; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.18); }
 #keybar button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+/* Enter: a big key, easy to hit with a finger or the Pencil */
+#bottombar .enter-key, .pad-bar .enter-key {
+  min-width: 170px; height: 50px; padding: 0 20px; font-size: 20px; font-weight: 700;
+  color: var(--accent); background: #fffdf6; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.18), inset 0 0 0 2px var(--accent);
+}
+#bottombar .enter-key:active, .pad-bar .enter-key:active { background: #e8efff; }
+@media (max-width: 599px) {
+  #bottombar .enter-key, .pad-bar .enter-key { min-width: 110px; }
+  .btn-text { display: none; }             /* iPhone: Write, Photo and Style as icons, so Enter fits on screen */
+  .insert button { padding: 0 10px; }
+  #keybar .enter-key { order: -1; }        /* and Enter first among the keys */
+}
 body.pad-open #bottombar { display: none; }
 
 /* ---------- the handwriting pad ---------- */
