@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 
 // ---------- state ----------
 
@@ -135,11 +135,35 @@ function removeType(id) {
   if (id.startsWith(CUSTOM)) setSavedTypes(savedTypes().filter((x) => x !== id.slice(CUSTOM.length)));
 }
 
+// ---------- projects ----------
+// A document can belong to a project (optional). Projects typed in are kept, most recent first.
+
+function savedProjects() {
+  try { return (JSON.parse(localStorage.getItem('projects') || '[]') || []).filter((x) => typeof x === 'string' && x.trim()); } catch { return []; }
+}
+function setSavedProjects(list) { setPref('projects', JSON.stringify([...new Set(list)])); }
+/** Projects to pick from: the kept ones (most recent first), then any a document has. */
+function allProjects() {
+  const list = savedProjects();
+  for (const n of all) if (n.project && !list.includes(n.project)) list.push(n.project);
+  return list;
+}
+/** Keep a project (a name already kept, in any case, is that project). Returns its name. */
+function rememberProject(name) {
+  const p = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!p) return '';
+  const have = allProjects().find((x) => x.toLowerCase() === p.toLowerCase()) || p;
+  setSavedProjects([have, ...savedProjects().filter((x) => x !== have)]);
+  return have;
+}
+const projectInUse = (p) => all.some((n) => n.project === p);
+function forgetProject(p) { setSavedProjects(savedProjects().filter((x) => x !== p)); }
+
 // ---------- the model ----------
 
 function newNote(type = 'note') {
   const t = now();
-  return { id: uid('n'), title: '', type, created: t, updated: t, style: defaultStyle(), blocks: [{ id: uid('b'), type: 'text', text: '' }] };
+  return { id: uid('n'), title: '', type, project: '', created: t, updated: t, style: defaultStyle(), blocks: [{ id: uid('b'), type: 'text', text: '' }] };
 }
 
 /** Text blocks sit between every other block: text, X, text, Y, text. Neighbouring texts are merged. */
@@ -161,10 +185,15 @@ function normalize(blocks) {
 
 const blockById = (id) => cur && cur.blocks.find((b) => b.id === id);
 
+/** The first line of a document's text, if it has any. */
+function autoTitle(n) {
+  const t = n.blocks.find((b) => b.type === 'text' && b.text.trim());
+  return t ? plainLine(t.text.trim().split('\n')[0]).slice(0, 80) : '';
+}
 function noteTitle(n) {
   if (n.title && n.title.trim()) return n.title.trim();
-  const t = n.blocks.find((b) => b.type === 'text' && b.text.trim());
-  if (t) return plainLine(t.text.trim().split('\n')[0]).slice(0, 80);
+  const t = autoTitle(n);
+  if (t) return t;
   if (n.blocks.some((b) => b.type === 'ink')) return 'Handwritten note';
   if (n.blocks.some((b) => b.type === 'photo')) return 'Photo note';
   return typeOf(n).id === 'note' ? 'New note' : typeOf(n).label;   // an empty scratch pad is "Scratch pad"
@@ -187,13 +216,13 @@ function snippet(n) {
 }
 
 function searchText(n) {
-  return [n.title, typeOf(n).label, ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
+  return [n.title, typeOf(n).label, n.project || '', ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
 
 // ---------- saving and undo ----------
 
-function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, created: cur.created, style: cur.style, blocks: cur.blocks }); }
+function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, style: cur.style, blocks: cur.blocks }); }
 
 /** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
 function pushUndo(coalesce = false) {
@@ -210,6 +239,7 @@ function restore(snap) {
   const s = JSON.parse(snap);
   cur.title = s.title;
   cur.type = s.type;
+  cur.project = s.project || '';
   if (s.created) cur.created = s.created;
   cur.style = s.style;
   cur.blocks = s.blocks;
@@ -262,28 +292,57 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 
 const fmtCreated = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
+const SORTS = [
+  { id: 'created', label: 'Date created', menu: 'Date created (newest first)' },
+  { id: 'created-asc', label: 'Oldest first', menu: 'Date created (oldest first)' },
+  { id: 'edited', label: 'Last edited', menu: 'Last edited' },
+  { id: 'title', label: 'Title', menu: 'Title (A–Z)' },
+  { id: 'type', label: 'Type', menu: 'Type' },
+  { id: 'project', label: 'Project', menu: 'Project' },
+];
+const sortMode = () => SORTS.find((x) => x.id === pref('sort', 'created')) || SORTS[0];
+function syncSortLabel() { $('#sort-label').textContent = sortMode().label; }
+
+const newestFirst = (a, b) => (b.created > a.created ? 1 : b.created < a.created ? -1 : 0);
+const typeRank = (n) => { const i = TYPES.findIndex((t) => t.id === typeOf(n).id); return i < 0 ? TYPES.length : i; };
+const SORT_BY = {
+  created: newestFirst,
+  'created-asc': (a, b) => -newestFirst(a, b),
+  edited: (a, b) => (b.updated > a.updated ? 1 : b.updated < a.updated ? -1 : 0),
+  title: (a, b) => noteTitle(a).localeCompare(noteTitle(b), undefined, { numeric: true, sensitivity: 'base' }) || newestFirst(a, b),
+  type: (a, b) => typeRank(a) - typeRank(b) || typeOf(a).label.localeCompare(typeOf(b).label) || newestFirst(a, b),
+  project: (a, b) => (a.project ? 0 : 1) - (b.project ? 0 : 1) ||
+    (a.project || '').localeCompare(b.project || '', undefined, { sensitivity: 'base' }) || newestFirst(a, b),
+};
+const GROUP_BY = { type: (n) => typeOf(n).label, project: (n) => n.project || 'No project' };
+
 function renderList() {
   const q = $('#search').value.trim().toLowerCase();
-  // newest first: by date created (like the pages of a notebook) or by last edit
-  const key = pref('sort', 'created') === 'edited' ? 'updated' : 'created';
-  all.sort((a, b) => (b[key] > a[key] ? 1 : b[key] < a[key] ? -1 : 0));
+  const mode = sortMode().id, group = GROUP_BY[mode];
+  all.sort(SORT_BY[mode]);
   const words = q.split(/\s+/).filter(Boolean);
   const shown = all.filter((n) => !words.length || words.every((w) => searchText(n).includes(w)));
   const ul = $('#note-list');
+  let lastGroup = null;
   ul.innerHTML = shown.map((n) => {
+    let head = '';
+    if (group && group(n) !== lastGroup) { lastGroup = group(n); head = `<li class="group-head">${esc(lastGroup)}</li>`; }
     const p = n.blocks.find((b) => b.type === 'photo');
     const photos = n.blocks.filter((b) => b.type === 'photo').length;
     const st = noteStyle(n), pp = PAPERS[st.paper];
-    return `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"
+    return head + `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"
       style="--card:${pp.bg};--card-rule:${pp.rule};--card-margin:${pp.margin}">
       <span class="ni-text"><span class="ni-top">${typePill(n)}</span>
       <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(st.color)}">${esc(noteTitle(n))}</b>
+      ${n.project ? `<span class="ni-project">${esc(n.project)}</span>` : ''}
       <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}</span>
       <span class="ni-snip">${esc(snippet(n))}</span></span>
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
     </button></li>`;
   }).join('');
   $('#list-empty').hidden = all.length > 0;
+  const count = $('#note-count');
+  count.textContent = !all.length ? '' : shown.length === all.length ? `${all.length} document${all.length === 1 ? '' : 's'}` : `${shown.length} of ${all.length}`;
   if (all.length && !shown.length) ul.innerHTML = `<li class="no-match">No notes match “${esc(q)}”.</li>`;
   for (const img of $$('img[data-media]', ul)) {
     media.load(img.dataset.media).then(ensureThumb).then(() => { img.src = media.thumbUrl(img.dataset.media) || ''; });
@@ -291,12 +350,22 @@ function renderList() {
 }
 
 $('#search').addEventListener('input', renderList);
+$('#sort-btn').addEventListener('click', async (e) => {
+  const m = sortMode().id;
+  const v = await menu(e.currentTarget, [{ note: 'Sort by' }, ...SORTS.map((x) => ({ label: x.menu, value: 'sort:' + x.id, checked: x.id === m }))]);
+  if (!v) return;
+  setPref('sort', v.slice(5));
+  syncSortLabel();
+  renderList();
+  $('#note-list').scrollTop = 0;
+});
 $('#note-list').addEventListener('click', (e) => {
   const b = e.target.closest('.note-item');
   if (b) location.hash = '#/n/' + b.dataset.id;
 });
-async function createNote(type = 'note') {
+async function createNote(type = 'note', info = null) {
   const n = newNote(type);
+  if (info) { n.title = info.title; n.project = info.project; n.created = info.created; }
   all.unshift(n);
   openNote(n.id);                    // open at once: what's written next goes into it
   location.hash = '#/n/' + n.id;
@@ -311,8 +380,8 @@ $('#new-note').addEventListener('click', async (e) => {
     { label: '＋ New type…', value: 'add' },
   ]);
   if (!v) return;
-  if (v === 'add') { const id = await askTypeName(); if (id) createNote(id); }
-  else createNote(v.slice(2));
+  if (v === 'add') { const id = await askTypeName(); if (id) newDocument(id); }
+  else newDocument(v.slice(2));
 });
 
 /** Ask for the name of a new type of document. Returns its id. */
@@ -337,64 +406,134 @@ function renderInfo() {
   const t = typeOf(cur), pill = $('#note-type');
   pill.className = 'type-pill ' + t.cls;
   pill.textContent = t.label;
+  const pr = $('#note-project');
+  pr.textContent = cur.project || '';
+  pr.hidden = !cur.project;
   $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
 }
 
-async function editInfo() {
-  if (!cur) return;
-  const z = (v) => String(v).padStart(2, '0');
-  const local = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; };
-  const chips = (sel) => allTypes().map((t) => `<label class="type-chip"><input type="radio" name="doctype" value="${esc(t.id)}" ${t.id === sel ? 'checked' : ''}><span>${esc(t.label)}</span>` +
-    (t.custom && !typeInUse(t.id) ? `<button type="button" class="chip-x" data-remove="${esc(t.id)}" aria-label="Remove the type ${esc(t.label)}">×</button>` : '') + '</label>').join('');
+const zz = (v) => String(v).padStart(2, '0');
+/** An ISO date as the value of a datetime-local field (local time, to the minute). */
+const localInput = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${zz(d.getMonth() + 1)}-${zz(d.getDate())}T${zz(d.getHours())}:${zz(d.getMinutes())}`; };
+
+/**
+ * The document info form. Title, type and date created are required; the project is optional,
+ * and a project typed here is kept, to be picked next time.
+ * Resolves to { title, type, project, created } or null (cancelled).
+ */
+async function infoForm({ title = '', type = 'note', project = '', created = now(), updated = null, isNew = false }) {
   const im = kbdOn() ? 'text' : 'none';
+  const typeChips = (sel) => allTypes().map((t) => `<label class="type-chip"><input type="radio" name="doctype" value="${esc(t.id)}" ${t.id === sel ? 'checked' : ''}><span>${esc(t.label)}</span>` +
+    (t.custom && !typeInUse(t.id) ? `<button type="button" class="chip-x" data-remove="${esc(t.id)}" aria-label="Remove the type ${esc(t.label)}">×</button>` : '') + '</label>').join('');
+  const projChips = (typed) => {
+    const list = allProjects();
+    if (!list.length) return '<p class="proj-hint">Projects you type here are kept, to pick next time.</p>';
+    const q = typed.trim().toLowerCase();
+    const exact = list.some((x) => x.toLowerCase() === q);
+    const shown = (q && !exact ? list.filter((x) => x.toLowerCase().includes(q)) : list).slice(0, 12);
+    return shown.map((x) => `<span class="proj-chip-wrap"><button type="button" class="proj-chip ${x.toLowerCase() === q ? 'on' : ''}" data-project="${esc(x)}">${esc(x)}</button>` +
+      (projectInUse(x) ? '' : `<button type="button" class="chip-x" data-forget="${esc(x)}" aria-label="Forget the project ${esc(x)}">×</button>`) + '</span>').join('');
+  };
   const r = await dialog({
-    title: 'Document info',
+    title: isNew ? 'New document' : 'Document info',
     cls: 'dlg-wide info-dlg',
-    body: `<label class="lbl" for="info-title">Title</label>
-      <input id="info-title" name="doctitle" class="info-input" value="${esc(cur.title || '')}" placeholder="${esc(noteTitle(cur))}" autocomplete="off" inputmode="${im}">
-      <div class="lbl">Type</div>
-      <div class="type-chips">${chips(typeOf(cur).id)}</div>
+    body: `<label class="lbl" for="info-title">Title <span class="req">Required</span></label>
+      <div class="field"><input id="info-title" name="doctitle" class="info-input" value="${esc(title)}" placeholder="e.g. OAC meeting #12" autocomplete="off" inputmode="${im}">
+        <button type="button" class="clear-x" data-clear="doctitle" aria-label="Clear the title">×</button></div>
+      <p class="field-err" data-err="doctitle" hidden>Add a title. Every document needs one (for the export, too).</p>
+      <div class="lbl">Type <span class="req">Required</span></div>
+      <div class="type-chips">${typeChips(type)}</div>
       <div class="add-type"><input name="newtype" class="info-input" placeholder="Add a type, e.g. Punch list" autocomplete="off" inputmode="${im}">
         <button type="button" class="add-type-btn">＋ Add</button></div>
-      <label class="lbl" for="info-created">Date created</label>
-      <input id="info-created" name="created" type="datetime-local" class="info-input" value="${local(cur.created)}">
-      <p class="info-edited">Last edited ${esc(fmtCreated(cur.updated))}</p>`,
-    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Done', value: 'ok', primary: true }],
+      <label class="lbl" for="info-project">Project <span class="opt">Optional</span></label>
+      <div class="field"><input id="info-project" name="project" class="info-input" value="${esc(project)}" placeholder="Type a project, or pick one below" autocomplete="off" inputmode="${im}">
+        <button type="button" class="clear-x" data-clear="project" aria-label="Clear the project">×</button></div>
+      <div class="project-chips">${projChips(project)}</div>
+      <label class="lbl" for="info-created">Date created <span class="req">Required</span></label>
+      <input id="info-created" name="created" type="datetime-local" class="info-input" value="${localInput(created)}">
+      <p class="field-err" data-err="created" hidden>Pick the date the document was created.</p>
+      ${updated ? `<p class="info-edited">Last edited ${esc(fmtCreated(updated))}</p>` : ''}`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: isNew ? 'Create' : 'Done', value: 'ok', primary: true }],
     onOpen: (d) => {
-      const box = d.querySelector('.type-chips'), add = d.querySelector('input[name="newtype"]');
-      const picked = () => (d.querySelector('input[name="doctype"]:checked') || {}).value || typeOf(cur).id;
-      const doAdd = () => { const id = addType(add.value); if (!id) return; add.value = ''; box.innerHTML = chips(id); };
+      const form = d.querySelector('form'), el = (n) => form.elements.namedItem(n);
+      const tbox = d.querySelector('.type-chips'), pbox = d.querySelector('.project-chips');
+      const add = el('newtype'), proj = el('project');
+      const picked = () => (d.querySelector('input[name="doctype"]:checked') || {}).value || type;
+      const doAdd = () => { const id = addType(add.value); if (!id) return; add.value = ''; tbox.innerHTML = typeChips(id); };
+      const okBtn = () => d.querySelector('button[value="ok"]');
       d.querySelector('.add-type-btn').addEventListener('click', doAdd);
       add.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
-      d.querySelector('#info-title').addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); }
-      });
-      box.addEventListener('click', (e) => {          // × on a type no document uses
+      for (const n of ['doctitle', 'project']) {
+        el(n).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); okBtn().click(); } });
+      }
+      tbox.addEventListener('click', (e) => {          // × on a type no document uses
         const x = e.target.closest('[data-remove]');
         if (!x) return;
         e.preventDefault();
         e.stopPropagation();
-        const keep = picked() === x.dataset.remove ? typeOf(cur).id : picked();
+        const keep = picked() === x.dataset.remove ? type : picked();
         removeType(x.dataset.remove);
-        box.innerHTML = chips(allTypes().some((t) => t.id === keep) ? keep : 'note');
+        tbox.innerHTML = typeChips(allTypes().some((t) => t.id === keep) ? keep : 'note');
       });
+      proj.addEventListener('input', () => { pbox.innerHTML = projChips(proj.value); });
+      pbox.addEventListener('click', (e) => {
+        const f = e.target.closest('[data-forget]'), c = e.target.closest('[data-project]');
+        if (f) forgetProject(f.dataset.forget);
+        else if (c) proj.value = c.dataset.project;
+        else return;
+        pbox.innerHTML = projChips(proj.value);
+      });
+      d.addEventListener('click', (e) => {             // × in a field: clear it
+        const c = e.target.closest('[data-clear]');
+        if (!c) return;
+        el(c.dataset.clear).value = '';
+        if (c.dataset.clear === 'project') pbox.innerHTML = projChips('');
+        el(c.dataset.clear).focus();
+      });
+      // required: a title and a date created
+      form.addEventListener('submit', (e) => {
+        if (!e.submitter || e.submitter.value !== 'ok') return;
+        const cv = el('created').value;
+        const bad = { doctitle: !el('doctitle').value.trim(), created: !cv || isNaN(new Date(cv)) };
+        for (const [n, on] of Object.entries(bad)) {
+          d.querySelector(`[data-err="${n}"]`).hidden = !on;
+          el(n).classList.toggle('invalid', on);
+        }
+        const first = Object.keys(bad).find((n) => bad[n]);
+        if (first) { e.preventDefault(); el(first).focus(); }
+      });
+      if (isNew) el('doctitle').focus();
     },
   });
-  if (r.value !== 'ok') return;
-  const f = r.form.elements;
-  const title = f.namedItem('doctitle').value;
-  const type = (r.form.querySelector('input[name="doctype"]:checked') || {}).value || typeOf(cur).id;
-  const cv = f.namedItem('created').value;
-  const created = cv && cv !== local(cur.created) && !isNaN(new Date(cv)) ? new Date(cv).toISOString() : cur.created;
-  if (title === (cur.title || '') && type === typeOf(cur).id && created === cur.created) return;
+  if (r.value !== 'ok') return null;
+  const el = (n) => r.form.elements.namedItem(n);
+  const cv = el('created').value;
+  const proj = el('project').value.replace(/\s+/g, ' ').trim();
+  return {
+    title: el('doctitle').value.trim(),
+    type: (r.form.querySelector('input[name="doctype"]:checked') || {}).value || type,
+    project: proj ? rememberProject(proj) : '',
+    created: cv === localInput(created) ? created : new Date(cv).toISOString(),   // unchanged: keep it to the second
+  };
+}
+
+async function editInfo() {
+  if (!cur) return;
+  const v = await infoForm({ title: cur.title || autoTitle(cur), type: typeOf(cur).id, project: cur.project || '', created: cur.created, updated: cur.updated });
+  if (!v) return;
+  if (v.title === (cur.title || '') && v.type === typeOf(cur).id && v.project === (cur.project || '') && v.created === cur.created) return;
   pushUndo();
-  cur.title = title;
-  cur.type = type;
-  cur.created = created;
+  Object.assign(cur, v);
   $('#note-title').value = cur.title;
   renderInfo();
   save();
   renderList();
+}
+
+/** ＋ New: a document of a type, with its info (a title is required). Cancel: nothing is made. */
+async function newDocument(type) {
+  const v = await infoForm({ type, isNew: true });
+  if (v) createNote(v.type, v);
 }
 $('#note-info').addEventListener('click', editInfo);
 
@@ -1211,7 +1350,7 @@ const blobToDataURL = (blob) => new Promise((res, rej) => {
 const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'Note';
 
 function noteText(n) {
-  const out = [noteTitle(n), `${typeOf(n).label} · ${fmtCreated(n.created)}`, ''];
+  const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '), ''];
   for (const b of n.blocks) {
     if (b.type === 'text') { if (b.text.trim()) out.push(b.text.replace(/ /g, ' ')); }
     else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
@@ -1243,7 +1382,7 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
-</style></head><body><h1>${esc(title)}</h1><p class="d">${esc(typeOf(n).label)} · ${esc(fmtCreated(n.created))}</p>
+</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>
 ${parts.join('\n')}
 </body></html>`;
   await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
@@ -1261,7 +1400,7 @@ async function backupAll() {
     list.push({ id: r.id, name: r.name, type: r.type, w: r.w, h: r.h, added: r.added, taken: r.taken,
       data: await blobToDataURL(r.blob), thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
-  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), media: list };
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
   const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
   $('#toast').hidden = true;
@@ -1273,6 +1412,7 @@ async function restoreFrom(file) {
   try { data = JSON.parse(await file.text()); } catch { return toast('That file is not a Notesmith backup.'); }
   if (!data || data.app !== 'Notesmith' || !Array.isArray(data.notes)) return toast('That file is not a Notesmith backup.');
   toast('Restoring…');
+  if (Array.isArray(data.projects)) setSavedProjects([...savedProjects(), ...data.projects.filter((x) => typeof x === 'string' && x.trim())]);
   if (Array.isArray(data.types)) setSavedTypes([...savedTypes(), ...data.types.filter((x) => typeof x === 'string' && x.trim())]);
   for (const m of data.media || []) {
     if (await media.load(m.id)) continue;
@@ -1304,10 +1444,6 @@ $('#app-menu').addEventListener('click', async (e) => {
     '-',
     { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
     '-',
-    { note: 'Sort the list by' },
-    { label: 'Date created', value: 'sort-created', checked: pref('sort', 'created') !== 'edited' },
-    { label: 'Last edited', value: 'sort-edited', checked: pref('sort', 'created') === 'edited' },
-    '-',
     { note: 'Fingers on the handwriting pad' },
     { label: 'Draw until a Pencil is used', value: 'f-auto', checked: fm === 'auto' },
     { label: 'Always scroll', value: 'f-scroll', checked: fm === 'scroll' },
@@ -1323,7 +1459,6 @@ $('#app-menu').addEventListener('click', async (e) => {
   else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');
   else if (v && v.startsWith('f-')) setFingersMode(v.slice(2));
   else if (v && v.startsWith('c-')) { setPref('cover', v.slice(2)); applyCover(); }
-  else if (v === 'sort-created' || v === 'sort-edited') { setPref('sort', v.slice(5)); renderList(); }
 });
 
 $('#note-menu').addEventListener('click', async (e) => {
@@ -1382,6 +1517,7 @@ addEventListener('resize', () => {
 
 async function start() {
   syncKbdKey();
+  syncSortLabel();
   applyCover();
   applyListHidden();
   fitViewport();

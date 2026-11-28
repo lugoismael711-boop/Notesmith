@@ -4,10 +4,14 @@ const { chromium, devices } = require('playwright');
 const path = require('path');
 const fs = require('fs');
 
-// a new document of a type, from the ＋ New menu
-async function newDoc(p, type = 'note') {
+// a new document of a type, from the ＋ New menu (its info form asks for a title)
+async function newDoc(p, type = 'note', title = 'Test document') {
   await p.click('#new-note');
   await p.click(`.menu [data-v="t:${type}"]`);
+  await p.waitForSelector('.info-dlg');
+  await p.fill('#info-title', title);
+  await p.click('.dlg button[value="ok"]');
+  await p.waitForSelector('.info-dlg', { state: 'detached' });
 }
 const URL_ = process.env.URL || 'http://localhost:8765/';
 const OUT = process.env.OUT || null;
@@ -318,19 +322,50 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForTimeout(400);
   ok((await page.evaluate(() => document.querySelector('#note-scroll').scrollTop)) === 0, 'starting to write does not scroll the page');
 
-  console.log('Document types and info');
+  console.log('Document types, info and projects');
   await page.click('#new-scratch');
   n = await note();
-  ok(n.type === 'scratch', 'one tap makes a scratch pad');
+  ok(n.type === 'scratch' && !(await page.isVisible('.info-dlg')), 'one tap makes a scratch pad, no questions');
   let card = page.locator('.note-item.current');
   ok((await card.locator('.type-pill').textContent()) === 'Scratch pad' && (await card.locator('b').textContent()) === 'Scratch pad',
     'its card shows the type (and the type as its title, until it has one)');
-  await newDoc(page, 'meeting');
-  ok((await note()).type === 'meeting', '＋ New makes a document of the type picked');
+  const docs0 = await page.locator('.note-item').count();
+  await page.click('#new-note');
+  await page.click('.menu [data-v="t:meeting"]');
+  await page.waitForSelector('.info-dlg');
+  await page.click('.dlg button[value="ok"]');
+  ok(await page.isVisible('.info-dlg') && await page.isVisible('[data-err="doctitle"]'), 'a new document needs a title');
+  await page.click('.dlg button[value="cancel"]');
+  ok((await page.locator('.note-item').count()) === docs0, 'cancel: nothing is made');
+  await page.click('#new-note');
+  await page.click('.menu [data-v="t:meeting"]');
+  await page.waitForSelector('.info-dlg');
+  await page.fill('#info-title', 'OAC meeting #12');
+  await page.fill('#info-project', 'Riverside Tower');
+  await page.click('.dlg button[value="ok"]');
+  n = await noteWhen((x) => x.title === 'OAC meeting #12');
+  ok(n.type === 'meeting' && n.project === 'Riverside Tower', '＋ New makes a document of the type picked, with its title and project');
+  await page.waitForFunction(() => { const e = document.querySelector('.note-item.current .ni-project'); return e && e.textContent === 'Riverside Tower'; });
+  ok((await page.textContent('#note-project')) === 'Riverside Tower', 'the card and the page show the project');
+  await page.click('#new-note');
+  await page.click('.menu [data-v="t:site"]');
+  await page.waitForSelector('.info-dlg');
+  await page.fill('#info-title', 'Level 4 walk');
+  await page.click('.proj-chip:has-text("Riverside Tower")');
+  ok((await page.inputValue('#info-project')) === 'Riverside Tower', 'a project typed once is there to pick next time');
+  await page.click('.dlg button[value="ok"]');
+  n = await noteWhen((x) => x.title === 'Level 4 walk');
+  ok(n.project === 'Riverside Tower' && n.type === 'site', 'the picked project is saved');
+  await newDoc(page, 'meeting', 'Kickoff');
+  n = await note();
+  ok(n.project === '' && n.title === 'Kickoff', 'the project is optional');
   await page.click('#note-info');
   await page.waitForSelector('.info-dlg');
   await page.fill('#info-title', 'Stand-up — Level 4');
   await page.click('.type-chip:has-text("Daily stand-up")');
+  await page.fill('#info-created', '');
+  await page.click('.dlg button[value="ok"]');
+  ok(await page.isVisible('[data-err="created"]'), 'the date created is required');
   await page.fill('#info-created', '2025-03-14T08:30');
   await page.click('.dlg button[value="ok"]');
   n = await noteWhen((x) => x.type === 'standup');
@@ -355,9 +390,14 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#new-note');
   ok(await page.isVisible('.menu [data-v="t:custom:Punch list"]'), 'the new type is offered for new documents');
   await page.click('.menu [data-v="t:custom:Punch list"]');
-  ok((await note()).type === 'custom:Punch list', 'a document of the new type');
+  await page.waitForSelector('.info-dlg');
+  await page.fill('#info-title', 'Level 2 items');
+  await page.click('.dlg button[value="ok"]');
+  ok((await noteWhen((x) => x.title === 'Level 2 items')).type === 'custom:Punch list', 'a document of the new type');
   await page.fill('#search', 'punch');
   ok(await page.locator('.note-item').count() === 1, 'search finds documents by type');
+  await page.fill('#search', 'riverside');
+  ok(await page.locator('.note-item').count() === 2 && (await page.textContent('#note-count')).includes('2 of'), 'search finds documents by project');
   await page.fill('#search', '');
   await page.click('#note-info');
   await page.waitForSelector('.info-dlg');
@@ -366,11 +406,32 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('.type-chip:has-text("Temp") .chip-x');
   ok(!(await page.isVisible('.type-chip:has-text("Temp")')), 'a type no document uses can be removed');
   await page.click('.dlg button[value="cancel"]');
-  await page.click('#app-menu');
-  await page.click('.menu [data-v="sort-edited"]');
-  ok(!(await page.textContent('#note-list li:last-child')).includes('Stand-up'), 'the list can be sorted by last edited');
-  await page.click('#app-menu');
-  await page.click('.menu [data-v="sort-created"]');
+
+  console.log('Sorting the list');
+  await page.click('#sort-btn');
+  await page.click('.menu [data-v="sort:edited"]');
+  ok(!(await page.textContent('#note-list li:last-child')).includes('Stand-up') && (await page.textContent('#sort-label')) === 'Last edited', 'by last edited');
+  await page.click('#sort-btn');
+  await page.click('.menu [data-v="sort:title"]');
+  const titles = await page.$$eval('.note-item b', (bs) => bs.map((x) => x.textContent));
+  const sortedTitles = await page.evaluate((t) => [...t].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })), titles);
+  ok(JSON.stringify(titles) === JSON.stringify(sortedTitles), 'by title, A–Z');
+  await page.click('#sort-btn');
+  await page.click('.menu [data-v="sort:project"]');
+  const pheads = await page.$$eval('#note-list .group-head', (hs) => hs.map((h) => h.textContent));
+  ok(pheads[0] === 'Riverside Tower' && pheads[pheads.length - 1] === 'No project', 'by project, in groups: ' + pheads.join(' | '));
+  await page.click('#sort-btn');
+  await page.click('.menu [data-v="sort:type"]');
+  const theads = await page.$$eval('#note-list .group-head', (hs) => hs.map((h) => h.textContent));
+  ok(theads[0] === 'Scratch pad' && theads.includes('Meeting minutes') && theads.includes('Punch list'), 'by type, in groups: ' + theads.join(' | '));
+  if (OUT) await page.screenshot({ path: OUT + '/sorted.png' });
+  await page.click('#sort-btn');
+  await page.click('.menu [data-v="sort:created-asc"]');
+  ok((await page.textContent('#note-list li:first-child')).includes('Stand-up'), 'by date created, oldest first');
+  await page.click('#sort-btn');
+  await page.click('.menu [data-v="sort:created"]');
+  ok((await page.locator('#note-list .group-head').count()) === 0 && (await page.textContent('#sort-label')) === 'Date created', 'back to date created');
+
   await page.click('#note-list .note-item:has-text("Stand-up")');
   await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.type === 'standup');
   const dl = page.waitForEvent('download');
@@ -378,7 +439,6 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('.menu [data-v="html"]');
   const exported = fs.readFileSync(await (await dl).path(), 'utf8');
   ok(exported.includes('Daily stand-up') && exported.includes('Stand-up — Level 4'), 'the export carries the type and title');
-  if (OUT) await page.screenshot({ path: OUT + '/types.png' });
 
   console.log('iPad held upright');
   const tall = await browser.newContext({ ...devices['iPad Pro 11'], serviceWorkers: 'block' });
