@@ -52,6 +52,10 @@ body.show-note #note-pane { display: flex; }
   #list-pane { display: flex !important; box-shadow: 4px 0 10px rgba(0, 0, 0, 0.25); z-index: 2; }
   #note-pane { display: flex; }
   #back { display: none; }
+  .note-bar #side-btn { display: inline-flex; }
+  /* the notes list hidden: the page gets the whole screen (the list stays when no note is open) */
+  body.list-hidden:not(.no-note) #app { grid-template-columns: 1fr; }
+  body.list-hidden:not(.no-note) #list-pane { display: none !important; }
   body.no-note #note-none {
     display: flex; position: absolute; inset: 0; z-index: 5; align-items: center; justify-content: center;
     background: var(--desk); color: var(--muted); font-family: var(--label-font);
@@ -66,6 +70,8 @@ body.show-note #note-pane { display: flex; }
 .icon { min-width: 44px; height: 40px; padding: 0 10px; border-radius: 8px; font-size: 20px; color: var(--accent); }
 .icon:active { background: rgba(0, 0, 0, 0.08); }
 #back { font-size: 17px; padding-left: 2px; }
+#side-btn { display: none; align-items: center; justify-content: center; }
+#side-btn[aria-pressed="true"] { background: rgba(26, 86, 219, 0.12); }
 .primary { background: var(--accent); color: var(--accent-ink); border-radius: 8px; padding: 0 14px; height: 38px; font-weight: 600; }
 .danger { color: var(--danger); }
 
