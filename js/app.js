@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.3.2';
 
 // ---------- state ----------
 
@@ -468,9 +468,22 @@ function measureLines() {
   $('#blocks').style.setProperty('--b0', Math.round(b0) + 'px');
 }
 
+/**
+ * A text box is as tall as its text. The last one also covers all the empty paper below it,
+ * so writing anywhere there with Apple Pencil (Scribble) lands in the note as text.
+ */
 function autosize(ta) {
   ta.style.height = 'auto';
-  ta.style.height = ta.scrollHeight + 'px';
+  let h = ta.scrollHeight;
+  const all = $$('.tb-ta', blocksEl);
+  if (ta === all[all.length - 1]) {
+    const sc = $('#note-scroll'), lt = lineHeight();
+    const top = ta.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+    const toPageEnd = Math.ceil((sc.clientHeight * 1.25 - top) / lt) * lt;    // down past the bottom of the screen
+    const below = Math.ceil((sc.clientHeight * 0.6) / lt) * lt;              // and always room under the writing
+    h = Math.max(h + below, toPageEnd, lt * 4);
+  }
+  ta.style.height = h + 'px';
 }
 
 let blinkT;
@@ -599,7 +612,8 @@ function gestureBlocked() {
 }
 function showGesture(text) { toast(text, null, null, 900); }
 document.addEventListener('touchstart', (e) => {
-  if (!tap.on) {
+  // a new set of fingers (none were down): start over, whatever happened before
+  if (!tap.on || e.touches.length === e.changedTouches.length) {
     Object.assign(tap, { on: true, t0: performance.now(), max: 0, moved: false, start: new Map(),
       skip: gestureBlocked() || !e.target.closest || !e.target.closest('#note-pane') });
   }
@@ -620,7 +634,7 @@ function tapEnd(e) {
   if (e.type === 'touchcancel') tap.skip = true;
   if (e.touches.length) return;
   tap.on = false;
-  const quick = performance.now() - tap.t0 < 450;
+  const quick = performance.now() - tap.t0 < 600;
   const nearPen = performance.now() - lastPenT < 500;   // a palm while writing is not a tap
   if (tap.skip || tap.moved || !quick || nearPen || tap.max < 2) return;
   if (e.cancelable) e.preventDefault();
@@ -1164,18 +1178,32 @@ async function start() {
   setTimeout(() => cleanMedia(refs), 4000);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-    let reloaded = false;
-    const hadController = !!navigator.serviceWorker.controller;
+    // Updates are silent, like any other app: a new version is fetched in the background and
+    // switched to when you're not in the middle of something (or the next time the app comes back).
+    const reg = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => null);
+    let hadController = !!navigator.serviceWorker.controller;
+    let updateReady = false;
+    const busy = () => pad.isOpen || !!document.querySelector('.viewer, .photo-editor, dialog[open], .style-panel') ||
+      (document.activeElement && document.activeElement.matches && document.activeElement.matches('textarea, input'));
+    const applyUpdate = async () => {
+      if (!updateReady) return;
+      updateReady = false;
+      await flush();
+      location.reload();
+    };
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || reloaded) return;
-      reloaded = true;
-      toast('A new version of Notesmith is ready', 'Reload', () => location.reload(), 15000);
+      if (!hadController) { hadController = true; return; }   // the very first install: nothing to switch
+      updateReady = true;
+      if (document.hidden || !busy()) applyUpdate();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { if (updateReady) applyUpdate(); return; }
+      reg.then((r) => r && r.update()).catch(() => {});   // back in the app: look for a new version
     });
   }
 }
 
 // for tests
-window.__notesmith = { get notes() { return all; }, get current() { return cur; }, flush: () => flush(), VERSION };
+window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), VERSION };
 
 start();

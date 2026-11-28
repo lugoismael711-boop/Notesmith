@@ -41,6 +41,13 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
 
   console.log('Text and lists');
   await page.click('#new-note');
+  // the empty paper is part of the text box, so Scribble works anywhere on the page
+  const writable = await page.evaluate(() => {
+    const sc = document.querySelector('#note-scroll').getBoundingClientRect();
+    const pts = [0.45, 0.7, 0.9].map((f) => document.elementFromPoint(sc.left + sc.width * 0.6, sc.top + sc.height * f));
+    return pts.every((e) => e && e.classList.contains('tb-ta'));
+  });
+  ok(writable, 'empty paper anywhere down the page is writable');
   ok((await page.getAttribute('#note-title', 'inputmode')) === 'none' && (await page.getAttribute('.tb-ta', 'inputmode')) === 'none',
     'iPad: the keyboard does not come up by itself');
   await page.fill('#note-title', 'Site walk — Level 4');
@@ -69,11 +76,15 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#redo');
 
   console.log('Finger taps');
+  console.log('    before:', JSON.stringify(await page.evaluate(() => window.__notesmith.debug)));
   const last = async () => (await note()).blocks[0].text.split('\n')[3].replace(/\u00a0/g, '_');
+  const lastWhen = async (want) => { for (let i = 0; i < 20; i++) { if ((await last()) === want) return want; await page.waitForTimeout(50); } return last(); };
   await fingers(2);
-  ok((await last()) === '•_Cover', 'two-finger tap undoes');
+  const undone = (await lastWhen('•_Cover')) === '•_Cover';
+  if (!undone) console.log('    debug:', JSON.stringify(await page.evaluate(() => window.__notesmith.debug)), JSON.stringify(await last()));
+  ok(undone, 'two-finger tap undoes');
   await fingers(3);
-  ok((await last()) === '1._Cover', 'three-finger tap redoes');
+  ok((await lastWhen('1._Cover')) === '1._Cover', 'three-finger tap redoes');
   await fingers(1);
   ok((await last()) === '1._Cover', 'a one-finger tap does neither');
 
