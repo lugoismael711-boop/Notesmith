@@ -156,6 +156,17 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.goBack();
   await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.title === 'Site walk — Level 4');
 
+  console.log('Hiding the notes list');
+  const pageW = async () => (await page.locator('#note-pane').boundingBox()).width;
+  const w0 = await pageW();
+  await page.click('#side-btn');
+  ok(!(await page.isVisible('#list-pane')) && (await pageW()) > w0 + 200, 'list hidden, the page takes the whole screen');
+  await page.reload();
+  await page.waitForSelector('.blk-photo');
+  ok(!(await page.isVisible('#list-pane')), 'stays hidden after reopening');
+  await page.click('#side-btn');
+  ok(await page.isVisible('#list-pane'), 'the button brings the list back');
+
   console.log('Saving and search');
   await page.evaluate(() => window.__notesmith.flush());
   await page.reload();

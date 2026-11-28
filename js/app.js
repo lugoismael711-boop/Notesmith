@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 
 // ---------- state ----------
 
@@ -882,6 +882,22 @@ function openStylePanel() {
 }
 $('#style-btn').addEventListener('click', () => { if (cur) openStylePanel(); });
 
+// ---------- hiding the notes list (iPad) ----------
+
+function applyListHidden() {
+  const hidden = pref('listHidden', 'false') === 'true';
+  document.body.classList.toggle('list-hidden', hidden);
+  const b = $('#side-btn');
+  b.setAttribute('aria-pressed', String(hidden));
+  b.setAttribute('aria-label', hidden ? 'Show notes list' : 'Hide notes list');
+  b.title = b.getAttribute('aria-label');
+}
+$('#side-btn').addEventListener('click', () => {
+  setPref('listHidden', pref('listHidden', 'false') === 'true' ? 'false' : 'true');
+  applyListHidden();
+  requestAnimationFrame(() => { if (cur) renderBlocks(); });   // the page changed width
+});
+
 // ---------- notebook covers (the list) ----------
 
 const COVERS = {
@@ -1061,6 +1077,7 @@ addEventListener('resize', () => {
 
 async function start() {
   applyCover();
+  applyListHidden();
   fitViewport();
   syncKbdKey();
   try {
