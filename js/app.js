@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.7.1';
+export const VERSION = '1.8.0';
 
 // ---------- state ----------
 
@@ -229,6 +229,44 @@ function rememberProject(name) {
 const projectInUse = (p) => all.some((n) => n.project === p);
 function forgetProject(p) { setSavedProjects(savedProjects().filter((x) => x !== p)); }
 
+// ---------- meeting minutes: attendees and details ----------
+
+const emptyMeeting = () => ({ location: '', purpose: '', next: '', attendees: [] });
+/** A note's meeting details, tidied: { location, purpose, next, attendees: [{ name, company }] }. */
+function meetingOf(n) {
+  const m = (n && n.meeting) || {};
+  return {
+    location: String(m.location || ''), purpose: String(m.purpose || ''), next: String(m.next || ''),
+    attendees: (Array.isArray(m.attendees) ? m.attendees : []).filter((a) => a && a.name)
+      .map((a) => ({ name: String(a.name), company: String(a.company || '') })),
+  };
+}
+const personLabel = (a) => (a.company ? `${a.name} (${a.company})` : a.name);
+const personKey = (a) => `${a.name}|${a.company}`.toLowerCase();
+/** Everyone who was at a meeting, the most recent meetings first, but those in `except`. */
+function knownPeople(except = []) {
+  const seen = new Set(except.map(personKey)), out = [];
+  for (const n of [...all].sort((a, b) => (b.created > a.created ? 1 : -1))) {
+    for (const a of meetingOf(n).attendees) if (!seen.has(personKey(a))) { seen.add(personKey(a)); out.push(a); }
+  }
+  return out;
+}
+/** The last meeting with attendees, of this project if there is one: for "same people as last time". */
+function lastMeeting(project, exceptId) {
+  const ms = [...all].sort((a, b) => (b.created > a.created ? 1 : -1))
+    .filter((n) => n.id !== exceptId && typeOf(n).id === 'meeting' && meetingOf(n).attendees.length);
+  return (project && ms.find((n) => (n.project || '').toLowerCase() === project.toLowerCase())) || ms[0] || null;
+}
+function meetingHTML(n) {
+  if (typeOf(n).id !== 'meeting') return '';
+  const m = meetingOf(n), rows = [];
+  if (m.purpose) rows.push(['Purpose', esc(m.purpose)]);
+  if (m.location) rows.push(['Location', esc(m.location)]);
+  if (m.attendees.length) rows.push(['Attendees', m.attendees.map((a) => esc(personLabel(a))).join('<br>')]);
+  if (m.next) rows.push(['Next meeting', esc(fmtCreated(m.next))]);
+  return rows.length ? `<table class="m">${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>` : '';
+}
+
 // ---------- the model ----------
 
 function newNote(type = 'note') {
@@ -286,13 +324,14 @@ function snippet(n) {
 }
 
 function searchText(n) {
-  return [n.title, typeOf(n).label, n.project || '', ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
+  const m = meetingOf(n);
+  return [n.title, typeOf(n).label, n.project || '', m.location, m.purpose, ...m.attendees.map(personLabel), ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
 
 // ---------- saving and undo ----------
 
-function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, style: cur.style, blocks: cur.blocks }); }
+function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, meeting: cur.meeting, style: cur.style, blocks: cur.blocks }); }
 
 /** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
 function pushUndo(coalesce = false) {
@@ -310,6 +349,7 @@ function restore(snap) {
   cur.title = s.title;
   cur.type = s.type;
   cur.project = s.project || '';
+  cur.meeting = s.meeting;
   if (s.created) cur.created = s.created;
   cur.style = s.style;
   cur.blocks = s.blocks;
@@ -360,6 +400,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 
 // ---------- the list ----------
 
+const attendeeCount = (n) => { const k = typeOf(n).id === 'meeting' ? meetingOf(n).attendees.length : 0; return k ? ` · ${k} attendee${k > 1 ? 's' : ''}` : ''; };
 const fmtCreated = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 const SORTS = [
@@ -405,7 +446,7 @@ function renderList() {
       <span class="ni-text"><span class="ni-top">${typePill(n)}</span>
       <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(agedColor(st.color, 'ink'))}">${esc(noteTitle(n))}</b>
       ${n.project ? `<span class="ni-project">${esc(n.project)}</span>` : ''}
-      <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}</span>
+      <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}${attendeeCount(n)}</span>
       <span class="ni-snip">${esc(snippet(n))}</span></span>
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
     </button></li>`;
@@ -435,7 +476,7 @@ $('#note-list').addEventListener('click', (e) => {
 });
 async function createNote(type = 'note', info = null) {
   const n = newNote(type);
-  if (info) { n.title = info.title; n.project = info.project; n.created = info.created; }
+  if (info) { n.title = info.title; n.project = info.project; n.created = info.created; n.meeting = info.meeting; }
   all.unshift(n);
   openNote(n.id);                    // open at once: what's written next goes into it
   location.hash = '#/n/' + n.id;
@@ -480,7 +521,26 @@ function renderInfo() {
   pr.textContent = cur.project || '';
   pr.hidden = !cur.project;
   $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
+  renderMeeting();
 }
+
+/** Meeting minutes: attendees and details in a box at the top of the page (tap it to edit them). */
+function renderMeeting() {
+  const box = $('#note-meeting');
+  if (!cur || typeOf(cur).id !== 'meeting') { box.hidden = true; return; }
+  const m = meetingOf(cur);
+  const row = (k, v) => `<div class="mt-row"><span class="mt-k">${k}</span><span class="mt-v">${v}</span></div>`;
+  box.innerHTML = [
+    row('Attendees', m.attendees.length
+      ? m.attendees.map((a) => `<span class="mt-person">${esc(a.name)}${a.company ? ` <i>(${esc(a.company)})</i>` : ''}</span>`).join('')
+      : '<span class="mt-empty">Tap to add attendees</span>'),
+    m.purpose ? row('Purpose', esc(m.purpose)) : '',
+    m.location ? row('Location', esc(m.location)) : '',
+    m.next ? row('Next meeting', esc(fmtCreated(m.next))) : '',
+  ].join('');
+  box.hidden = false;
+}
+$('#note-meeting').addEventListener('click', () => editInfo('meeting'));
 
 const zz = (v) => String(v).padStart(2, '0');
 /** An ISO date as the value of a datetime-local field (local time, to the minute). */
@@ -491,7 +551,9 @@ const localInput = (iso) => { const d = new Date(iso); return `${d.getFullYear()
  * and a project typed here is kept, to be picked next time.
  * Resolves to { title, type, project, created } or null (cancelled).
  */
-async function infoForm({ title = '', type = 'note', project = '', created = now(), updated = null, isNew = false }) {
+async function infoForm({ title = '', type = 'note', project = '', created = now(), updated = null, isNew = false, meeting = null, id = null, focus = '' }) {
+  const mt = meeting || emptyMeeting();
+  const att = mt.attendees.map((a) => ({ ...a }));
   const im = kbdOn() ? 'text' : 'none';
   const typeChips = (sel) => allTypes().map((t) => `<label class="type-chip"><input type="radio" name="doctype" value="${esc(t.id)}" ${t.id === sel ? 'checked' : ''}><span>${esc(t.label)}</span>` +
     (t.custom && !typeInUse(t.id) ? `<button type="button" class="chip-x" data-remove="${esc(t.id)}" aria-label="Remove the type ${esc(t.label)}">×</button>` : '') + '</label>').join('');
@@ -522,6 +584,24 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       <label class="lbl" for="info-created">Date created <span class="req">Required</span></label>
       <input id="info-created" name="created" type="datetime-local" class="info-input" value="${localInput(created)}">
       <p class="field-err" data-err="created" hidden>Pick the date the document was created.</p>
+      <section class="meeting-sec" ${type === 'meeting' ? '' : 'hidden'}>
+        <div class="sec-title">Meeting</div>
+        <div class="lbl">Attendees <span class="opt">Optional</span></div>
+        <ul class="att-list"></ul>
+        <div class="att-add">
+          <input name="attname" class="info-input" placeholder="Name" autocomplete="off" inputmode="${im}" aria-label="Attendee's name">
+          <input name="attco" class="info-input" placeholder="Company or role" autocomplete="off" inputmode="${im}" aria-label="Attendee's company or role">
+          <button type="button" class="att-add-btn">＋ Add</button>
+        </div>
+        <div class="att-suggest"></div>
+        <button type="button" class="att-copy" hidden></button>
+        <label class="lbl" for="info-purpose">Purpose <span class="opt">Optional</span></label>
+        <input id="info-purpose" name="purpose" class="info-input" value="${esc(mt.purpose)}" placeholder="e.g. Weekly OAC meeting" autocomplete="off" inputmode="${im}">
+        <label class="lbl" for="info-location">Location <span class="opt">Optional</span></label>
+        <input id="info-location" name="location" class="info-input" value="${esc(mt.location)}" placeholder="e.g. Site trailer, or Teams" autocomplete="off" inputmode="${im}">
+        <label class="lbl" for="info-next">Next meeting <span class="opt">Optional</span></label>
+        <input id="info-next" name="next" type="datetime-local" class="info-input" value="${mt.next ? localInput(mt.next) : ''}">
+      </section>
       ${updated ? `<p class="info-edited">Last edited ${esc(fmtCreated(updated))}</p>` : ''}`,
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: isNew ? 'Create' : 'Done', value: 'ok', primary: true }],
     onOpen: (d) => {
@@ -572,7 +652,48 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
         const first = Object.keys(bad).find((n) => bad[n]);
         if (first) { e.preventDefault(); el(first).focus(); }
       });
-      if (isNew) el('doctitle').focus();
+      // meeting minutes: attendees, picked from earlier meetings or added one by one
+      const sec = d.querySelector('.meeting-sec'), list = d.querySelector('.att-list');
+      const sug = d.querySelector('.att-suggest'), copy = d.querySelector('.att-copy');
+      const nameIn = el('attname'), coIn = el('attco');
+      const has = (a) => att.some((x) => personKey(x) === personKey(a));
+      const drawAtt = () => {
+        list.innerHTML = att.length
+          ? att.map((a, i) => `<li><b>${esc(a.name)}</b>${a.company ? `<span>${esc(a.company)}</span>` : ''}<button type="button" class="chip-x" data-unatt="${i}" aria-label="Remove ${esc(a.name)}">×</button></li>`).join('')
+          : '<li class="att-none">No attendees yet</li>';
+        const q = nameIn.value.trim().toLowerCase();
+        sug.innerHTML = knownPeople(att).filter((a) => !q || a.name.toLowerCase().includes(q) || a.company.toLowerCase().includes(q)).slice(0, 8)
+          .map((a) => `<button type="button" class="proj-chip" data-person="${esc(a.name)}" data-co="${esc(a.company)}">＋ ${esc(personLabel(a))}</button>`).join('');
+        const last = lastMeeting(proj.value.trim(), id);
+        copy.hidden = !last || meetingOf(last).attendees.every(has);
+        if (last) copy.textContent = `＋ Same people as “${noteTitle(last)}”`;
+      };
+      const addAtt = (a) => {
+        const p = { name: String(a.name || '').replace(/\s+/g, ' ').trim().slice(0, 80), company: String(a.company || '').replace(/\s+/g, ' ').trim().slice(0, 80) };
+        if (p.name && !has(p)) att.push(p);
+      };
+      d.querySelector('.att-add-btn').addEventListener('click', () => {
+        addAtt({ name: nameIn.value, company: coIn.value });
+        nameIn.value = ''; coIn.value = '';
+        drawAtt();
+        nameIn.focus();
+      });
+      for (const i of [nameIn, coIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('.att-add-btn').click(); } });
+      nameIn.addEventListener('input', drawAtt);
+      proj.addEventListener('input', drawAtt);
+      list.addEventListener('click', (e) => { const x = e.target.closest('[data-unatt]'); if (x) { att.splice(+x.dataset.unatt, 1); drawAtt(); } });
+      sug.addEventListener('click', (e) => {
+        const c = e.target.closest('[data-person]');
+        if (!c) return;
+        addAtt({ name: c.dataset.person, company: c.dataset.co });
+        nameIn.value = '';
+        drawAtt();
+      });
+      copy.addEventListener('click', () => { const last = lastMeeting(proj.value.trim(), id); if (last) meetingOf(last).attendees.forEach(addAtt); drawAtt(); });
+      tbox.addEventListener('change', () => { sec.hidden = picked() !== 'meeting'; });
+      drawAtt();
+      if (focus === 'meeting' && !sec.hidden) { sec.scrollIntoView({ block: 'start' }); nameIn.focus({ preventScroll: true }); }
+      else if (isNew) el('doctitle').focus();
     },
   });
   if (r.value !== 'ok') return null;
@@ -584,14 +705,28 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
     type: (r.form.querySelector('input[name="doctype"]:checked') || {}).value || type,
     project: proj ? rememberProject(proj) : '',
     created: cv === localInput(created) ? created : new Date(cv).toISOString(),   // unchanged: keep it to the second
+    meeting: (() => {
+      // a name written but not added yet still counts
+      const nm = el('attname').value.replace(/\s+/g, ' ').trim(), co = el('attco').value.replace(/\s+/g, ' ').trim();
+      if (nm && !att.some((x) => personKey(x) === personKey({ name: nm, company: co }))) att.push({ name: nm, company: co });
+      const nv = el('next').value;
+      return {
+        location: el('location').value.replace(/\s+/g, ' ').trim(),
+        purpose: el('purpose').value.replace(/\s+/g, ' ').trim(),
+        next: !nv || isNaN(new Date(nv)) ? '' : mt.next && nv === localInput(mt.next) ? mt.next : new Date(nv).toISOString(),
+        attendees: att,
+      };
+    })(),
   };
 }
 
-async function editInfo() {
+async function editInfo(focus) {
   if (!cur) return;
-  const v = await infoForm({ title: cur.title || autoTitle(cur), type: typeOf(cur).id, project: cur.project || '', created: cur.created, updated: cur.updated });
+  const v = await infoForm({ title: cur.title || autoTitle(cur), type: typeOf(cur).id, project: cur.project || '', created: cur.created, updated: cur.updated,
+    meeting: meetingOf(cur), id: cur.id, focus: focus === 'meeting' ? 'meeting' : '' });
   if (!v) return;
-  if (v.title === (cur.title || '') && v.type === typeOf(cur).id && v.project === (cur.project || '') && v.created === cur.created) return;
+  if (v.title === (cur.title || '') && v.type === typeOf(cur).id && v.project === (cur.project || '') && v.created === cur.created &&
+    JSON.stringify(v.meeting) === JSON.stringify(meetingOf(cur))) return;
   pushUndo();
   Object.assign(cur, v);
   $('#note-title').value = cur.title;
@@ -1466,7 +1601,15 @@ const blobToDataURL = (blob) => new Promise((res, rej) => {
 const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'Note';
 
 function noteText(n) {
-  const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '), ''];
+  const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · ')];
+  if (typeOf(n).id === 'meeting') {
+    const m = meetingOf(n);
+    if (m.purpose) out.push('Purpose: ' + m.purpose);
+    if (m.location) out.push('Location: ' + m.location);
+    if (m.attendees.length) out.push('Attendees: ' + m.attendees.map(personLabel).join(', '));
+    if (m.next) out.push('Next meeting: ' + fmtCreated(m.next));
+  }
+  out.push('');
   for (const b of n.blocks) {
     if (b.type === 'text') { if (b.text.trim()) out.push(b.text.replace(/ /g, ' ')); }
     else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
@@ -1495,10 +1638,11 @@ html{background:${pp.bg}}
 body{font:18px/1.7 ${FONTS[st.font].css};color:${st.color};background:${pp.bg};max-width:760px;margin:0 auto;padding:24px 16px 48px 56px;
   background-image:linear-gradient(90deg,transparent 36px,${pp.margin} 36px,${pp.margin} 38px,transparent 38px)}
 h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px;margin:0 0 24px}
+.m{border-collapse:collapse;margin:0 0 24px;font-size:16px}.m th{text-align:left;vertical-align:top;padding:4px 18px 4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;white-space:nowrap}.m td{padding:4px 0}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
-</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>
+</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
 ${parts.join('\n')}
 </body></html>`;
   await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
