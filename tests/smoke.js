@@ -12,6 +12,8 @@ const URL_ = process.env.URL || 'http://localhost:8765/';
     await page.goto(URL_);
     await page.click('#new-note');
     await page.click('.menu [data-v="t:note"]');
+    await page.fill('#info-title', 'Smoke test');
+    await page.click('.dlg button[value="ok"]');
     await page.waitForSelector('.tb-ta');
     await page.screenshot({ path: process.env.OUT + '/' + dev.replace(/\W+/g, '-') + '.png' });
     console.log(dev, errs.length ? errs : 'no errors');

@@ -28,6 +28,10 @@
         <button type="button" id="new-note" class="new-btn" aria-label="New document" aria-haspopup="menu">＋ New ▾</button>
       </div>
       <div class="search"><input id="search" type="search" placeholder="Search notes, photo descriptions…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"></div>
+      <div class="list-tools">
+        <button type="button" id="sort-btn" aria-haspopup="menu" aria-label="Sort the list">⇅ <span id="sort-label">Date created</span> ▾</button>
+        <span id="note-count"></span>
+      </div>
       <ul id="note-list"></ul>
       <p id="list-empty" hidden>No notes yet. Tap <b>✎ Scratch pad</b> or <b>＋ New</b> to start one.</p>
     </section>
@@ -50,7 +54,7 @@
       <div id="note-scroll">
         <div id="note-page">
           <input id="note-title" type="text" placeholder="Title" autocomplete="off" aria-label="Title">
-          <button type="button" id="note-info" aria-label="Document info: type and date"><span id="note-type" class="type-pill"></span><span id="note-date"></span></button>
+          <button type="button" id="note-info" aria-label="Document info: type and date"><span id="note-type" class="type-pill"></span><span id="note-project" hidden></span><span id="note-date"></span></button>
           <div id="blocks"></div>
         </div>
       </div>

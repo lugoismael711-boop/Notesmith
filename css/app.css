@@ -140,6 +140,18 @@ body.show-note #note-pane { display: flex; }
 .note-item.current { box-shadow: 0 0 0 3px #ffd54f, 0 3px 8px rgba(0, 0, 0, 0.25); }
 .ni-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ni-top { display: flex; margin-bottom: 3px; }
+.ni-project { font: 600 13px/1.3 var(--font); color: #6a5634; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* sorting the list */
+.list-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
+#sort-btn { height: 34px; padding: 0 12px; border-radius: 17px; background: rgba(255, 255, 255, 0.14); color: var(--cover-ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
+#sort-btn:active { background: rgba(255, 255, 255, 0.24); }
+#note-count { font-size: 13px; color: rgba(246, 239, 217, 0.7); white-space: nowrap; }
+.group-head {
+  list-style: none; padding: 12px 6px 6px; color: var(--cover-ink); opacity: 0.85;
+  font: 700 12px/1.2 var(--font); letter-spacing: 0.08em; text-transform: uppercase;
+}
+#note-list .group-head:first-child { padding-top: 2px; }
 .ni-text b { font-size: 19px; line-height: 1.3; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ni-meta { font-size: 12px; color: var(--muted); font-family: var(--label-font); }
 .ni-snip { font-size: 14px; color: #3a3a3c; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -188,6 +200,7 @@ body.show-note #note-pane { display: flex; }
 }
 #note-info:active { background: rgba(0, 0, 0, 0.06); }
 #note-date { font: 14px/1.3 var(--note-font); color: var(--note-ink); opacity: 0.8; }
+#note-project { font: 600 13px/1.3 var(--font); color: var(--note-ink); opacity: 0.85; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #note-date::before { content: "Date: "; font-family: var(--label-font); font-size: 12px; opacity: 0.8; }
 @media (max-width: 599px) {
   #note-title { padding-right: 0; }
@@ -211,6 +224,21 @@ body.show-note #note-pane { display: flex; }
 .add-type .info-input { margin: 0; }
 .add-type-btn { flex: none; height: 46px; padding: 0 16px; border-radius: 8px; background: #ece6d6; font-weight: 600; }
 .info-edited { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
+.dlg { overflow-y: auto; }
+.req, .opt { margin-left: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.req { color: var(--danger); }
+.opt { color: var(--muted); }
+.field { position: relative; }
+.field .info-input { padding-right: 46px; }
+.clear-x { position: absolute; right: 7px; top: 7px; width: 32px; height: 32px; border-radius: 16px; font-size: 20px; line-height: 32px; color: var(--muted); }
+.clear-x:active { background: rgba(0, 0, 0, 0.08); }
+.info-input.invalid { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.field-err { margin: -8px 0 12px; font-size: 13px; color: var(--danger); }
+.project-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 14px; }
+.proj-chip-wrap { display: inline-flex; align-items: center; }
+.proj-chip { padding: 7px 12px; border-radius: 16px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; }
+.proj-chip.on { background: var(--accent); color: #fff; box-shadow: none; font-weight: 600; }
+.proj-hint { margin: 0; font-size: 13px; color: var(--muted); }
 
 /* the lines run the full width of the page, under everything */
 #blocks {
