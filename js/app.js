@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.3.2';
+export const VERSION = '1.3.3';
 
 // ---------- state ----------
 
@@ -595,7 +595,7 @@ blocksEl.addEventListener('keydown', (e) => {
 });
 
 // remember that a Pencil is used (fingers then scroll the handwriting pad), and when it last touched
-let lastPenT = 0;
+let lastPenT = -Infinity;   // no Pencil yet
 for (const t of ['pointerdown', 'pointermove']) {
   document.addEventListener(t, (e) => {
     if (e.pointerType !== 'pen') return;
@@ -1178,13 +1178,10 @@ async function start() {
   setTimeout(() => cleanMedia(refs), 4000);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    // Updates are silent, like any other app: a new version is fetched in the background and
-    // switched to when you're not in the middle of something (or the next time the app comes back).
+    // A new version downloads in the background; a note offers Update, and leaving the app also switches to it.
     const reg = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => null);
     let hadController = !!navigator.serviceWorker.controller;
     let updateReady = false;
-    const busy = () => pad.isOpen || !!document.querySelector('.viewer, .photo-editor, dialog[open], .style-panel') ||
-      (document.activeElement && document.activeElement.matches && document.activeElement.matches('textarea, input'));
     const applyUpdate = async () => {
       if (!updateReady) return;
       updateReady = false;
@@ -1194,7 +1191,9 @@ async function start() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadController) { hadController = true; return; }   // the very first install: nothing to switch
       updateReady = true;
-      if (document.hidden || !busy()) applyUpdate();
+      if (document.hidden) { applyUpdate(); return; }
+      // say so, and let you choose when (it also switches by itself the next time you leave the app)
+      toast(`A new version of Notesmith is ready`, 'Update', applyUpdate, 10 * 60 * 1000);
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { if (updateReady) applyUpdate(); return; }
