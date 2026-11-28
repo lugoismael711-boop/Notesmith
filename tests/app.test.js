@@ -455,6 +455,33 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   const exported = fs.readFileSync(await (await dl).path(), 'utf8');
   ok(exported.includes('Daily stand-up') && exported.includes('Stand-up — Level 4'), 'the export carries the type and title');
 
+  console.log('Handwriting goes where the cursor is');
+  await newDoc(page, 'note', 'Cursor test');
+  await page.click('.tb-ta');
+  await page.keyboard.type('Walk with the engineer');
+  // tap to put the cursor after "Walk"
+  await page.evaluate(() => { const ta = document.querySelector('.tb-ta'); ta.setSelectionRange(4, 4); ta.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  await page.waitForTimeout(700);
+  // Scribble, for writing lower down the page: it moves the selection to the end and adds new lines first
+  const scribble = (text) => page.evaluate((t) => {
+    const ta = document.querySelector('.tb-ta');
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    document.execCommand('insertText', false, t);
+    return ta.value;
+  }, text);
+  ok((await scribble('\n\nquickly')) === 'Walk quickly with the engineer', 'writing lands at the cursor, on the same line, spaced');
+  ok((await scribble('\n')) === 'Walk quickly with the engineer', 'a new line from writing is dropped');
+  ok((await scribble('\nslowly')) === 'Walk quickly slowly with the engineer', 'the next writing follows on from the last');
+  await page.evaluate(() => { const ta = document.querySelector('.tb-ta'); ta.setSelectionRange(ta.value.length, ta.value.length); ta.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  await page.waitForTimeout(700);
+  ok((await scribble('\n\n\nDone.')) === 'Walk quickly slowly with the engineer Done.', 'at the end of the text too');
+  await page.evaluate(() => { const ta = document.querySelector('.tb-ta'); ta.setSelectionRange(9, 9); document.execCommand('insertText', false, ' '); });
+  ok((await note()).blocks[0].text === 'Walk quic kly slowly with the engineer Done.', 'a single space (splitting a word) stays where it was drawn');
+  await page.evaluate(() => { const ta = document.querySelector('.tb-ta'); ta.setSelectionRange(9, 10); document.execCommand('delete'); ta.setSelectionRange(ta.value.length, ta.value.length); });
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Next');
+  ok((await note()).blocks[0].text === 'Walk quickly slowly with the engineer Done.\nNext', 'Enter still starts a new line');
+
   console.log('iPad held upright');
   const tall = await browser.newContext({ ...devices['iPad Pro 11'], serviceWorkers: 'block' });
   const tp = await tall.newPage();
