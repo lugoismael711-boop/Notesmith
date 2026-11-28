@@ -136,7 +136,8 @@ body.show-note #note-pane { display: flex; }
 #note-pane { --fs: 20px; --lt: 34px; }
 
 .note-bar { background: var(--paper); border-bottom: 1px solid rgba(0, 0, 0, 0.08); }
-#note-scroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--paper); }
+/* the browser never scrolls the page by touch (so the Pencil can't move it); fingers scroll it in app.js */
+#note-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; background: var(--paper); touch-action: none; }
 #note-page {
   position: relative; min-height: 100%;
   padding: 18px max(var(--pr), env(safe-area-inset-right)) 0 calc(var(--pl) + env(safe-area-inset-left));

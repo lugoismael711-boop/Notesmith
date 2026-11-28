@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.3.3';
+export const VERSION = '1.4.0';
 
 // ---------- state ----------
 
@@ -507,6 +507,8 @@ function drawCaret(ta, typing) {
 function keepCaretInView(ta) {
   requestAnimationFrame(() => {
     if (document.activeElement !== ta) return;
+    // writing with the Pencil: the page stays still under the pen (just draw the caret)
+    if (performance.now() - lastPenT < 2500) { drawCaret(ta, true); return; }
     const sc = $('#note-scroll'), lt = lineHeight();
     const p = caretPos(ta);
     const r = ta.getBoundingClientRect(), sr = sc.getBoundingClientRect();
@@ -603,6 +605,50 @@ for (const t of ['pointerdown', 'pointermove']) {
     if (!penSeen()) notePen();
   }, true);
 }
+
+// ---------- scrolling the page: fingers only ----------
+// The page doesn't scroll by itself (touch-action: none), so the Pencil never moves it while you write.
+// One finger scrolls it here instead, with a flick that glides on.
+
+const scroller = $('#note-scroll');
+let drag = null, glide = 0;
+function stopGlide() { cancelAnimationFrame(glide); glide = 0; }
+scroller.addEventListener('pointerdown', (e) => {
+  stopGlide();                                     // any touch, Pencil too, stops a glide
+  if (e.pointerType !== 'touch') return;          // the Pencil writes, never scrolls
+  if (!e.isPrimary) { drag = null; return; }       // a second finger: a tap gesture, not a scroll
+  drag = { id: e.pointerId, y: e.clientY, top: scroller.scrollTop, moving: false, v: 0, lastY: e.clientY, lastT: e.timeStamp };
+});
+scroller.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dy = e.clientY - drag.y;
+  if (!drag.moving && Math.abs(dy) < 8) return;   // a tap, so far
+  drag.moving = true;
+  scroller.scrollTop = drag.top - dy;
+  const dt = e.timeStamp - drag.lastT;
+  if (dt > 0) drag.v = 0.8 * ((drag.lastY - e.clientY) / dt) + 0.2 * drag.v;   // px per ms, smoothed
+  drag.lastY = e.clientY;
+  drag.lastT = e.timeStamp;
+});
+function endDrag(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  if (!d.moving || e.timeStamp - d.lastT > 80) return;  // held still before lifting: no glide
+  let v = Math.max(-6, Math.min(6, d.v)), t = performance.now();
+  const step = (now) => {
+    const dt = Math.min(32, now - t);
+    t = now;
+    scroller.scrollTop += v * dt;
+    v *= Math.pow(0.95, dt / 16);
+    if (Math.abs(v) > 0.02) glide = requestAnimationFrame(step); else glide = 0;
+  };
+  glide = requestAnimationFrame(step);
+}
+scroller.addEventListener('pointerup', endDrag);
+scroller.addEventListener('pointercancel', endDrag);
+// a mouse or trackpad wheel still scrolls normally
+scroller.addEventListener('wheel', stopGlide, { passive: true });
 
 // ---------- two fingers tap: undo · three fingers tap: redo ----------
 
