@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.7.0';
+export const VERSION = '1.7.1';
 
 // ---------- state ----------
 
@@ -912,11 +912,53 @@ function setKeyboard(on) {
 }
 
 const blocksEl = $('#blocks');
+// ---------- handwriting goes where the cursor is ----------
+// Scribble puts converted writing where it was written, adding new lines to get there. Here it goes
+// where the blinking cursor is, on the same line: only Enter starts a new line. The cursor is where you
+// put it (a tap, a key, typing) or where the last writing ended; writing elsewhere doesn't move it.
+
+let caretMark = null;                              // { ta, s, e }
+const markCaret = (ta) => { caretMark = { ta, s: ta.selectionStart, e: ta.selectionEnd }; };
+const keysJustNow = () => performance.now() - lastKeyT < 600;
+
+/** Text that arrived without keys (Scribble, dictation): put it at the cursor, on the same line. */
+function placeAtCursor(ta, b, e) {
+  if (!(e instanceof InputEvent) || keysJustNow()) return false;
+  const kind = e.inputType || '';
+  if (!kind.startsWith('insert') || /Paste|Drop|Replacement|Composition/.test(kind)) return false;
+  const old = b.text, now = ta.value;
+  if (now.length <= old.length) return false;
+  let pre = 0;
+  while (pre < old.length && old[pre] === now[pre]) pre++;
+  let suf = 0;
+  while (suf < old.length - pre && old[old.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
+  if (pre + suf !== old.length) return false;      // something was replaced, not just added: leave it
+  const added = now.slice(pre, now.length - suf);
+  if (!/[\r\n]/.test(added) && !added.trim()) return false;   // just a space (Scribble's split-a-word line): where it was drawn
+  const mark = caretMark && caretMark.ta === ta && caretMark.s === caretMark.e && caretMark.s <= old.length ? caretMark.s : null;
+  const at = mark ?? pre;
+  let text = added.replace(/[\r\n]+/g, ' ').trim() ? added.replace(/^[\r\n]+/, '').replace(/[\r\n]+/g, ' ') : '';
+  if (at === pre && text === added) { markCaret(ta); return false; }   // already at the cursor, on its line
+  const before = old.slice(0, at), after = old.slice(at);
+  if (text) {
+    // spaced as if written straight on from the cursor
+    text = text.replace(/^[  ]+/, '');
+    const prev = before.slice(-1);
+    if (prev && !/[\s(\[{"“‘]/.test(prev) && !/^[.,;:!?)\]}'"”’…]/.test(text)) text = ' ' + text;
+  }
+  ta.value = before + text + after;
+  const pos = at + text.length;
+  ta.setSelectionRange(pos, pos);
+  caretMark = { ta, s: pos, e: pos };
+  return true;
+}
+
 blocksEl.addEventListener('input', (e) => {
   const ta = e.target;
   if (!ta.classList.contains('tb-ta')) return;
   const b = blockById(ta.closest('.blk').dataset.id);
   if (!b) return;
+  placeAtCursor(ta, b, e);
   if (!e.isComposing) L.tidyLists(ta);
   if (b.text === ta.value) { autosize(ta); return; }
   pushUndo(!keyStep);
@@ -924,6 +966,7 @@ blocksEl.addEventListener('input', (e) => {
   b.text = ta.value;
   autosize(ta);
   rememberFocus(ta);
+  if (keysJustNow()) markCaret(ta);
   if (typingWithKeys()) keepCaretInView(ta); else drawCaret(ta, true);
   save();
 });
@@ -935,6 +978,7 @@ for (const t of ['click', 'keyup', 'focusin']) {
   blocksEl.addEventListener(t, (e) => {
     if (!e.target.classList.contains('tb-ta')) return;
     rememberFocus(e.target);
+    if (t === 'click' || t === 'keyup') markCaret(e.target);     // you put the cursor here
     if (t === 'keyup' || kbdOn()) keepCaretInView(e.target); else drawCaret(e.target, true);
     document.body.classList.add('typing');
   });
@@ -1097,6 +1141,7 @@ function runKey(k) {
   keyStep = true;
   KEYS[k](ta);
   keyStep = false;
+  markCaret(ta);
 }
 const keybar = $('#keybar');
 keybar.addEventListener('pointerdown', (e) => {
