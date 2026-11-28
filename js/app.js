@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.8.0';
+export const VERSION = '1.9.0';
 
 // ---------- state ----------
 
@@ -231,7 +231,7 @@ function forgetProject(p) { setSavedProjects(savedProjects().filter((x) => x !==
 
 // ---------- meeting minutes: attendees and details ----------
 
-const emptyMeeting = () => ({ location: '', purpose: '', next: '', attendees: [] });
+const emptyMeeting = () => ({ location: '', purpose: '', next: '', attendees: [], actions: [] });
 /** A note's meeting details, tidied: { location, purpose, next, attendees: [{ name, company }] }. */
 function meetingOf(n) {
   const m = (n && n.meeting) || {};
@@ -239,7 +239,21 @@ function meetingOf(n) {
     location: String(m.location || ''), purpose: String(m.purpose || ''), next: String(m.next || ''),
     attendees: (Array.isArray(m.attendees) ? m.attendees : []).filter((a) => a && a.name)
       .map((a) => ({ name: String(a.name), company: String(a.company || '') })),
+    // action items: { id, text, owner, due: 'YYYY-MM-DD' or '', done }
+    actions: (Array.isArray(m.actions) ? m.actions : []).filter((a) => a && typeof a === 'object')
+      .map((a) => ({ id: String(a.id || uid('a')), text: String(a.text || ''), owner: String(a.owner || ''),
+        due: /^\d{4}-\d{2}-\d{2}$/.test(a.due || '') ? a.due : '', done: !!a.done })),
   };
+}
+const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const isOverdue = (a) => !a.done && !!a.due && a.due < todayISO();
+const fmtDue = (d) => (d ? new Date(d + 'T12:00').toLocaleDateString([], { dateStyle: 'medium' }) : '');
+const openActions = (n) => (typeOf(n).id === 'meeting' ? meetingOf(n).actions.filter((a) => !a.done && a.text.trim()).length : 0);
+function actionsHTML(n) {
+  const acts = typeOf(n).id === 'meeting' ? meetingOf(n).actions.filter((a) => a.text.trim()) : [];
+  if (!acts.length) return '';
+  return `<h2>Action items</h2><table class="ai"><tr><th>#</th><th>Action item</th><th>Owner</th><th>Due</th><th>Status</th></tr>` +
+    acts.map((a, i) => `<tr><td>${i + 1}</td><td>${esc(a.text)}</td><td>${esc(a.owner)}</td><td>${esc(fmtDue(a.due))}</td><td>${a.done ? 'Done' : 'Open'}</td></tr>`).join('') + '</table>';
 }
 const personLabel = (a) => (a.company ? `${a.name} (${a.company})` : a.name);
 const personKey = (a) => `${a.name}|${a.company}`.toLowerCase();
@@ -325,7 +339,8 @@ function snippet(n) {
 
 function searchText(n) {
   const m = meetingOf(n);
-  return [n.title, typeOf(n).label, n.project || '', m.location, m.purpose, ...m.attendees.map(personLabel), ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
+  return [n.title, typeOf(n).label, n.project || '', m.location, m.purpose, ...m.attendees.map(personLabel),
+    ...m.actions.map((a) => `${a.text} ${a.owner}`), ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
 
@@ -400,7 +415,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 
 // ---------- the list ----------
 
-const attendeeCount = (n) => { const k = typeOf(n).id === 'meeting' ? meetingOf(n).attendees.length : 0; return k ? ` · ${k} attendee${k > 1 ? 's' : ''}` : ''; };
+const attendeeCount = (n) => {
+  const k = typeOf(n).id === 'meeting' ? meetingOf(n).attendees.length : 0, o = openActions(n);
+  return (k ? ` · ${k} attendee${k > 1 ? 's' : ''}` : '') + (o ? ` · ${o} open action item${o > 1 ? 's' : ''}` : '');
+};
 const fmtCreated = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 const SORTS = [
@@ -527,7 +545,7 @@ function renderInfo() {
 /** Meeting minutes: attendees and details in a box at the top of the page (tap it to edit them). */
 function renderMeeting() {
   const box = $('#note-meeting');
-  if (!cur || typeOf(cur).id !== 'meeting') { box.hidden = true; return; }
+  if (!cur || typeOf(cur).id !== 'meeting') { box.hidden = true; renderActions(); return; }
   const m = meetingOf(cur);
   const row = (k, v) => `<div class="mt-row"><span class="mt-k">${k}</span><span class="mt-v">${v}</span></div>`;
   box.innerHTML = [
@@ -539,7 +557,109 @@ function renderMeeting() {
     m.next ? row('Next meeting', esc(fmtCreated(m.next))) : '',
   ].join('');
   box.hidden = false;
+  renderActions();
 }
+
+// ---------- meeting minutes: the action items table ----------
+
+/** The open note's action items (made tidy and kept on the note, so each keeps its id). */
+function noteActions() {
+  const m = cur.meeting;
+  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || m.actions.some((a) => !a || !a.id)) cur.meeting = meetingOf(cur);
+  return cur.meeting.actions;
+}
+function fitCell(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+
+function renderActions() {
+  const box = $('#note-actions');
+  if (!cur || typeOf(cur).id !== 'meeting') { box.hidden = true; box.innerHTML = ''; return; }
+  const acts = noteActions(), im = kbdOn() ? 'text' : 'none';
+  const open = acts.filter((a) => !a.done && a.text.trim()).length;
+  box.innerHTML = `<div class="ai-title"><b>Action items</b><span class="ai-count">${acts.length ? `${open} open` : ''}</span></div>
+    ${acts.length ? '<div class="ai-head" aria-hidden="true"><span class="c"></span><span class="n">#</span><span class="t">Action item</span><span class="o">Owner</span><span class="u">Due</span><span class="d"></span></div>' : ''}
+    ${acts.map((a, i) => `<div class="ai-row ${a.done ? 'done' : ''} ${isOverdue(a) ? 'overdue' : ''}" data-ai="${esc(a.id)}">
+      <button type="button" class="ai-check" aria-pressed="${a.done}" aria-label="Done">✓</button>
+      <span class="ai-num">${i + 1}.</span>
+      <textarea class="ai-text" rows="1" placeholder="Action item" inputmode="${im}" aria-label="Action item ${i + 1}">${esc(a.text)}</textarea>
+      <span class="ai-owner"><input class="ai-owner-in" value="${esc(a.owner)}" placeholder="Owner" autocomplete="off" inputmode="${im}" aria-label="Owner"><button type="button" class="ai-pick" aria-label="Pick the owner from the attendees">▾</button></span>
+      <input class="ai-due" type="date" value="${esc(a.due)}" aria-label="Due date">
+      <button type="button" class="ai-del" aria-label="Delete action item ${i + 1}">×</button>
+    </div>`).join('')}
+    ${acts.length ? '' : '<p class="ai-none">No action items yet.</p>'}
+    <button type="button" class="ai-add">＋ Add action item</button>`;
+  box.hidden = false;
+  for (const t of $$('.ai-text', box)) fitCell(t);
+}
+
+/** A new action item (after another one, or at the end), ready to write in. */
+function addAction(afterId) {
+  if (!cur) return;
+  pushUndo();
+  const acts = noteActions(), a = { id: uid('a'), text: '', owner: '', due: '', done: false };
+  const i = afterId ? acts.findIndex((x) => x.id === afterId) : -1;
+  acts.splice(i < 0 ? acts.length : i + 1, 0, a);
+  save();
+  renderActions();
+  renderList();
+  const t = $(`.ai-row[data-ai="${CSS.escape(a.id)}"] .ai-text`);
+  if (t) { t.focus({ preventScroll: true }); t.scrollIntoView({ block: 'nearest' }); }
+}
+
+const actionsEl = $('#note-actions');
+const actionOf = (el) => { const row = el.closest('.ai-row'); return row && cur ? noteActions().find((x) => x.id === row.dataset.ai) : null; };
+actionsEl.addEventListener('input', (e) => {
+  const a = actionOf(e.target);
+  if (!a) return;
+  if (e.target.classList.contains('ai-text')) { pushUndo(true); a.text = e.target.value; fitCell(e.target); }
+  else if (e.target.classList.contains('ai-owner-in')) { pushUndo(true); a.owner = e.target.value; }
+  else return;
+  save();
+});
+actionsEl.addEventListener('change', (e) => {
+  if (!e.target.classList.contains('ai-due')) return;
+  const a = actionOf(e.target);
+  if (!a || a.due === e.target.value) return;
+  pushUndo();
+  a.due = e.target.value;
+  e.target.closest('.ai-row').classList.toggle('overdue', isOverdue(a));
+  save();
+});
+actionsEl.addEventListener('keydown', (e) => {
+  // Enter in an action item: the next action item
+  if (e.key === 'Enter' && !e.shiftKey && e.target.classList.contains('ai-text')) { e.preventDefault(); addAction(e.target.closest('.ai-row').dataset.ai); }
+});
+actionsEl.addEventListener('click', async (e) => {
+  if (e.target.closest('.ai-add')) return addAction();
+  const a = actionOf(e.target);
+  if (!a) return;
+  if (e.target.closest('.ai-check')) {
+    pushUndo();
+    a.done = !a.done;
+    save();
+    renderActions();
+    renderList();
+  } else if (e.target.closest('.ai-del')) {
+    pushUndo();
+    const kept = noteActions().filter((x) => x.id !== a.id);
+    cur.meeting.actions = kept;
+    save();
+    renderActions();
+    renderList();
+    toast('Action item deleted', 'Undo', undo);
+  } else if (e.target.closest('.ai-pick')) {
+    const people = meetingOf(cur).attendees;
+    const v = await menu(e.target.closest('.ai-pick'), [
+      { note: people.length ? 'Owner' : 'Add attendees in Document info to pick them here' },
+      ...people.map((p) => ({ label: personLabel(p), value: 'p:' + p.name, checked: a.owner === p.name })),
+      ...(a.owner ? ['-', { label: 'No owner', value: 'clear' }] : []),
+    ]);
+    if (!v) return;
+    pushUndo();
+    a.owner = v === 'clear' ? '' : v.slice(2);
+    save();
+    renderActions();
+  }
+});
 $('#note-meeting').addEventListener('click', () => editInfo('meeting'));
 
 const zz = (v) => String(v).padStart(2, '0');
@@ -715,6 +835,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
         purpose: el('purpose').value.replace(/\s+/g, ' ').trim(),
         next: !nv || isNaN(new Date(nv)) ? '' : mt.next && nv === localInput(mt.next) ? mt.next : new Date(nv).toISOString(),
         attendees: att,
+        actions: mt.actions || [],
       };
     })(),
   };
@@ -1026,7 +1147,7 @@ const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
 function syncKbdKey() {
   $('#kbd-key').setAttribute('aria-pressed', String(kbdOn()));
-  for (const f of $$('#note-title, #search')) setInputMode(f);
+  for (const f of $$('#note-title, #search, .ai-text, .ai-owner-in')) setInputMode(f);
 }
 
 function setKeyboard(on) {
@@ -1270,6 +1391,18 @@ let repeatT = null;
 const stopRepeat = () => { clearTimeout(repeatT); repeatT = null; };
 function runKey(k) {
   if (k === 'kbd') return setKeyboard(!kbdOn());
+  const f = document.activeElement;
+  if (f && f.closest && f.closest('#note-actions') && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date') {
+    lastKeyT = performance.now();
+    if (k === 'enter' && f.classList.contains('ai-text')) addAction(f.closest('.ai-row').dataset.ai);
+    else if (k === 'bksp') {
+      const s = f.selectionStart, e = f.selectionEnd;
+      if (s !== e) f.setRangeText('', s, e, 'end');
+      else if (s > 0) f.setRangeText('', s - 1, s, 'end');
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    return;
+  }
   const ta = keyTarget();
   if (!ta) return;
   lastKeyT = performance.now();
@@ -1608,6 +1741,11 @@ function noteText(n) {
     if (m.location) out.push('Location: ' + m.location);
     if (m.attendees.length) out.push('Attendees: ' + m.attendees.map(personLabel).join(', '));
     if (m.next) out.push('Next meeting: ' + fmtCreated(m.next));
+    const acts = m.actions.filter((a) => a.text.trim());
+    if (acts.length) {
+      out.push('Action items:');
+      acts.forEach((a, i) => out.push(`${i + 1}. ${a.text}${a.owner ? ' — ' + a.owner : ''}${a.due ? ' — due ' + fmtDue(a.due) : ''}${a.done ? ' (done)' : ''}`));
+    }
   }
   out.push('');
   for (const b of n.blocks) {
@@ -1638,12 +1776,14 @@ html{background:${pp.bg}}
 body{font:18px/1.7 ${FONTS[st.font].css};color:${st.color};background:${pp.bg};max-width:760px;margin:0 auto;padding:24px 16px 48px 56px;
   background-image:linear-gradient(90deg,transparent 36px,${pp.margin} 36px,${pp.margin} 38px,transparent 38px)}
 h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px;margin:0 0 24px}
+.ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}h2{font-size:20px;margin:28px 0 4px}
 .m{border-collapse:collapse;margin:0 0 24px;font-size:16px}.m th{text-align:left;vertical-align:top;padding:4px 18px 4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;white-space:nowrap}.m td{padding:4px 0}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
 </style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
 ${parts.join('\n')}
+${actionsHTML(n)}
 </body></html>`;
   await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
 }

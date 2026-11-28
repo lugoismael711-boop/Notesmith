@@ -15,6 +15,9 @@ It's a free web app that you install to the Home Screen. There's no account, no 
   - **Meeting minutes** have meeting details in Document info: **attendees** (name and company or role), purpose, location and next meeting, all optional.
     - People from earlier meetings are suggested as you write a name, and **Same people as last meeting** copies the attendee list of the project's previous minutes in one tap.
     - The details show in a box at the top of the page (tap it to edit). The card shows how many attended, search finds meetings by attendee, and copy and export include the details.
+    - An **Action items** table under the details: number, done ✓, action item, **owner** (write it, or pick an attendee with ▾) and **due date**.
+      - Enter starts the next one, and × deletes one (with Undo). Overdue dates show in red.
+      - The card shows how many are still open. Search, copy and the export include them.
   - The type, project and meeting details are saved with the document, for the Word / PDF export.
 - **An aged notebook** (the default): a worn leather cover with stitching, yellowed pages with grain, foxing, an old coffee ring and darkened edges, faded rules and ink, and sepia accents. It ages any paper and ink a note uses. Switch to **Classic** in the list's ⋯ menu (Notebook style).
 - **A classic notebook.** Each note is a lined page with a red margin line (and punched holes on iPad). Photos are taped in, and the list of notes is the notebook's cover.
@@ -75,7 +78,7 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 
 A note is a list of blocks: `text`, `ink` and `photo`. Text blocks sit between the other blocks.
 
-Each note also has a `type`: `scratch`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for meeting minutes, `meeting`: `{ attendees: [{ name, company }], purpose, location, next }`.
+Each note also has a `type`: `scratch`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for meeting minutes, `meeting`: `{ attendees: [{ name, company }], purpose, location, next, actions: [{ id, text, owner, due, done }] }`.
 
 - **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
 - **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
