@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.4.2';
+export const VERSION = '1.5.0';
 
 // ---------- state ----------
 
@@ -88,11 +88,58 @@ function setStyle(patch) {
   save();
 }
 
+// ---------- document types ----------
+// Every document has a type: a built-in one or one you add. The Word / PDF export will use it.
+
+export const TYPES = [
+  { id: 'scratch', label: 'Scratch pad' },
+  { id: 'meeting', label: 'Meeting minutes' },
+  { id: 'standup', label: 'Daily stand-up' },
+  { id: 'site', label: 'Site visit notes' },
+  { id: 'note', label: 'Note' },
+];
+const CUSTOM = 'custom:';                 // a type you added: 'custom:Punch list'
+function savedTypes() {
+  try { return (JSON.parse(localStorage.getItem('customTypes') || '[]') || []).filter((x) => typeof x === 'string' && x.trim()); } catch { return []; }
+}
+function setSavedTypes(list) { setPref('customTypes', JSON.stringify([...new Set(list)])); }
+/** The types you added: the saved ones, plus any a document uses (one restored from a backup, say). */
+function customTypes() {
+  const set = new Set(savedTypes());
+  for (const n of all) if (n.type && n.type.startsWith(CUSTOM) && n.type.length > CUSTOM.length) set.add(n.type.slice(CUSTOM.length));
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+function allTypes() {
+  return [...TYPES, ...customTypes().map((l) => ({ id: CUSTOM + l, label: l, custom: true }))];
+}
+function typeOf(n) {
+  const id = (n && n.type) || 'note';
+  const t = TYPES.find((x) => x.id === id);
+  if (t) return { id, label: t.label, cls: 't-' + id };
+  if (id.startsWith(CUSTOM) && id.length > CUSTOM.length) return { id, label: id.slice(CUSTOM.length), cls: 't-custom' };
+  return { id: 'note', label: 'Note', cls: 't-note' };
+}
+const typePill = (n) => { const t = typeOf(n); return `<span class="type-pill ${t.cls}">${esc(t.label)}</span>`; };
+/** Add a type by name (a name that is already a type is that type). Returns the type's id. */
+function addType(label) {
+  label = String(label || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!label) return null;
+  const b = TYPES.find((t) => t.label.toLowerCase() === label.toLowerCase());
+  if (b) return b.id;
+  const have = customTypes().find((l) => l.toLowerCase() === label.toLowerCase()) || label;
+  setSavedTypes([...savedTypes(), have]);
+  return CUSTOM + have;
+}
+const typeInUse = (id) => all.some((n) => typeOf(n).id === id);
+function removeType(id) {
+  if (id.startsWith(CUSTOM)) setSavedTypes(savedTypes().filter((x) => x !== id.slice(CUSTOM.length)));
+}
+
 // ---------- the model ----------
 
-function newNote() {
+function newNote(type = 'note') {
   const t = now();
-  return { id: uid('n'), title: '', created: t, updated: t, style: defaultStyle(), blocks: [{ id: uid('b'), type: 'text', text: '' }] };
+  return { id: uid('n'), title: '', type, created: t, updated: t, style: defaultStyle(), blocks: [{ id: uid('b'), type: 'text', text: '' }] };
 }
 
 /** Text blocks sit between every other block: text, X, text, Y, text. Neighbouring texts are merged. */
@@ -120,7 +167,7 @@ function noteTitle(n) {
   if (t) return plainLine(t.text.trim().split('\n')[0]).slice(0, 80);
   if (n.blocks.some((b) => b.type === 'ink')) return 'Handwritten note';
   if (n.blocks.some((b) => b.type === 'photo')) return 'Photo note';
-  return 'New note';
+  return typeOf(n).id === 'note' ? 'New note' : typeOf(n).label;   // an empty scratch pad is "Scratch pad"
 }
 const plainLine = (s) => s.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -140,13 +187,13 @@ function snippet(n) {
 }
 
 function searchText(n) {
-  return [n.title, ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
+  return [n.title, typeOf(n).label, ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
 
 // ---------- saving and undo ----------
 
-function snapshot() { return JSON.stringify({ title: cur.title, style: cur.style, blocks: cur.blocks }); }
+function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, created: cur.created, style: cur.style, blocks: cur.blocks }); }
 
 /** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
 function pushUndo(coalesce = false) {
@@ -162,9 +209,12 @@ function pushUndo(coalesce = false) {
 function restore(snap) {
   const s = JSON.parse(snap);
   cur.title = s.title;
+  cur.type = s.type;
+  if (s.created) cur.created = s.created;
   cur.style = s.style;
   cur.blocks = s.blocks;
   $('#note-title').value = cur.title;
+  renderInfo();
   applyStyle();
   renderBlocks();
   syncStylePanel();
@@ -210,15 +260,13 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 
 // ---------- the list ----------
 
-function fmtDate(iso) {
-  const d = new Date(iso), t = new Date();
-  if (d.toDateString() === t.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === t.getFullYear() ? undefined : 'numeric' });
-}
+const fmtCreated = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 function renderList() {
   const q = $('#search').value.trim().toLowerCase();
-  all.sort((a, b) => (b.updated > a.updated ? 1 : -1));
+  // newest first: by date created (like the pages of a notebook) or by last edit
+  const key = pref('sort', 'created') === 'edited' ? 'updated' : 'created';
+  all.sort((a, b) => (b[key] > a[key] ? 1 : b[key] < a[key] ? -1 : 0));
   const words = q.split(/\s+/).filter(Boolean);
   const shown = all.filter((n) => !words.length || words.every((w) => searchText(n).includes(w)));
   const ul = $('#note-list');
@@ -228,8 +276,9 @@ function renderList() {
     const st = noteStyle(n), pp = PAPERS[st.paper];
     return `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"
       style="--card:${pp.bg};--card-rule:${pp.rule};--card-margin:${pp.margin}">
-      <span class="ni-text"><b style="font-family:${esc(FONTS[st.font].css)};color:${esc(st.color)}">${esc(noteTitle(n))}</b>
-      <span class="ni-meta">${esc(fmtDate(n.updated))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}</span>
+      <span class="ni-text"><span class="ni-top">${typePill(n)}</span>
+      <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(st.color)}">${esc(noteTitle(n))}</b>
+      <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}</span>
       <span class="ni-snip">${esc(snippet(n))}</span></span>
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
     </button></li>`;
@@ -246,13 +295,108 @@ $('#note-list').addEventListener('click', (e) => {
   const b = e.target.closest('.note-item');
   if (b) location.hash = '#/n/' + b.dataset.id;
 });
-$('#new-note').addEventListener('click', async () => {
-  const n = newNote();
+async function createNote(type = 'note') {
+  const n = newNote(type);
   all.unshift(n);
-  openNote(n.id);                    // open at once: what's typed next goes into it
+  openNote(n.id);                    // open at once: what's written next goes into it
   location.hash = '#/n/' + n.id;
   await flush(n);
+}
+$('#new-scratch').addEventListener('click', () => createNote('scratch'));
+$('#new-note').addEventListener('click', async (e) => {
+  const v = await menu(e.currentTarget, [
+    { note: 'New document' },
+    ...allTypes().map((t) => ({ label: t.label, value: 't:' + t.id })),
+    '-',
+    { label: '＋ New type…', value: 'add' },
+  ]);
+  if (!v) return;
+  if (v === 'add') { const id = await askTypeName(); if (id) createNote(id); }
+  else createNote(v.slice(2));
 });
+
+/** Ask for the name of a new type of document. Returns its id. */
+async function askTypeName() {
+  const r = await dialog({
+    title: 'New type of document',
+    body: `<input name="newtype" class="info-input" placeholder="e.g. Punch list" autocomplete="off" inputmode="${kbdOn() ? 'text' : 'none'}">`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Create', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const i = d.querySelector('input');
+      i.focus();
+      i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); } });
+    },
+  });
+  return r.value === 'ok' ? addType(r.form.elements.namedItem('newtype').value) : null;
+}
+
+// ---------- document info: title, type, date created ----------
+
+function renderInfo() {
+  if (!cur) return;
+  const t = typeOf(cur), pill = $('#note-type');
+  pill.className = 'type-pill ' + t.cls;
+  pill.textContent = t.label;
+  $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
+}
+
+async function editInfo() {
+  if (!cur) return;
+  const z = (v) => String(v).padStart(2, '0');
+  const local = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; };
+  const chips = (sel) => allTypes().map((t) => `<label class="type-chip"><input type="radio" name="doctype" value="${esc(t.id)}" ${t.id === sel ? 'checked' : ''}><span>${esc(t.label)}</span>` +
+    (t.custom && !typeInUse(t.id) ? `<button type="button" class="chip-x" data-remove="${esc(t.id)}" aria-label="Remove the type ${esc(t.label)}">×</button>` : '') + '</label>').join('');
+  const im = kbdOn() ? 'text' : 'none';
+  const r = await dialog({
+    title: 'Document info',
+    cls: 'dlg-wide info-dlg',
+    body: `<label class="lbl" for="info-title">Title</label>
+      <input id="info-title" name="doctitle" class="info-input" value="${esc(cur.title || '')}" placeholder="${esc(noteTitle(cur))}" autocomplete="off" inputmode="${im}">
+      <div class="lbl">Type</div>
+      <div class="type-chips">${chips(typeOf(cur).id)}</div>
+      <div class="add-type"><input name="newtype" class="info-input" placeholder="Add a type, e.g. Punch list" autocomplete="off" inputmode="${im}">
+        <button type="button" class="add-type-btn">＋ Add</button></div>
+      <label class="lbl" for="info-created">Date created</label>
+      <input id="info-created" name="created" type="datetime-local" class="info-input" value="${local(cur.created)}">
+      <p class="info-edited">Last edited ${esc(fmtCreated(cur.updated))}</p>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Done', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const box = d.querySelector('.type-chips'), add = d.querySelector('input[name="newtype"]');
+      const picked = () => (d.querySelector('input[name="doctype"]:checked') || {}).value || typeOf(cur).id;
+      const doAdd = () => { const id = addType(add.value); if (!id) return; add.value = ''; box.innerHTML = chips(id); };
+      d.querySelector('.add-type-btn').addEventListener('click', doAdd);
+      add.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
+      d.querySelector('#info-title').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); }
+      });
+      box.addEventListener('click', (e) => {          // × on a type no document uses
+        const x = e.target.closest('[data-remove]');
+        if (!x) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const keep = picked() === x.dataset.remove ? typeOf(cur).id : picked();
+        removeType(x.dataset.remove);
+        box.innerHTML = chips(allTypes().some((t) => t.id === keep) ? keep : 'note');
+      });
+    },
+  });
+  if (r.value !== 'ok') return;
+  const f = r.form.elements;
+  const title = f.namedItem('doctitle').value;
+  const type = (r.form.querySelector('input[name="doctype"]:checked') || {}).value || typeOf(cur).id;
+  const cv = f.namedItem('created').value;
+  const created = cv && cv !== local(cur.created) && !isNaN(new Date(cv)) ? new Date(cv).toISOString() : cur.created;
+  if (title === (cur.title || '') && type === typeOf(cur).id && created === cur.created) return;
+  pushUndo();
+  cur.title = title;
+  cur.type = type;
+  cur.created = created;
+  $('#note-title').value = cur.title;
+  renderInfo();
+  save();
+  renderList();
+}
+$('#note-info').addEventListener('click', editInfo);
 
 // ---------- opening a note ----------
 
@@ -270,7 +414,7 @@ function openNote(id) {
   if (!cur) { renderList(); return; }
   cur.blocks = normalize(cur.blocks);
   $('#note-title').value = cur.title || '';
-  $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
+  renderInfo();
   applyStyle();
   renderBlocks();
   renderList();
@@ -1067,7 +1211,7 @@ const blobToDataURL = (blob) => new Promise((res, rej) => {
 const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'Note';
 
 function noteText(n) {
-  const out = [noteTitle(n), ''];
+  const out = [noteTitle(n), `${typeOf(n).label} · ${fmtCreated(n.created)}`, ''];
   for (const b of n.blocks) {
     if (b.type === 'text') { if (b.text.trim()) out.push(b.text.replace(/ /g, ' ')); }
     else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
@@ -1099,7 +1243,7 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
-</style></head><body><h1>${esc(title)}</h1><p class="d">${esc(new Date(n.created).toLocaleString())}</p>
+</style></head><body><h1>${esc(title)}</h1><p class="d">${esc(typeOf(n).label)} · ${esc(fmtCreated(n.created))}</p>
 ${parts.join('\n')}
 </body></html>`;
   await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
@@ -1117,7 +1261,7 @@ async function backupAll() {
     list.push({ id: r.id, name: r.name, type: r.type, w: r.w, h: r.h, added: r.added, taken: r.taken,
       data: await blobToDataURL(r.blob), thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
-  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, media: list };
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
   const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
   $('#toast').hidden = true;
@@ -1129,6 +1273,7 @@ async function restoreFrom(file) {
   try { data = JSON.parse(await file.text()); } catch { return toast('That file is not a Notesmith backup.'); }
   if (!data || data.app !== 'Notesmith' || !Array.isArray(data.notes)) return toast('That file is not a Notesmith backup.');
   toast('Restoring…');
+  if (Array.isArray(data.types)) setSavedTypes([...savedTypes(), ...data.types.filter((x) => typeof x === 'string' && x.trim())]);
   for (const m of data.media || []) {
     if (await media.load(m.id)) continue;
     const blob = await (await fetch(m.data)).blob();
@@ -1159,6 +1304,10 @@ $('#app-menu').addEventListener('click', async (e) => {
     '-',
     { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
     '-',
+    { note: 'Sort the list by' },
+    { label: 'Date created', value: 'sort-created', checked: pref('sort', 'created') !== 'edited' },
+    { label: 'Last edited', value: 'sort-edited', checked: pref('sort', 'created') === 'edited' },
+    '-',
     { note: 'Fingers on the handwriting pad' },
     { label: 'Draw until a Pencil is used', value: 'f-auto', checked: fm === 'auto' },
     { label: 'Always scroll', value: 'f-scroll', checked: fm === 'scroll' },
@@ -1174,17 +1323,21 @@ $('#app-menu').addEventListener('click', async (e) => {
   else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');
   else if (v && v.startsWith('f-')) setFingersMode(v.slice(2));
   else if (v && v.startsWith('c-')) { setPref('cover', v.slice(2)); applyCover(); }
+  else if (v === 'sort-created' || v === 'sort-edited') { setPref('sort', v.slice(5)); renderList(); }
 });
 
 $('#note-menu').addEventListener('click', async (e) => {
   if (!cur) return;
   const v = await menu(e.currentTarget, [
+    { label: 'ⓘ Document info…', value: 'info' },
+    '-',
     { label: '⇪ Export as a web page', value: 'html' },
     { label: '⧉ Copy as text', value: 'copy' },
     '-',
     { label: '🗑 Delete note', value: 'delete', danger: true },
   ]);
-  if (v === 'html') exportHTML(cur);
+  if (v === 'info') editInfo();
+  else if (v === 'html') exportHTML(cur);
   else if (v === 'copy') {
     try { await navigator.clipboard.writeText(noteText(cur)); toast('Copied'); } catch { toast('Could not copy'); }
   } else if (v === 'delete') {
