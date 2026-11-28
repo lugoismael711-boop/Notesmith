@@ -487,6 +487,9 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('.menu [data-v="t:meeting"]');
   await page.waitForSelector('.info-dlg');
   ok(await page.isVisible('.meeting-sec'), 'meeting minutes ask for the meeting details');
+  const modes = await page.$$eval('.info-dlg input[inputmode]', (xs) => [...new Set(xs.map((x) => x.getAttribute('inputmode')))]);
+  ok(modes.length === 1 && modes[0] === 'text' && (await page.getAttribute('#note-title', 'inputmode')) === 'none',
+    'document info brings up the keyboard (the page stays Pencil-first)');
   await page.fill('#info-title', 'OAC meeting #13');
   await page.fill('#info-project', 'Riverside Tower');
   await page.fill('#info-location', 'Site trailer');
@@ -516,6 +519,11 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForSelector('.info-dlg');
   await page.fill('#info-title', 'OAC meeting #14');
   await page.fill('#info-project', 'Riverside Tower');
+  const roster = await page.evaluate(() => JSON.parse(localStorage.getItem('projectPeople'))['riverside tower']);
+  ok(roster && roster.people.length === 2 && roster.people.some((a) => a.name === 'Sam Lee' && a.company === 'Architect'), 'the attendees were saved to the project');
+  ok(await page.isVisible('.att-suggest [data-person="Jane Doe"]') && (await page.textContent('.att-suggest')).includes('Riverside Tower people'),
+    "the project's people are offered at once");
+  ok((await page.textContent('.att-all')).includes('Riverside Tower (2)'), 'and all of them in one tap');
   ok((await page.textContent('.att-copy')).includes('OAC meeting #13'), 'the next meeting offers the same people as the last one of the project');
   await page.click('.att-copy');
   ok(await page.locator('.att-list li').count() === 2, 'all of them in one tap');
@@ -530,6 +538,17 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('.dlg button[value="ok"]');
   n = await noteWhen((x) => x.title === 'OAC meeting #14');
   ok(n.meeting.attendees.length === 2, 'saved');
+  await page.click('#new-note');
+  await page.click('.menu [data-v="t:meeting"]');
+  await page.waitForSelector('.info-dlg');
+  await page.fill('#info-project', 'Harbor Point Garage');
+  ok(!(await page.isVisible('.att-suggest [data-person="Jane Doe"]')), "another project doesn't offer Riverside Tower's people");
+  await page.fill('#info-project', 'Riverside Tower');
+  await page.click('.att-suggest .proj-chip-wrap:has([data-person="Jane Doe"]) .chip-x');
+  ok(!(await page.isVisible('.att-suggest [data-person="Jane Doe"]')) &&
+    !(await page.evaluate(() => JSON.parse(localStorage.getItem('projectPeople'))['riverside tower'].people.some((a) => a.name === 'Jane Doe'))),
+    'someone can be taken off a project');
+  await page.click('.dlg button[value="cancel"]');
   await page.fill('#search', 'architect');
   ok(await page.locator('.note-item').count() === 2, 'search finds meetings by attendee');
   await page.fill('#search', '');

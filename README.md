@@ -13,7 +13,7 @@ It's a free web app that you install to the Home Screen. There's no account, no 
   - **✎ Scratch pad** starts a scratch pad in one tap, with no questions. **＋ New** starts any type and asks for its info first (Cancel makes nothing).
   - **Sort** the list with the button above it: date created (newest or oldest first), last edited, title, type or project. Type and project show the list in groups.
   - **Meeting minutes** have meeting details in Document info: **attendees** (name and company or role), purpose, location and next meeting, all optional.
-    - People from earlier meetings are suggested as you write a name, and **Same people as last meeting** copies the attendee list of the project's previous minutes in one tap.
+    - **Each project keeps its people.** Saving meeting minutes saves the attendees to the project. The next minutes for that project offer them right away (tap one, or **Add everyone on the project**), and × takes someone off the project. People from other projects are suggested as you write a name, and **Same people as last meeting** copies the attendee list of the project's previous minutes. The action item owner picker lists the project's people too.
     - The details show in a box at the top of the page (tap it to edit). The card shows how many attended, search finds meetings by attendee, and copy and export include the details.
     - An **Action items** table under the details: number, done ✓, action item, **owner** (write it, or pick an attendee with ▾) and **due date**.
       - Enter starts the next one, and × deletes one (with Undo). Overdue dates show in red.
@@ -29,6 +29,7 @@ It's a free web app that you install to the Home Screen. There's no account, no 
   - **Lines:** ruled, grid, dots or plain.
 
   New notes start with the last look you picked. Change the cover color in the list's ⋯ menu.
+- **Forms use the keyboard.** In Document info and New document, tapping a field brings up the keyboard (you can still write in it with the Pencil).
 - **Pencil first.** On iPad the on-screen keyboard never comes up by itself; write with Apple Pencil, or tap **⌨** when you want the keyboard. (iPhone has no Pencil, so it keeps its keyboard.)
 - **Writing goes where the cursor is.** Handwriting turned into text lands at the blinking cursor, on the same line, wherever on the page you write it. Only Enter starts a new line. Tap to move the cursor.
 - **Finger taps:** tap with **two fingers to undo**, **three fingers to redo**, in a note and on the handwriting pad.
