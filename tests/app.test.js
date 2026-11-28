@@ -2,6 +2,13 @@
 // Scribble can't be automated: try it by hand on a real iPad before each release.
 const { chromium, devices } = require('playwright');
 const path = require('path');
+const fs = require('fs');
+
+// a new document of a type, from the ＋ New menu
+async function newDoc(p, type = 'note') {
+  await p.click('#new-note');
+  await p.click(`.menu [data-v="t:${type}"]`);
+}
 const URL_ = process.env.URL || 'http://localhost:8765/';
 const OUT = process.env.OUT || null;
 
@@ -40,7 +47,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.goto(URL_);
 
   console.log('Text and lists');
-  await page.click('#new-note');
+  await newDoc(page);
   // the empty paper is part of the text box, so Scribble works anywhere on the page
   const writable = await page.evaluate(() => {
     const sc = document.querySelector('#note-scroll').getBoundingClientRect();
@@ -193,7 +200,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   n = await note();
   ok(n.style.size === 32 && n.style.font === 'typewriter', 'undo takes back one style change');
   await page.click('#redo');
-  await page.click('#new-note');
+  await newDoc(page);
   n = await note();
   ok(n.style.font === 'typewriter' && n.style.paper === 'yellow', 'a new note starts with the last look');
   await page.click('#back').catch(() => {});
@@ -262,7 +269,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(await page.locator('.note-item').count() === 2, 'Undo brings the note back');
 
   console.log('Finger taps on the handwriting pad');
-  await page.click('#new-note');
+  await newDoc(page);
   await page.click('#add-ink');
   await page.waitForSelector('#pad:not([hidden])');
   const pb = await page.locator('#pad-canvas').boundingBox();
@@ -279,7 +286,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(padInk && padInk.strokes.length === 2, 'two-finger taps undo strokes, three fingers redo one');
 
   console.log('Writing with a pen keeps the page still');
-  await page.click('#new-note');
+  await newDoc(page);
   await page.click('.tb-ta');
   for (let i = 1; i <= 25; i++) { await page.keyboard.type('Line ' + i); await page.keyboard.press('Enter'); }
   // long after any key or pen event (Scribble may keep the pen's own events from the page)
@@ -311,12 +318,74 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForTimeout(400);
   ok((await page.evaluate(() => document.querySelector('#note-scroll').scrollTop)) === 0, 'starting to write does not scroll the page');
 
+  console.log('Document types and info');
+  await page.click('#new-scratch');
+  n = await note();
+  ok(n.type === 'scratch', 'one tap makes a scratch pad');
+  let card = page.locator('.note-item.current');
+  ok((await card.locator('.type-pill').textContent()) === 'Scratch pad' && (await card.locator('b').textContent()) === 'Scratch pad',
+    'its card shows the type (and the type as its title, until it has one)');
+  await newDoc(page, 'meeting');
+  ok((await note()).type === 'meeting', '＋ New makes a document of the type picked');
+  await page.click('#note-info');
+  await page.waitForSelector('.info-dlg');
+  await page.fill('#info-title', 'Stand-up — Level 4');
+  await page.click('.type-chip:has-text("Daily stand-up")');
+  await page.fill('#info-created', '2025-03-14T08:30');
+  await page.click('.dlg button[value="ok"]');
+  n = await noteWhen((x) => x.type === 'standup');
+  const when = await page.evaluate(() => { const d = new Date(window.__notesmith.current.created); return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()].join(); });
+  ok(n.title === 'Stand-up — Level 4' && n.type === 'standup' && when === '2025,3,14,8,30', 'document info sets the title, type and date created');
+  await page.waitForFunction(() => { const p = document.querySelector('.note-item.current .type-pill'); return p && p.textContent === 'Daily stand-up'; });
+  card = page.locator('.note-item.current');
+  ok((await card.locator('.ni-meta').textContent()).includes('Mar 14, 2025'), 'the card shows the type, title and date created');
+  ok((await page.textContent('#note-type')) === 'Daily stand-up' && (await page.textContent('#note-date')).includes('Mar 14, 2025'), 'the page shows the type and date');
+  ok((await page.textContent('#note-list li:last-child')).includes('Stand-up — Level 4'), 'the list is in order of date created');
+  await page.click('#note-info');
+  await page.waitForSelector('.info-dlg');
+  await page.fill('.info-dlg input[name="newtype"]', 'Punch list');
+  await page.click('.add-type-btn');
+  ok(await page.isChecked('.type-chip input[value="custom:Punch list"]'), 'a new type can be added, and is picked');
+  await page.click('.dlg button[value="ok"]');
+  n = await noteWhen((x) => x.type === 'custom:Punch list');
+  ok(n.type === 'custom:Punch list', 'the document takes the new type');
+  await page.click('#undo');
+  n = await noteWhen((x) => x.type === 'standup');
+  ok(n.type === 'standup', 'undo takes back a change of type');
+  await page.click('#new-note');
+  ok(await page.isVisible('.menu [data-v="t:custom:Punch list"]'), 'the new type is offered for new documents');
+  await page.click('.menu [data-v="t:custom:Punch list"]');
+  ok((await note()).type === 'custom:Punch list', 'a document of the new type');
+  await page.fill('#search', 'punch');
+  ok(await page.locator('.note-item').count() === 1, 'search finds documents by type');
+  await page.fill('#search', '');
+  await page.click('#note-info');
+  await page.waitForSelector('.info-dlg');
+  await page.fill('.info-dlg input[name="newtype"]', 'Temp');
+  await page.click('.add-type-btn');
+  await page.click('.type-chip:has-text("Temp") .chip-x');
+  ok(!(await page.isVisible('.type-chip:has-text("Temp")')), 'a type no document uses can be removed');
+  await page.click('.dlg button[value="cancel"]');
+  await page.click('#app-menu');
+  await page.click('.menu [data-v="sort-edited"]');
+  ok(!(await page.textContent('#note-list li:last-child')).includes('Stand-up'), 'the list can be sorted by last edited');
+  await page.click('#app-menu');
+  await page.click('.menu [data-v="sort-created"]');
+  await page.click('#note-list .note-item:has-text("Stand-up")');
+  await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.type === 'standup');
+  const dl = page.waitForEvent('download');
+  await page.click('#note-menu');
+  await page.click('.menu [data-v="html"]');
+  const exported = fs.readFileSync(await (await dl).path(), 'utf8');
+  ok(exported.includes('Daily stand-up') && exported.includes('Stand-up — Level 4'), 'the export carries the type and title');
+  if (OUT) await page.screenshot({ path: OUT + '/types.png' });
+
   console.log('iPad held upright');
   const tall = await browser.newContext({ ...devices['iPad Pro 11'], serviceWorkers: 'block' });
   const tp = await tall.newPage();
   tp.on('pageerror', (e) => errs.push(e.message));
   await tp.goto(URL_);
-  await tp.click('#new-note');
+  await newDoc(tp);
   ok(await tp.isVisible('#list-pane') && await tp.isVisible('#side-btn'), 'list beside the page, with the hide button');
   await tp.click('#side-btn');
   ok(!(await tp.isVisible('#list-pane')), 'the hide button hides the list');
@@ -328,7 +397,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   const pp = await phone.newPage();
   pp.on('pageerror', (e) => errs.push(e.message));
   await pp.goto(URL_);
-  await pp.click('#new-note');
+  await newDoc(pp);
   await pp.click('.tb-ta');
   await pp.keyboard.type('Phone note');
   ok(await pp.isVisible('#back') && !(await pp.isVisible('#list-pane')), 'one pane at a time on iPhone');

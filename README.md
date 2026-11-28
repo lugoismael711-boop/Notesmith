@@ -6,6 +6,12 @@ It's a free web app that you install to the Home Screen. There's no account, no 
 
 ## What it does
 
+- **Document types.** Every document has a type: Scratch pad, Meeting minutes, Daily stand-up, Site visit notes, Note, or one you add (Punch list, say).
+  - The list of notes shows each document's type, title and date created.
+  - Tap the type and date at the top of a page (or ⋯ › **Document info**) to change the title, the type or the date created, or to add a type.
+  - **✎ Scratch pad** starts a scratch pad in one tap. **＋ New** starts any type.
+  - Sort the list by date created or by last edited (list ⋯ menu).
+  - The type is saved with the document, for the Word / PDF export.
 - **A classic notebook.** Each note is a lined page with a red margin line (and punched holes on iPad). Photos are taped in, and the list of notes is the notebook's cover.
 - **Fonts and colors.** Tap **Aa Style** in a note to choose:
   - **Font:** Noteworthy, Bradley Hand, Marker Felt, Chalkboard, American Typewriter, Georgia or Helvetica. All are built into iPhone and iPad, so nothing downloads.
@@ -62,6 +68,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 ## How notes are stored
 
 A note is a list of blocks: `text`, `ink` and `photo`. Text blocks sit between the other blocks.
+
+Each note also has a `type`: `scratch`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added, and `created` / `updated` dates.
 
 - **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
 - **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
