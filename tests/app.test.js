@@ -187,7 +187,10 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     const ta = document.querySelector('.tb-ta'), cs = getComputedStyle(ta);
     return { font: cs.fontFamily, color: cs.color, paper: getComputedStyle(document.querySelector('#note-scroll')).backgroundColor, lt: cs.lineHeight };
   });
-  ok(/Typewriter|Courier/.test(look.font) && look.color === 'rgb(198, 40, 40)' && look.paper === 'rgb(253, 242, 166)' && look.lt === '48px',
+  const rgbOf = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+  const agedInk = rgbOf(await page.evaluate(() => window.__notesmith.shown('#c62828', 'ink')));
+  const agedPaper = rgbOf(await page.evaluate(() => window.__notesmith.shown('#fdf2a6', 'paper')));
+  ok(/Typewriter|Courier/.test(look.font) && look.color === agedInk && look.paper === agedPaper && look.lt === '48px',
     'page shows the font, ink color, paper and size: ' + JSON.stringify(look));
   // every handwriting and photo block is a whole number of lines tall, so text stays on the lines
   const aligned = await page.evaluate(() => {
@@ -207,9 +210,21 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await newDoc(page);
   n = await note();
   ok(n.style.font === 'typewriter' && n.style.paper === 'yellow', 'a new note starts with the last look');
-  await page.click('#back').catch(() => {});
   await page.goBack();
   await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.title === 'Site walk — Level 4');
+
+  console.log('Aged or classic');
+  ok(await page.evaluate(() => document.documentElement.classList.contains('aged')), 'the notebook is aged by default');
+  ok(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--paper-grain').trim().startsWith('url(')), 'the paper has grain');
+  ok(agedPaper !== 'rgb(253, 242, 166)', 'aged paper is yellowed: ' + agedPaper);
+  if (OUT) await page.screenshot({ path: OUT + '/aged.png' });
+  await page.click('#app-menu');
+  await page.click('.menu [data-v="look-classic"]');
+  const classicPaper = await page.evaluate(() => getComputedStyle(document.querySelector('#note-scroll')).backgroundColor);
+  ok(!(await page.evaluate(() => document.documentElement.classList.contains('aged'))) && classicPaper === 'rgb(253, 242, 166)', 'Classic: the paper as chosen');
+  await page.click('#app-menu');
+  await page.click('.menu [data-v="look-aged"]');
+  ok((await page.evaluate(() => getComputedStyle(document.querySelector('#note-scroll')).backgroundColor)) === agedPaper, 'back to aged');
 
   console.log('Hiding the notes list');
   const pageW = async () => (await page.locator('#note-pane').boundingBox()).width;

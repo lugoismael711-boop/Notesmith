@@ -42,6 +42,7 @@ button:disabled { opacity: 0.35; cursor: default; }
   display: grid; grid-template-columns: 1fr; overflow: hidden;
 }
 #list-pane, #note-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#list-pane { position: relative; }
 #note-pane { display: none; background: var(--paper); position: relative; }
 body.show-note #list-pane { display: none; }
 body.show-note #note-pane { display: flex; }
@@ -398,7 +399,7 @@ body.pad-open #bottombar { display: none; }
 .sp-inks { display: flex; flex-wrap: wrap; gap: 4px; }
 .sp-inks .swatch { width: 42px; height: 42px; min-width: 42px !important; border-radius: 21px !important; }
 .sp-inks .swatch::after { inset: 7px; }
-.sp-papers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.sp-papers { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 @media (max-width: 420px) { .sp-papers { grid-template-columns: repeat(3, 1fr); } }
 .sp-paper {
   height: 64px; border-radius: 6px; position: relative; overflow: hidden; display: flex; align-items: flex-end;
@@ -485,3 +486,160 @@ body.pad-open #bottombar { display: none; }
 .pe-colors { display: inline-flex; gap: 2px; }
 .pe-stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding-bottom: env(safe-area-inset-bottom); }
 .pe-stage canvas { touch-action: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2); }
+
+
+/* ======================================================================
+   The aged notebook (html.aged): worn leather, yellowed paper with grain,
+   foxing and stains, faded rules and sepia accents. The colours of each
+   note's paper and ink are aged in app.js (shown()).
+   ====================================================================== */
+
+html.aged {
+  --desk: #3a2919;
+  --line: #cdb88c;
+  --accent: #8a4b1f;
+  --muted: #7a6a52;
+  --cover-ink: #f0e2c0;
+  --label-font: "American Typewriter", "Courier New", Courier, monospace;
+}
+html.aged body { background: var(--desk); }
+
+/* the cover: worn leather, darker at the edges, with stitching */
+html.aged #list-pane {
+  background-image:
+    var(--leather-grain, none),
+    radial-gradient(ellipse 70% 40% at 30% 18%, rgba(255, 232, 190, 0.12), transparent 70%),
+    radial-gradient(ellipse 60% 35% at 75% 88%, rgba(0, 0, 0, 0.28), transparent 70%),
+    radial-gradient(circle 120px at 88% 42%, rgba(255, 226, 180, 0.07), transparent 70%),
+    radial-gradient(circle 80px at 12% 70%, rgba(0, 0, 0, 0.18), transparent 70%);
+  box-shadow: inset 0 0 70px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+html.aged #list-pane::before {
+  content: ""; position: absolute; inset: 7px; border: 1.5px dashed rgba(232, 206, 158, 0.32);
+  border-radius: 12px; pointer-events: none;
+}
+html.aged #list-pane h1 {
+  color: #3a2616; transform: rotate(-1.2deg);
+  background-color: #e6d5ab;
+  background-image: var(--paper-grain, none), radial-gradient(ellipse at 50% 50%, transparent 50%, rgba(110, 70, 25, 0.28) 100%);
+  box-shadow: inset 0 0 0 2px #e6d5ab, inset 0 0 0 3px #a8875a, 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+html.aged #new-scratch { background-color: #e5cf8c; color: #4a3108; background-image: var(--paper-grain, none); }
+html.aged #new-note { background-color: #e9dcb8; color: #3a2616; background-image: var(--paper-grain, none); }
+html.aged .new-btn { box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), inset 0 0 12px rgba(120, 80, 30, 0.22); }
+html.aged #search { background: rgba(0, 0, 0, 0.28); color: var(--cover-ink); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4); }
+html.aged #search::placeholder { color: rgba(240, 226, 192, 0.55); }
+html.aged #sort-btn { background: rgba(255, 236, 200, 0.12); }
+
+/* the cards: small aged pages, not quite straight */
+html.aged .note-item {
+  background-image:
+    var(--paper-grain, none),
+    radial-gradient(ellipse at 50% 45%, transparent 52%, rgba(110, 70, 25, 0.24) 100%),
+    radial-gradient(circle at 93% 14%, rgba(140, 90, 35, 0.2) 0 1.5px, rgba(140, 90, 35, 0.07) 3px, transparent 5px),
+    radial-gradient(circle at 18% 82%, rgba(140, 90, 35, 0.14) 0 2px, transparent 5px),
+    linear-gradient(90deg, transparent 26px, var(--card-margin) 26px, var(--card-margin) 27.5px, transparent 27.5px),
+    repeating-linear-gradient(to bottom, transparent 0 25px, var(--card-rule) 25px 26px);
+  background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 6px;
+  box-shadow: inset 0 0 0 1px rgba(110, 70, 25, 0.2), 0 1px 2px rgba(0, 0, 0, 0.55), 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+html.aged #note-list li:nth-child(odd) .note-item { transform: rotate(-0.35deg); }
+html.aged #note-list li:nth-child(even) .note-item { transform: rotate(0.3deg); }
+html.aged .note-item.current { box-shadow: 0 0 0 3px #d9a441, 0 4px 10px rgba(0, 0, 0, 0.4); }
+html.aged .ni-meta { color: #7a6448; }
+html.aged .ni-snip { color: #4a3a28; }
+html.aged .ni-project { color: #6b4226; }
+html.aged .ni-thumb { border-color: #f2e8d2; }
+
+/* the page: yellowed paper with grain, edges darkened with age, foxing and old stains */
+html.aged .note-bar {
+  background-color: var(--paper); background-image: var(--paper-grain, none);
+  border-bottom: 1px solid rgba(110, 70, 25, 0.25);
+}
+html.aged #note-scroll {
+  background-color: var(--paper);
+  background-image:
+    var(--paper-grain, none),
+    linear-gradient(90deg, rgba(92, 58, 22, 0.2), rgba(92, 58, 22, 0) 70px, rgba(92, 58, 22, 0) calc(100% - 70px), rgba(92, 58, 22, 0.24));
+  background-attachment: local, scroll;
+}
+html.aged #note-page {
+  background-color: transparent;
+  background-image:
+    /* a coffee ring, near the top right of the page */
+    radial-gradient(circle at calc(100% - 150px) 230px, transparent 56px, rgba(120, 72, 24, 0.1) 58px, rgba(120, 72, 24, 0.22) 60.5px, rgba(120, 72, 24, 0.08) 64px, transparent 68px),
+    radial-gradient(circle at calc(100% - 150px) 230px, rgba(150, 100, 40, 0.06) 0 56px, transparent 58px),
+    /* the top edge, darker */
+    linear-gradient(to bottom, rgba(92, 58, 22, 0.16), rgba(92, 58, 22, 0) 46px),
+    /* foxing: small brown spots, down the whole page */
+    radial-gradient(circle at 14% 16%, rgba(140, 90, 35, 0.24) 0 2px, rgba(140, 90, 35, 0.08) 4px, transparent 7px),
+    radial-gradient(circle at 77% 31%, rgba(140, 90, 35, 0.18) 0 1.5px, rgba(140, 90, 35, 0.06) 3.5px, transparent 6px),
+    radial-gradient(circle at 47% 58%, rgba(140, 90, 35, 0.15) 0 3px, rgba(140, 90, 35, 0.06) 6px, transparent 10px),
+    radial-gradient(circle at 90% 74%, rgba(140, 90, 35, 0.2) 0 2px, transparent 6px),
+    radial-gradient(circle at 26% 90%, rgba(140, 90, 35, 0.14) 0 2.5px, transparent 7px),
+    radial-gradient(circle at 63% 9%, rgba(140, 90, 35, 0.12) 0 1.5px, transparent 4px),
+    /* a faded water stain */
+    radial-gradient(ellipse 280px 190px at 22% 52%, rgba(160, 110, 45, 0.1), transparent 70%),
+    /* the margin line */
+    linear-gradient(90deg, transparent calc(var(--margin) + env(safe-area-inset-left)),
+      var(--margin-line) calc(var(--margin) + env(safe-area-inset-left)), var(--margin-line) calc(var(--margin) + 2px + env(safe-area-inset-left)),
+      transparent calc(var(--margin) + 2px + env(safe-area-inset-left)));
+  background-size: 100% 100%, 100% 100%, 100% 100%, 100% 1100px, 100% 1100px, 100% 1100px, 100% 1100px, 100% 1100px, 100% 1100px, 100% 1300px, 100% 100%;
+  background-repeat: no-repeat, no-repeat, no-repeat, repeat-y, repeat-y, repeat-y, repeat-y, repeat-y, repeat-y, repeat-y, no-repeat;
+}
+@media (min-width: 600px) {
+  /* punched holes, worn at the rim */
+  html.aged #note-page::after {
+    background-image: radial-gradient(circle at 22px 50%, var(--desk) 0 8.5px, rgba(70, 42, 15, 0.6) 9.5px, rgba(110, 70, 25, 0.22) 11.5px, transparent 14px);
+  }
+}
+html.aged #note-date::before { color: #7a5a3a; }
+
+/* photos: yellowed borders and old tape */
+html.aged .ph-open img { border-color: #f1e7d0; background: #e9dcc0; }
+html.aged .ph-open::before, html.aged .ph-open::after {
+  background: rgba(214, 190, 128, 0.72);
+  border-left-color: rgba(110, 70, 25, 0.12); border-right-color: rgba(110, 70, 25, 0.12);
+}
+
+/* the bars: aged paper and keys */
+html.aged #bottombar, html.aged #pad, html.aged .pad-bar {
+  background-color: #dccaa0; background-image: var(--paper-grain, none);
+  border-color: rgba(110, 70, 25, 0.3);
+}
+html.aged #keybar button {
+  background-color: #f1e5c6; background-image: var(--paper-grain, none); color: #3a2616;
+  box-shadow: 0 1px 0 rgba(80, 50, 20, 0.4), inset 0 0 0 1px rgba(110, 70, 25, 0.15);
+}
+html.aged #bottombar .enter-key, html.aged .pad-bar .enter-key {
+  color: var(--accent); background-color: #f4e9cc;
+  box-shadow: 0 1px 0 rgba(80, 50, 20, 0.4), inset 0 0 0 2px var(--accent);
+}
+html.aged #keybar button[aria-pressed="true"] { background: var(--accent); color: #f6ead0; }
+html.aged .pad-sizes, html.aged #pad-colors { background: rgba(80, 50, 20, 0.12); }
+html.aged .pad-sizes button[aria-pressed="true"] { background: #f4e9cc; }
+
+/* dialogs, menus and the Style panel: old paper */
+html.aged .dlg, html.aged .menu, html.aged .style-panel, html.aged .sp-head {
+  background-color: #f3e8cb; background-image: var(--paper-grain, none); color: #2f2216;
+}
+html.aged .info-input, html.aged .dlg textarea, html.aged .type-chip span, html.aged .proj-chip,
+html.aged .sp-fonts button, html.aged .sp-stepper button, html.aged .sp-sizes button { background-color: #fbf4e2; }
+html.aged .sp-fonts button { color: #3a2616; }
+html.aged .dlg-buttons button, html.aged .add-type-btn { background-color: #e6d5ae; }
+html.aged .dlg-buttons button.primary, html.aged .type-chip input:checked + span, html.aged .proj-chip.on { background-color: var(--accent); color: #f6ead0; }
+html.aged .menu button:active { background: rgba(138, 75, 31, 0.12); }
+html.aged body.no-note #note-none, html.aged #note-none { color: #c9b48a; }
+
+/* type tags and the ⋯ buttons, aged to match */
+html.aged .type-pill { box-shadow: inset 0 0 0 1px rgba(80, 50, 20, 0.14); }
+html.aged .t-scratch { background: #e3cf94; color: #5c4306; }
+html.aged .t-meeting { background: #cdd3dc; color: #2b3a5c; }
+html.aged .t-standup { background: #cfdcc1; color: #2d5230; }
+html.aged .t-site { background: #e6c9ab; color: #73381a; }
+html.aged .t-note { background: #dcd1bd; color: #4a3f30; }
+html.aged .t-custom { background: #d9cbd6; color: #4d2e57; }
+html.aged .blk-more {
+  background: rgba(243, 232, 203, 0.95); color: #3a2616;
+  box-shadow: 0 1px 3px rgba(60, 35, 10, 0.4), inset 0 0 0 1px rgba(110, 70, 25, 0.2);
+}

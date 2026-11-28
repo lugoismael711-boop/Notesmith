@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.6.0';
+export const VERSION = '1.7.0';
 
 // ---------- state ----------
 
@@ -24,21 +24,90 @@ const now = () => new Date().toISOString();
 const pref = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
+// ---------- the aged notebook ----------
+// The whole notebook can look aged (the default) or classic (⋯ › Notebook style). Aging yellows the
+// paper and fades the rules, the margin line and the ink of whatever paper and ink a note has.
+
+const isAged = () => pref('look', 'aged') === 'aged';
+const AGE = { paper: ['#c9a366', 0.26], rule: ['#a8875a', 0.4], margin: ['#8e4a2e', 0.35], ink: ['#4a2f17', 0.14] };
+function mixHex(a, b, t) {
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const x = rgb(a), y = rgb(b);
+  return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+/** A colour as the page shows it: as chosen, or yellowed and faded in the aged notebook. */
+function agedColor(hex, kind) {
+  if (!isAged() || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const [tint, t] = AGE[kind];
+  return mixHex(hex, tint, t);
+}
+
+/** Paper grain (specks and fibres) and leather grain, made once on a canvas: no image files to load. */
+function makeGrain(size, seed, pixel, fibers) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  let s = seed;
+  const rnd = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const img = g.createImageData(size, size), d = img.data;
+  for (let i = 0; i < size * size; i++) {
+    const [r, gr, b, a] = pixel(rnd);
+    d[i * 4] = r; d[i * 4 + 1] = gr; d[i * 4 + 2] = b; d[i * 4 + 3] = a;
+  }
+  g.putImageData(img, 0, 0);
+  if (fibers) {
+    g.lineCap = 'round';
+    for (let i = 0; i < fibers.count; i++) {
+      const x = rnd() * size, y = rnd() * size, a = rnd() * Math.PI * 2, l = 5 + rnd() * 16, bend = (rnd() - 0.5) * 1.2;
+      g.strokeStyle = `rgba(${fibers.rgb},${(0.05 + rnd() * 0.08).toFixed(3)})`;
+      g.lineWidth = 0.5 + rnd() * 0.7;
+      for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) {   // wrap round, so the tile has no seams
+        g.beginPath();
+        g.moveTo(x + dx, y + dy);
+        g.quadraticCurveTo(x + dx + Math.cos(a + bend) * l / 2, y + dy + Math.sin(a + bend) * l / 2, x + dx + Math.cos(a) * l, y + dy + Math.sin(a) * l);
+        g.stroke();
+      }
+    }
+  }
+  return `url(${c.toDataURL('image/png')})`;
+}
+let grains = null;
+function applyLook() {
+  const aged = isAged();
+  document.documentElement.classList.toggle('aged', aged);
+  if (aged && !grains) {
+    grains = {
+      paper: makeGrain(220, 7, (rnd) => [104, 70, 30, Math.round(Math.pow(rnd(), 3.2) * 0.13 * 255)], { count: 70, rgb: '96,64,28' }),
+      leather: makeGrain(180, 11, (rnd) => rnd() < 0.55
+        ? [12, 6, 2, Math.round(Math.pow(rnd(), 1.8) * 0.34 * 255)]
+        : [255, 236, 200, Math.round(Math.pow(rnd(), 3) * 0.09 * 255)]),
+    };
+  }
+  const root = document.documentElement.style;
+  root.setProperty('--paper-grain', aged ? grains.paper : 'none');
+  root.setProperty('--leather-grain', aged ? grains.leather : 'none');
+  applyCover();
+  if (cur) applyStyle();
+  renderList();
+}
+
 // ---------- the look: fonts, ink colors, paper ----------
 // Fonts built into iPhone and iPad, so nothing has to download; other systems get a close match.
 
 export const FONTS = {
   hand:       { label: 'Noteworthy',          css: '"Noteworthy", "Segoe Print", "Comic Sans MS", cursive' },
   bradley:    { label: 'Bradley Hand',        css: '"Bradley Hand", "Segoe Script", "Brush Script MT", cursive' },
+  snell:      { label: 'Snell Roundhand',     css: '"Snell Roundhand", "Apple Chancery", "Lucida Calligraphy", cursive' },
   marker:     { label: 'Marker Felt',         css: '"Marker Felt", "Chalkboard SE", "Comic Sans MS", cursive' },
   chalk:      { label: 'Chalkboard',          css: '"Chalkboard SE", "Chalkboard", "Comic Sans MS", cursive' },
   typewriter: { label: 'American Typewriter', css: '"American Typewriter", "Courier New", Courier, monospace' },
   serif:      { label: 'Georgia',             css: 'Georgia, "Times New Roman", serif' },
+  baskerville: { label: 'Baskerville',        css: 'Baskerville, "Libre Baskerville", "Baskerville Old Face", Georgia, serif' },
   sans:       { label: 'Helvetica',           css: '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif' },
 };
 export const INKS = [
   ['#1a237e', 'Navy'], ['#1565c0', 'Blue'], ['#222222', 'Black'], ['#c62828', 'Red'],
-  ['#2e7d32', 'Green'], ['#6a1b9a', 'Purple'], ['#5d4037', 'Brown'],
+  ['#2e7d32', 'Green'], ['#6a1b9a', 'Purple'], ['#5d4037', 'Brown'], ['#6b4226', 'Sepia'], ['#3a2f2a', 'Iron gall'],
 ];
 export const PAPERS = {
   cream:  { label: 'Classic cream',  bg: '#fbf6e4', rule: '#a9c2e2', margin: '#e49a9a' },
@@ -46,6 +115,7 @@ export const PAPERS = {
   yellow: { label: 'Legal pad',      bg: '#fdf2a6', rule: '#8fb3d9', margin: '#d97f7f' },
   green:  { label: 'Engineer green', bg: '#e8f1de', rule: '#9cc092', margin: '#d99a8a' },
   blue:   { label: 'Pale blue',      bg: '#eaf2fb', rule: '#a3bddf', margin: '#e49a9a' },
+  aged:   { label: 'Aged parchment', bg: '#ecdcb4', rule: '#b39c6e', margin: '#b8775a' },
 };
 export const LINES = { ruled: 'Ruled', grid: 'Grid', dots: 'Dots', plain: 'Plain' };
 const BASE_STYLE = { font: 'hand', size: 20, color: '#1a237e', paper: 'cream', lines: 'ruled' };
@@ -72,10 +142,10 @@ function applyStyle() {
   pane.style.setProperty('--fs', st.size + 'px');
   pane.style.setProperty('--lt', lineFor(st.size) + 'px');
   pane.style.setProperty('--note-font', FONTS[st.font].css);
-  pane.style.setProperty('--note-ink', st.color);
-  pane.style.setProperty('--paper', pp.bg);
-  pane.style.setProperty('--rule', pp.rule);
-  pane.style.setProperty('--margin-line', pp.margin);
+  pane.style.setProperty('--note-ink', agedColor(st.color, 'ink'));
+  pane.style.setProperty('--paper', agedColor(pp.bg, 'paper'));
+  pane.style.setProperty('--rule', agedColor(pp.rule, 'rule'));
+  pane.style.setProperty('--margin-line', agedColor(pp.margin, 'margin'));
 }
 
 function setStyle(patch) {
@@ -331,9 +401,9 @@ function renderList() {
     const photos = n.blocks.filter((b) => b.type === 'photo').length;
     const st = noteStyle(n), pp = PAPERS[st.paper];
     return head + `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"
-      style="--card:${pp.bg};--card-rule:${pp.rule};--card-margin:${pp.margin}">
+      style="--card:${agedColor(pp.bg, 'paper')};--card-rule:${agedColor(pp.rule, 'rule')};--card-margin:${agedColor(pp.margin, 'margin')}">
       <span class="ni-text"><span class="ni-top">${typePill(n)}</span>
-      <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(st.color)}">${esc(noteTitle(n))}</b>
+      <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(agedColor(st.color, 'ink'))}">${esc(noteTitle(n))}</b>
       ${n.project ? `<span class="ni-project">${esc(n.project)}</span>` : ''}
       <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}</span>
       <span class="ni-snip">${esc(snippet(n))}</span></span>
@@ -1263,7 +1333,7 @@ function syncStylePanel() {
 function openStylePanel() {
   if (stylePanel) return closeStylePanel();
   const paperSwatch = (k, pp) => `<button type="button" class="sp-paper" data-paper="${k}" aria-label="${esc(pp.label)}" title="${esc(pp.label)}"
-    style="--pbg:${pp.bg};--prule:${pp.rule};--pmargin:${pp.margin}"><span>${esc(pp.label)}</span></button>`;
+    style="--pbg:${agedColor(pp.bg, 'paper')};--prule:${agedColor(pp.rule, 'rule')};--pmargin:${agedColor(pp.margin, 'margin')}"><span>${esc(pp.label)}</span></button>`;
   const panel = el(`<div class="style-panel" role="dialog" aria-label="Style">
     <div class="sp-head"><b>Style</b><button type="button" class="sp-close" aria-label="Close">Done</button></div>
     <div class="sp-sec"><h3>Font</h3><div class="sp-fonts">${Object.entries(FONTS).map(([k, f]) =>
@@ -1274,7 +1344,7 @@ function openStylePanel() {
         <button type="button" data-step="1" aria-label="Bigger">A+</button></div>
       <div class="sp-sizes">${FONT_SIZES.map((n) => `<button type="button" data-fs="${n}">${n}</button>`).join('')}</div></div>
     <div class="sp-sec"><h3>Ink color</h3><div class="sp-inks">${INKS.map(([c, n]) =>
-      `<button type="button" class="swatch" data-ink="${c}" style="--c:${c}" aria-label="${n}" title="${n}"></button>`).join('')}</div></div>
+      `<button type="button" class="swatch" data-ink="${c}" style="--c:${agedColor(c, 'ink')}" aria-label="${n}" title="${n}"></button>`).join('')}</div></div>
     <div class="sp-sec"><h3>Paper</h3><div class="sp-papers">${Object.entries(PAPERS).map(([k, pp]) => paperSwatch(k, pp)).join('')}</div></div>
     <div class="sp-sec"><h3>Lines</h3><div class="sp-seg">${Object.entries(LINES).map(([k, l]) =>
       `<button type="button" data-lines="${k}">${l}</button>`).join('')}</div></div>
@@ -1334,8 +1404,9 @@ const COVERS = {
   navy: ['Navy', '#26344f'], red: ['Red', '#7c2323'], green: ['Green', '#25472f'],
   brown: ['Brown leather', '#5a3b26'], black: ['Black', '#26262a'], purple: ['Purple', '#4a2c5e'],
 };
+const coverKey = () => pref('cover', isAged() ? 'brown' : 'navy');
 function applyCover() {
-  const c = COVERS[pref('cover', 'navy')] || COVERS.navy;
+  const c = COVERS[coverKey()] || COVERS.navy;
   document.documentElement.style.setProperty('--cover', c[1]);
 }
 
@@ -1449,8 +1520,12 @@ $('#app-menu').addEventListener('click', async (e) => {
     { label: 'Always scroll', value: 'f-scroll', checked: fm === 'scroll' },
     { label: 'Always draw', value: 'f-draw', checked: fm === 'draw' },
     '-',
+    { note: 'Notebook style' },
+    { label: 'Aged', value: 'look-aged', checked: isAged() },
+    { label: 'Classic', value: 'look-classic', checked: !isAged() },
+    '-',
     { note: 'Notebook cover' },
-    ...Object.entries(COVERS).map(([k, c]) => ({ label: c[0], value: 'c-' + k, checked: pref('cover', 'navy') === k })),
+    ...Object.entries(COVERS).map(([k, c]) => ({ label: c[0], value: 'c-' + k, checked: coverKey() === k })),
     '-',
     { note: `Notesmith ${VERSION} · notes stay on this device` },
   ]);
@@ -1459,6 +1534,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');
   else if (v && v.startsWith('f-')) setFingersMode(v.slice(2));
   else if (v && v.startsWith('c-')) { setPref('cover', v.slice(2)); applyCover(); }
+  else if (v === 'look-aged' || v === 'look-classic') { setPref('look', v.slice(5)); applyLook(); }
 });
 
 $('#note-menu').addEventListener('click', async (e) => {
@@ -1518,7 +1594,7 @@ addEventListener('resize', () => {
 async function start() {
   syncKbdKey();
   syncSortLabel();
-  applyCover();
+  applyLook();
   applyListHidden();
   fitViewport();
   syncKbdKey();
@@ -1561,6 +1637,6 @@ async function start() {
 }
 
 // for tests
-window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), VERSION };
+window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), shown: agedColor, VERSION };
 
 start();

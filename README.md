@@ -13,12 +13,13 @@ It's a free web app that you install to the Home Screen. There's no account, no 
   - **✎ Scratch pad** starts a scratch pad in one tap, with no questions. **＋ New** starts any type and asks for its info first (Cancel makes nothing).
   - **Sort** the list with the button above it: date created (newest or oldest first), last edited, title, type or project. Type and project show the list in groups.
   - The type and project are saved with the document, for the Word / PDF export.
+- **An aged notebook** (the default): a worn leather cover with stitching, yellowed pages with grain, foxing, an old coffee ring and darkened edges, faded rules and ink, and sepia accents. It ages any paper and ink a note uses. Switch to **Classic** in the list's ⋯ menu (Notebook style).
 - **A classic notebook.** Each note is a lined page with a red margin line (and punched holes on iPad). Photos are taped in, and the list of notes is the notebook's cover.
 - **Fonts and colors.** Tap **Aa Style** in a note to choose:
-  - **Font:** Noteworthy, Bradley Hand, Marker Felt, Chalkboard, American Typewriter, Georgia or Helvetica. All are built into iPhone and iPad, so nothing downloads.
+  - **Font:** Noteworthy, Bradley Hand, Snell Roundhand, Marker Felt, Chalkboard, American Typewriter, Georgia, Baskerville or Helvetica. All are built into iPhone and iPad, so nothing downloads.
   - **Font size:** 12 to 48 pt (A− / A+ or pick one).
-  - **Ink color:** navy, blue, black, red, green, purple or brown.
-  - **Paper:** classic cream, white, legal pad yellow, engineer green or pale blue.
+  - **Ink color:** navy, blue, black, red, green, purple, brown, sepia or iron gall.
+  - **Paper:** classic cream, white, legal pad yellow, engineer green, pale blue or aged parchment.
   - **Lines:** ruled, grid, dots or plain.
 
   New notes start with the last look you picked. Change the cover color in the list's ⋯ menu.
