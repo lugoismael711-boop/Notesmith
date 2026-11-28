@@ -48,6 +48,11 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     return pts.every((e) => e && e.classList.contains('tb-ta'));
   });
   ok(writable, 'empty paper anywhere down the page is writable');
+  const marginWritable = await page.evaluate(() => {
+    const sc = document.querySelector('#note-scroll').getBoundingClientRect();
+    return [sc.left + 12, sc.right - 8].every((x) => { const e = document.elementFromPoint(x, sc.top + sc.height * 0.6); return e && e.classList.contains('tb-ta'); });
+  });
+  ok(marginWritable, 'the left margin and the right edge are writable too');
   ok((await page.getAttribute('#note-title', 'inputmode')) === 'none' && (await page.getAttribute('.tb-ta', 'inputmode')) === 'none',
     'iPad: the keyboard does not come up by itself');
   await page.fill('#note-title', 'Site walk — Level 4');
@@ -256,7 +261,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await pen([[pb.x + 40, pb.y + 30], [pb.x + 80, pb.y + 40]]);
   await pen([[pb.x + 120, pb.y + 30], [pb.x + 160, pb.y + 40]]);
   await pen([[pb.x + 200, pb.y + 30], [pb.x + 240, pb.y + 40]]);
-  await page.waitForTimeout(600);                       // right after the Pencil, taps are treated as a palm
+  await page.waitForTimeout(1100);                      // right after the Pencil, taps are treated as a hand resting
   await fingers(2, pb.x + 300, pb.y + 60);
   await fingers(2, pb.x + 300, pb.y + 60);
   await fingers(3, pb.x + 300, pb.y + 60);
@@ -264,6 +269,39 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   n = await note();
   const padInk = n.blocks.find((b) => b.type === 'ink');
   ok(padInk && padInk.strokes.length === 2, 'two-finger taps undo strokes, three fingers redo one');
+
+  console.log('Writing with a pen keeps the page still');
+  await page.click('#new-note');
+  await page.click('.tb-ta');
+  for (let i = 1; i <= 25; i++) { await page.keyboard.type('Line ' + i); await page.keyboard.press('Enter'); }
+  // long after any key or pen event (Scribble may keep the pen's own events from the page)
+  await page.waitForTimeout(2600);
+  // Safari's engine (WebKit) pulls the page's scroll back at once when a measurement shrinks the page;
+  // Chromium waits. Do as WebKit does here, so this test sees what an iPad does.
+  await page.evaluate(() => {
+    const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', { configurable: true, get() {
+      const v = d.get.call(this);
+      const sc = document.querySelector('#note-scroll'), max = d.get.call(sc) - sc.clientHeight;
+      if (sc.scrollTop > max) sc.scrollTop = max;
+      return v;
+    } });
+  });
+  const still = await page.evaluate(() => {
+    const sc = document.querySelector('#note-scroll'), ta = document.querySelector('.tb-ta');
+    sc.scrollTop = sc.scrollHeight - sc.clientHeight;
+    const before = sc.scrollTop;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    document.execCommand('insertText', false, 'and the stair rail');     // text without key presses, as Scribble writes it
+    return [Math.round(before), Math.round(sc.scrollTop)];
+  });
+  ok(still[0] > 100 && still[0] === still[1], `the page stays put while writing turns into text (${still[0]} → ${still[1]})`);
+  await page.evaluate(() => { document.activeElement.blur(); document.querySelector('#note-scroll').scrollTop = 0; });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { const ta = document.querySelector('.tb-ta'); ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); });
+  await page.waitForTimeout(400);
+  ok((await page.evaluate(() => document.querySelector('#note-scroll').scrollTop)) === 0, 'starting to write does not scroll the page');
 
   console.log('iPad held upright');
   const tall = await browser.newContext({ ...devices['iPad Pro 11'], serviceWorkers: 'block' });

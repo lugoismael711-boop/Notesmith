@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.4.0';
+export const VERSION = '1.4.1';
 
 // ---------- state ----------
 
@@ -196,7 +196,7 @@ function save() {
   const n = cur;
   saveT = setTimeout(() => flush(n), 400);
   clearTimeout(listT);
-  listT = setTimeout(renderList, 300);
+  listT = setTimeout(renderList, 1500);
 }
 function flush(n = cur) {
   clearTimeout(saveT);
@@ -373,7 +373,7 @@ function focusText(id, s = 0, e = s) {
   if (!ta) return;
   ta.focus({ preventScroll: true });
   ta.setSelectionRange(s, e);
-  keepCaretInView(ta);
+  if (kbdOn()) keepCaretInView(ta); else drawCaret(ta);
 }
 
 /** Insert blocks where the caret was (splitting its text), or at the end. Returns the inserted blocks. */
@@ -473,6 +473,9 @@ function measureLines() {
  * so writing anywhere there with Apple Pencil (Scribble) lands in the note as text.
  */
 function autosize(ta) {
+  // Measuring shrinks the box for a moment; if the page is scrolled down, that would snap it back up.
+  // Put the scroll back in the same moment, so nothing moves under the pen.
+  const sc = $('#note-scroll'), keepTop = sc.scrollTop;
   ta.style.height = 'auto';
   let h = ta.scrollHeight;
   const all = $$('.tb-ta', blocksEl);
@@ -484,6 +487,7 @@ function autosize(ta) {
     h = Math.max(h + below, toPageEnd, lt * 4);
   }
   ta.style.height = h + 'px';
+  if (sc.scrollTop !== keepTop) sc.scrollTop = keepTop;
 }
 
 let blinkT;
@@ -519,6 +523,12 @@ function keepCaretInView(ta) {
     drawCaret(ta, true);
   });
 }
+
+// The page only scrolls to follow the caret when you type with keys (on-screen keyboard, a keyboard,
+// or the key bar). Writing with a pen (Scribble) never moves the page.
+let lastKeyT = -Infinity;
+document.addEventListener('keydown', () => { lastKeyT = performance.now(); }, { capture: true, passive: true });
+const typingWithKeys = () => kbdOn() || performance.now() - lastKeyT < 600;
 
 // Pencil first: on iPad the on-screen keyboard never comes up by itself, only with ⌨.
 // Write into any text field with Apple Pencil (Scribble). An iPhone has no Pencil, so it keeps its keyboard.
@@ -561,7 +571,7 @@ blocksEl.addEventListener('input', (e) => {
   b.text = ta.value;
   autosize(ta);
   rememberFocus(ta);
-  keepCaretInView(ta);
+  if (typingWithKeys()) keepCaretInView(ta); else drawCaret(ta, true);
   save();
 });
 const rememberFocus = (ta) => {
@@ -572,7 +582,7 @@ for (const t of ['click', 'keyup', 'focusin']) {
   blocksEl.addEventListener(t, (e) => {
     if (!e.target.classList.contains('tb-ta')) return;
     rememberFocus(e.target);
-    keepCaretInView(e.target);
+    if (t === 'keyup' || kbdOn()) keepCaretInView(e.target); else drawCaret(e.target, true);
     document.body.classList.add('typing');
   });
 }
@@ -603,7 +613,7 @@ for (const t of ['pointerdown', 'pointermove']) {
     if (e.pointerType !== 'pen') return;
     lastPenT = performance.now();
     if (!penSeen()) notePen();
-  }, true);
+  }, { capture: true, passive: true });
 }
 
 // ---------- scrolling the page: fingers only ----------
@@ -618,7 +628,7 @@ scroller.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'touch') return;          // the Pencil writes, never scrolls
   if (!e.isPrimary) { drag = null; return; }       // a second finger: a tap gesture, not a scroll
   drag = { id: e.pointerId, y: e.clientY, top: scroller.scrollTop, moving: false, v: 0, lastY: e.clientY, lastT: e.timeStamp };
-});
+}, { passive: true });
 scroller.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   const dy = e.clientY - drag.y;
@@ -629,7 +639,7 @@ scroller.addEventListener('pointermove', (e) => {
   if (dt > 0) drag.v = 0.8 * ((drag.lastY - e.clientY) / dt) + 0.2 * drag.v;   // px per ms, smoothed
   drag.lastY = e.clientY;
   drag.lastT = e.timeStamp;
-});
+}, { passive: true });
 function endDrag(e) {
   if (!drag || e.pointerId !== drag.id) return;
   const d = drag;
@@ -645,8 +655,8 @@ function endDrag(e) {
   };
   glide = requestAnimationFrame(step);
 }
-scroller.addEventListener('pointerup', endDrag);
-scroller.addEventListener('pointercancel', endDrag);
+scroller.addEventListener('pointerup', endDrag, { passive: true });
+scroller.addEventListener('pointercancel', endDrag, { passive: true });
 // a mouse or trackpad wheel still scrolls normally
 scroller.addEventListener('wheel', stopGlide, { passive: true });
 
@@ -657,18 +667,26 @@ function gestureBlocked() {
   return !cur || !!document.querySelector('.viewer, .photo-editor, dialog[open], .style-panel, .menu');
 }
 function showGesture(text) { toast(text, null, null, 900); }
+// Only fingertips that land together and lift quickly count. A pen, a palm (a large touch), or a finger
+// that comes down late never does. All of this only listens (passive), so it can't delay writing.
+const isPen = (t) => t.touchType === 'stylus';
+const isPalm = (t) => Math.max(t.radiusX || 0, t.radiusY || 0) > 50;
 document.addEventListener('touchstart', (e) => {
+  const now = performance.now();
   // a new set of fingers (none were down): start over, whatever happened before
   if (!tap.on || e.touches.length === e.changedTouches.length) {
-    Object.assign(tap, { on: true, t0: performance.now(), max: 0, moved: false, start: new Map(),
+    Object.assign(tap, { on: true, t0: now, max: 0, moved: false, start: new Map(),
       skip: gestureBlocked() || !e.target.closest || !e.target.closest('#note-pane') });
+  } else if (now - tap.t0 > 250) tap.skip = true;     // fingers of a tap land together
+  for (const t of e.changedTouches) {
+    tap.start.set(t.identifier, [t.clientX, t.clientY]);
+    if (isPen(t)) { lastPenT = now; tap.skip = true; }
+    if (isPalm(t)) tap.skip = true;
   }
-  for (const t of e.changedTouches) tap.start.set(t.identifier, [t.clientX, t.clientY]);
   tap.max = Math.max(tap.max, e.touches.length);
-  // keep iOS's own three-finger editing bar away
-  if (!tap.skip && e.touches.length >= 3 && e.cancelable) e.preventDefault();
-}, { capture: true, passive: false });
+}, { capture: true, passive: true });
 document.addEventListener('touchmove', (e) => {
+  for (const t of e.changedTouches) if (isPen(t)) lastPenT = performance.now();
   if (!tap.on) return;
   for (const t of e.changedTouches) {
     const s = tap.start.get(t.identifier);
@@ -681,9 +699,8 @@ function tapEnd(e) {
   if (e.touches.length) return;
   tap.on = false;
   const quick = performance.now() - tap.t0 < 600;
-  const nearPen = performance.now() - lastPenT < 500;   // a palm while writing is not a tap
+  const nearPen = performance.now() - lastPenT < 1000;  // a hand resting while writing is not a tap
   if (tap.skip || tap.moved || !quick || nearPen || tap.max < 2) return;
-  if (e.cancelable) e.preventDefault();
   if (tap.max === 2) {
     if (pad.isOpen) { if (pad.undo()) showGesture('↶ Undo'); return; }
     if (hist.undo.length) { undo(); showGesture('↶ Undo'); } else showGesture('Nothing to undo');
@@ -692,8 +709,8 @@ function tapEnd(e) {
     if (hist.redo.length) { redo(); showGesture('↷ Redo'); } else showGesture('Nothing to redo');
   }
 }
-document.addEventListener('touchend', tapEnd, { capture: true, passive: false });
-document.addEventListener('touchcancel', tapEnd, { capture: true, passive: false });
+document.addEventListener('touchend', tapEnd, { capture: true, passive: true });
+document.addEventListener('touchcancel', tapEnd, { capture: true, passive: true });
 
 // ---------- keys ----------
 
@@ -723,6 +740,7 @@ function runKey(k) {
   if (k === 'kbd') return setKeyboard(!kbdOn());
   const ta = keyTarget();
   if (!ta) return;
+  lastKeyT = performance.now();
   keyStep = true;
   KEYS[k](ta);
   keyStep = false;
@@ -1189,17 +1207,22 @@ function fitViewport() {
   document.documentElement.style.setProperty('--vvh', h + 'px');
   document.documentElement.style.setProperty('--vvt', top + 'px');
   const ta = document.activeElement;
-  if (ta && ta.classList && ta.classList.contains('tb-ta')) keepCaretInView(ta);
+  if (ta && ta.classList && ta.classList.contains('tb-ta') && kbdOn()) keepCaretInView(ta);
 }
 if (window.visualViewport) {
   visualViewport.addEventListener('resize', fitViewport);
   visualViewport.addEventListener('scroll', fitViewport);
 }
-let resizeT;
+let resizeT, lastW = innerWidth;
 addEventListener('resize', () => {
   fitViewport();
   clearTimeout(resizeT);
-  resizeT = setTimeout(() => { if (cur) renderBlocks(); }, 150);
+  resizeT = setTimeout(() => {
+    if (!cur) return;
+    if (innerWidth !== lastW) { lastW = innerWidth; renderBlocks(); return; }
+    const all = $$('.tb-ta', blocksEl);
+    if (all.length) autosize(all[all.length - 1]);   // only the height changed: just refit the paper
+  }, 150);
 });
 
 // ---------- start ----------

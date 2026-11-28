@@ -222,8 +222,10 @@ export function createPad() {
     unselect();
     if (cur) {
       // a second finger: this is a gesture (two-finger tap to undo), not drawing
-      if (e.pointerType === 'touch' && cur.touch) { cur = null; requestDraw(); }
-      return;
+      if (e.pointerType === 'touch' && cur.touch) { cur = null; requestDraw(); return; }
+      // the pen again, while the last stroke never ended (its lift was lost): keep that one, start this one
+      if (e.pointerType === 'pen' && !cur.touch && e.pointerId !== cur.id) { strokes.push(simplify(cur.pts, 0.35)); redoStack = []; cur = null; }
+      else return;
     }
     if (e.pointerType === 'touch' && fingersScroll()) {
       e.preventDefault();
