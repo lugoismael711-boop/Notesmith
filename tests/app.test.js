@@ -198,6 +198,21 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#side-btn');
   ok(await page.isVisible('#list-pane'), 'the button brings the list back');
 
+  console.log('Scrolling: fingers yes, Pencil no');
+  const sb = await page.locator('#note-scroll').boundingBox();
+  const sx = sb.x + sb.width * 0.6;
+  await page.evaluate(() => { document.querySelector('#note-scroll').scrollTop = 0; });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: sx, y: sb.y + 500 }] });
+  for (let k = 1; k <= 10; k++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: sx, y: sb.y + 500 - k * 30 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(600);
+  const fingerTop = await page.evaluate(() => document.querySelector('#note-scroll').scrollTop);
+  ok(fingerTop > 200, 'a finger drag scrolls the page (' + Math.round(fingerTop) + ' px)');
+  await page.evaluate(() => { document.querySelector('#note-scroll').scrollTop = 0; });
+  await pen([[sx, sb.y + 500], [sx, sb.y + 420], [sx, sb.y + 340], [sx, sb.y + 260], [sx, sb.y + 200]]);
+  ok((await page.evaluate(() => document.querySelector('#note-scroll').scrollTop)) === 0, 'the Pencil never scrolls the page');
+  ok((await page.evaluate(() => getComputedStyle(document.querySelector('#note-scroll')).touchAction)) === 'none', 'the browser does not pan the page by touch');
+
   console.log('Saving and search');
   await page.evaluate(() => window.__notesmith.flush());
   await page.reload();
