@@ -44,7 +44,7 @@ GitHub Pages is free for public repositories.
 
 ## Updating
 
-When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The app then offers **Reload** when a new version is ready, and the version is shown at the bottom of the ⋯ menu.
+When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. Devices pick up the new version by themselves: it downloads in the background and is switched to when the app isn't in use, with nothing to tap. The version is shown at the bottom of the ⋯ menu.
 
 ## Files
 

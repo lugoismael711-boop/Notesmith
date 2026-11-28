@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.3.1';
 
 // ---------- state ----------
 
@@ -1164,13 +1164,27 @@ async function start() {
   setTimeout(() => cleanMedia(refs), 4000);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-    let reloaded = false;
-    const hadController = !!navigator.serviceWorker.controller;
+    // Updates are silent, like any other app: a new version is fetched in the background and
+    // switched to when you're not in the middle of something (or the next time the app comes back).
+    const reg = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => null);
+    let hadController = !!navigator.serviceWorker.controller;
+    let updateReady = false;
+    const busy = () => pad.isOpen || !!document.querySelector('.viewer, .photo-editor, dialog[open], .style-panel') ||
+      (document.activeElement && document.activeElement.matches && document.activeElement.matches('textarea, input'));
+    const applyUpdate = async () => {
+      if (!updateReady) return;
+      updateReady = false;
+      await flush();
+      location.reload();
+    };
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || reloaded) return;
-      reloaded = true;
-      toast('A new version of Notesmith is ready', 'Reload', () => location.reload(), 15000);
+      if (!hadController) { hadController = true; return; }   // the very first install: nothing to switch
+      updateReady = true;
+      if (document.hidden || !busy()) applyUpdate();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { if (updateReady) applyUpdate(); return; }
+      reg.then((r) => r && r.update()).catch(() => {});   // back in the app: look for a new version
     });
   }
 }
