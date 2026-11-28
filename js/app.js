@@ -1,0 +1,916 @@
+// Notesmith: notes for iPhone and iPad. No server, no account: everything stays on the device.
+
+import { notes as noteStore, media, askPersist, cleanMedia } from './db.js';
+import * as L from './lists.js';
+import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode } from './ink.js';
+import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
+import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
+
+export const VERSION = '1.0.0';
+
+// ---------- state ----------
+
+let all = [];            // every note, newest first
+let cur = null;          // the open note
+let hist = { undo: [], redo: [], lastT: 0 };
+let saveT = null, listT = null;
+let lastFocus = null;    // { id, s, e }: where the caret was in a text block
+let kbdPref = null;      // null: follow the Pencil; true / false: chosen with ⌨
+let keyStep = false;     // the next change comes from a key (lists, ⇥…): its own undo step
+const pad = createPad();
+
+const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const now = () => new Date().toISOString();
+const pref = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } };
+const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+// ---------- the model ----------
+
+function newNote() {
+  const t = now();
+  return { id: uid('n'), title: '', created: t, updated: t, blocks: [{ id: uid('b'), type: 'text', text: '' }] };
+}
+
+/** Text blocks sit between every other block: text, X, text, Y, text. Neighbouring texts are merged. */
+function normalize(blocks) {
+  const out = [];
+  for (const b of blocks) {
+    const last = out[out.length - 1];
+    if (b.type === 'text') {
+      if (last && last.type === 'text') last.text = last.text && b.text ? last.text + '\n' + b.text : last.text || b.text;
+      else out.push(b);
+    } else {
+      if (!last || last.type !== 'text') out.push({ id: uid('b'), type: 'text', text: '' });
+      out.push(b);
+    }
+  }
+  if (!out.length || out[out.length - 1].type !== 'text') out.push({ id: uid('b'), type: 'text', text: '' });
+  return out;
+}
+
+const blockById = (id) => cur && cur.blocks.find((b) => b.id === id);
+
+function noteTitle(n) {
+  if (n.title && n.title.trim()) return n.title.trim();
+  const t = n.blocks.find((b) => b.type === 'text' && b.text.trim());
+  if (t) return plainLine(t.text.trim().split('\n')[0]).slice(0, 80);
+  if (n.blocks.some((b) => b.type === 'ink')) return 'Handwritten note';
+  if (n.blocks.some((b) => b.type === 'photo')) return 'Photo note';
+  return 'New note';
+}
+const plainLine = (s) => s.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
+
+function snippet(n) {
+  const parts = [];
+  let skip = !(n.title && n.title.trim());
+  for (const b of n.blocks) {
+    if (b.type === 'text' && b.text.trim()) {
+      let lines = b.text.split('\n').map(plainLine).filter(Boolean);
+      if (skip) { lines = lines.slice(1); skip = false; }
+      parts.push(...lines);
+    } else if (b.type === 'photo' && b.desc) parts.push('📷 ' + b.desc);
+    else if (b.type === 'ink') parts.push('✍︎ ' + (b.recognized || 'Handwriting'));
+    if (parts.join(' ').length > 160) break;
+  }
+  return parts.join(' · ').slice(0, 160);
+}
+
+function searchText(n) {
+  return [n.title, ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
+    .join('\n').replace(/ /g, ' ').toLowerCase();
+}
+
+// ---------- saving and undo ----------
+
+function snapshot() { return JSON.stringify({ title: cur.title, blocks: cur.blocks }); }
+
+/** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
+function pushUndo(coalesce = false) {
+  if (!cur) return;
+  const t = Date.now();
+  if (coalesce && t - hist.lastT < 1200 && hist.undo.length) { hist.lastT = t; return; }
+  hist.undo.push(snapshot());
+  if (hist.undo.length > 200) hist.undo.shift();
+  hist.redo = [];
+  hist.lastT = coalesce ? t : 0;
+  syncUndo();
+}
+function restore(snap) {
+  const s = JSON.parse(snap);
+  cur.title = s.title;
+  cur.blocks = s.blocks;
+  $('#note-title').value = cur.title;
+  renderBlocks();
+  save();
+}
+function undo() {
+  if (!hist.undo.length) return;
+  hist.redo.push(snapshot());
+  restore(hist.undo.pop());
+  hist.lastT = 0;
+  syncUndo();
+}
+function redo() {
+  if (!hist.redo.length) return;
+  hist.undo.push(snapshot());
+  restore(hist.redo.pop());
+  hist.lastT = 0;
+  syncUndo();
+}
+function syncUndo() {
+  $('#undo').disabled = !hist.undo.length;
+  $('#redo').disabled = !hist.redo.length;
+}
+
+function save() {
+  if (!cur) return;
+  cur.updated = now();
+  clearTimeout(saveT);
+  const n = cur;
+  saveT = setTimeout(() => flush(n), 400);
+  clearTimeout(listT);
+  listT = setTimeout(renderList, 300);
+}
+function flush(n = cur) {
+  clearTimeout(saveT);
+  saveT = null;
+  if (!n) return Promise.resolve();
+  askPersist();
+  return noteStore.put(JSON.parse(JSON.stringify(n))).catch((e) => toast('Could not save: ' + e.message));
+}
+addEventListener('pagehide', () => saveT && flush());
+document.addEventListener('visibilitychange', () => { if (document.hidden && saveT) flush(); });
+
+// ---------- the list ----------
+
+function fmtDate(iso) {
+  const d = new Date(iso), t = new Date();
+  if (d.toDateString() === t.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === t.getFullYear() ? undefined : 'numeric' });
+}
+
+function renderList() {
+  const q = $('#search').value.trim().toLowerCase();
+  all.sort((a, b) => (b.updated > a.updated ? 1 : -1));
+  const words = q.split(/\s+/).filter(Boolean);
+  const shown = all.filter((n) => !words.length || words.every((w) => searchText(n).includes(w)));
+  const ul = $('#note-list');
+  ul.innerHTML = shown.map((n) => {
+    const p = n.blocks.find((b) => b.type === 'photo');
+    const photos = n.blocks.filter((b) => b.type === 'photo').length;
+    return `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}">
+      <span class="ni-text"><b>${esc(noteTitle(n))}</b>
+      <span class="ni-meta">${esc(fmtDate(n.updated))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}</span>
+      <span class="ni-snip">${esc(snippet(n))}</span></span>
+      ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
+    </button></li>`;
+  }).join('');
+  $('#list-empty').hidden = all.length > 0;
+  if (all.length && !shown.length) ul.innerHTML = `<li class="no-match">No notes match “${esc(q)}”.</li>`;
+  for (const img of $$('img[data-media]', ul)) {
+    media.load(img.dataset.media).then(ensureThumb).then(() => { img.src = media.thumbUrl(img.dataset.media) || ''; });
+  }
+}
+
+$('#search').addEventListener('input', renderList);
+$('#note-list').addEventListener('click', (e) => {
+  const b = e.target.closest('.note-item');
+  if (b) location.hash = '#/n/' + b.dataset.id;
+});
+$('#new-note').addEventListener('click', async () => {
+  const n = newNote();
+  all.unshift(n);
+  openNote(n.id);                    // open at once: what's typed next goes into it
+  location.hash = '#/n/' + n.id;
+  await flush(n);
+});
+
+// ---------- opening a note ----------
+
+function openNote(id) {
+  if (cur && saveT) flush();
+  pad.close();
+  const n = all.find((x) => x.id === id);
+  cur = n || null;
+  hist = { undo: [], redo: [], lastT: 0 };
+  lastFocus = null;
+  syncUndo();
+  document.body.classList.toggle('show-note', !!cur);
+  document.body.classList.toggle('no-note', !cur);
+  if (!cur) { renderList(); return; }
+  cur.blocks = normalize(cur.blocks);
+  $('#note-title').value = cur.title || '';
+  $('#note-date').textContent = new Date(cur.created).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  renderBlocks();
+  renderList();
+  $('#note-scroll').scrollTop = 0;
+  // a new, empty note: ready to write in
+  if (!cur.title && cur.blocks.length === 1 && !cur.blocks[0].text) requestAnimationFrame(() => { const ta = $('.tb-ta'); if (ta && matchMedia('(pointer: fine)').matches) ta.focus(); });
+}
+
+function route() {
+  const m = /^#\/n\/(.+)$/.exec(location.hash);
+  const id = m ? decodeURIComponent(m[1]) : null;
+  if (cur && id === cur.id) return;  // already open
+  openNote(id);
+}
+addEventListener('hashchange', route);
+$('#back').addEventListener('click', () => { if (history.length > 1 && location.hash) history.back(); else location.hash = ''; });
+
+$('#note-title').addEventListener('input', (e) => {
+  if (!cur) return;
+  pushUndo(true);
+  cur.title = e.target.value;
+  save();
+});
+$('#note-title').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); const ta = $('.tb-ta'); if (ta) { ta.focus(); ta.setSelectionRange(0, 0); } }
+});
+
+// ---------- blocks ----------
+
+function textBlockEl(b, i) {
+  const only = cur.blocks.length === 1;
+  return el(`<div class="blk blk-text" data-id="${esc(b.id)}">
+    <div class="tb">
+      <textarea class="tb-ta" rows="1" autocapitalize="sentences" autocomplete="off" spellcheck="true"
+        aria-label="Text" ${only ? 'placeholder="Write here with Apple Pencil, or type"' : ''}>${esc(b.text)}</textarea>
+      <div class="caret" aria-hidden="true" hidden></div>
+    </div>
+  </div>`);
+}
+
+function inkBlockEl(b) {
+  const lp = lineHeight() * (SIZES[b.size] || SIZES.m);
+  return el(`<div class="blk blk-ink" data-id="${esc(b.id)}">
+    <button type="button" class="ink-view" aria-label="Handwriting. Tap to edit">${inkSVG(b, lp)}</button>
+    ${b.recognized ? `<div class="ink-text" title="Text for search">Aa ${esc(b.recognized)}</div>` : ''}
+    <button type="button" class="blk-more" aria-label="Handwriting options">⋯</button>
+  </div>`);
+}
+
+function photoBlockEl(b) {
+  const r = (b.h && b.w) ? b.h / b.w : 0.75;
+  const e = el(`<figure class="blk blk-photo" data-id="${esc(b.id)}">
+    <button type="button" class="ph-open" aria-label="Open photo"><img alt="${esc(b.desc || 'Photo')}" style="aspect-ratio:${b.w || 4} / ${b.h || 3}"></button>
+    <figcaption><button type="button" class="ph-desc ${b.desc ? '' : 'empty'}">${esc(b.desc || 'Add a description')}</button></figcaption>
+    <button type="button" class="blk-more" aria-label="Photo options">⋯</button>
+  </figure>`);
+  const img = e.querySelector('img');
+  img.style.maxWidth = `min(100%, calc(60vh / ${r}))`;
+  media.load(b.media).then(() => { img.src = media.url(b.media) || ''; });
+  return e;
+}
+
+function renderBlocks() {
+  const box = $('#blocks');
+  const active = document.activeElement && document.activeElement.closest && document.activeElement.closest('.blk-text');
+  const keep = active && { id: active.dataset.id, s: document.activeElement.selectionStart, e: document.activeElement.selectionEnd };
+  box.innerHTML = '';
+  cur.blocks.forEach((b, i) => {
+    box.append(b.type === 'text' ? textBlockEl(b, i) : b.type === 'ink' ? inkBlockEl(b) : photoBlockEl(b));
+  });
+  measureLines();
+  for (const ta of $$('.tb-ta', box)) { setInputMode(ta); autosize(ta); }
+  if (keep) focusText(keep.id, keep.s, keep.e);
+}
+
+function focusText(id, s = 0, e = s) {
+  const ta = $(`.blk-text[data-id="${CSS.escape(id)}"] .tb-ta`);
+  if (!ta) return;
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(s, e);
+  keepCaretInView(ta);
+}
+
+/** Insert blocks where the caret was (splitting its text), or at the end. Returns the inserted blocks. */
+function insertBlocks(newBlocks, afterId) {
+  pushUndo();
+  let i, after = null;
+  if (afterId) {
+    i = cur.blocks.findIndex((b) => b.id === afterId) + 1;
+    cur.blocks.splice(i, 0, ...newBlocks);
+  } else {
+    const t = lastFocus && blockById(lastFocus.id);
+    if (t) {
+      i = cur.blocks.indexOf(t);
+      const v = t.text, s = Math.min(lastFocus.s, v.length), e = Math.min(lastFocus.e, v.length);
+      const before = v.slice(0, s).replace(/\n$/, ''), rest = v.slice(e).replace(/^\n/, '');
+      t.text = before;
+      after = { id: uid('b'), type: 'text', text: rest };
+      cur.blocks.splice(i + 1, 0, ...newBlocks, after);
+    } else {
+      cur.blocks.push(...newBlocks);
+    }
+  }
+  cur.blocks = normalize(cur.blocks);
+  renderBlocks();
+  save();
+  // carry on writing after what was inserted
+  const last = newBlocks[newBlocks.length - 1];
+  const j = cur.blocks.indexOf(last);
+  const next = cur.blocks[j + 1];
+  if (next && next.type === 'text') lastFocus = { id: next.id, s: 0, e: 0 };
+  const node = $(`.blk[data-id="${CSS.escape(last.id)}"]`);
+  if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  return newBlocks;
+}
+
+function removeBlock(b) {
+  cur.blocks = normalize(cur.blocks.filter((x) => x !== b));
+  renderBlocks();
+  save();
+}
+
+function moveBlock(b, d) {
+  pushUndo();
+  const others = cur.blocks.filter((x) => x.type !== 'text');
+  const k = others.indexOf(b), target = others[k + d];
+  const i = cur.blocks.indexOf(b);
+  cur.blocks.splice(i, 1);
+  if (target) {
+    const j = cur.blocks.indexOf(target);
+    cur.blocks.splice(d < 0 ? j : j + 1, 0, b);
+  } else if (d < 0) cur.blocks.unshift(b);
+  else cur.blocks.push(b);
+  cur.blocks = normalize(cur.blocks);
+  renderBlocks();
+  save();
+  const node = $(`.blk[data-id="${CSS.escape(b.id)}"]`);
+  if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+// ---------- text blocks: ruled lines, the caret, the keyboard ----------
+
+function lineHeight() {
+  return parseFloat(getComputedStyle($('#blocks')).getPropertyValue('--lt')) || 32;
+}
+
+let mirror;
+/** Where the text up to `upto` ends in the box: x, and the y of its baseline. */
+function caretPos(ta, upto) {
+  if (!mirror) {
+    mirror = document.createElement('div');
+    mirror.setAttribute('aria-hidden', 'true');
+    document.body.append(mirror);
+  }
+  const cs = getComputedStyle(ta);
+  for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing',
+    'paddingLeft', 'paddingRight', 'paddingTop', 'tabSize']) mirror.style[k] = cs[k];
+  Object.assign(mirror.style, {
+    position: 'absolute', left: '-9999px', top: '0', visibility: 'hidden', border: '0',
+    whiteSpace: 'pre-wrap', overflowWrap: 'break-word', boxSizing: 'border-box', width: ta.clientWidth + 'px',
+  });
+  mirror.textContent = upto ?? ta.value.slice(0, ta.selectionEnd);
+  const mark = document.createElement('span');
+  mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+  mirror.append(mark);
+  return { x: mark.offsetLeft, y: mark.offsetTop };
+}
+
+function measureLines() {
+  const ta = $('.tb-ta');
+  if (!ta) return;
+  const b0 = caretPos(ta, '').y;
+  $('#blocks').style.setProperty('--b0', Math.round(b0) + 'px');
+}
+
+function autosize(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = ta.scrollHeight + 'px';
+}
+
+let blinkT;
+function drawCaret(ta, typing) {
+  const caret = ta.parentElement.querySelector('.caret');
+  if (document.activeElement !== ta || ta.selectionStart !== ta.selectionEnd) { caret.hidden = true; return; }
+  const fs = parseFloat(getComputedStyle(ta).fontSize);
+  const p = caretPos(ta), h = Math.round(fs * 1.05);
+  caret.style.height = h + 'px';
+  caret.style.left = ta.offsetLeft + p.x - 1 + 'px';
+  caret.style.top = ta.offsetTop + p.y - h + Math.round(fs * 0.22) + 'px';
+  caret.hidden = false;
+  if (typing) {
+    caret.classList.add('typing');
+    clearTimeout(blinkT);
+    blinkT = setTimeout(() => caret.classList.remove('typing'), 600);
+  }
+}
+
+/** The caret's line and a blank line under it stay in view, above the key bar and the keyboard. */
+function keepCaretInView(ta) {
+  requestAnimationFrame(() => {
+    if (document.activeElement !== ta) return;
+    const sc = $('#note-scroll'), lt = lineHeight();
+    const p = caretPos(ta);
+    const r = ta.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+    const y = r.top + p.y;                      // the caret's baseline on screen
+    const bottom = Math.min(sr.bottom, $('#bottombar').getBoundingClientRect().top);
+    if (y + lt * 1.5 > bottom) sc.scrollTop += y + lt * 1.5 - bottom;
+    else if (y - lt * 1.5 < sr.top) sc.scrollTop -= sr.top - (y - lt * 1.5);
+    drawCaret(ta, true);
+  });
+}
+
+const kbdOn = () => kbdPref ?? !penSeen();
+function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
+function syncKbdKey() { $('#kbd-key').setAttribute('aria-pressed', String(kbdOn())); }
+
+function setKeyboard(on) {
+  kbdPref = on;
+  syncKbdKey();
+  const active = document.activeElement;
+  for (const ta of $$('.tb-ta')) setInputMode(ta);
+  // iOS reads inputmode only when a field gets the focus
+  let ta = active && active.classList && active.classList.contains('tb-ta') ? active : null;
+  if (!ta && lastFocus) ta = $(`.blk-text[data-id="${CSS.escape(lastFocus.id)}"] .tb-ta`);
+  if (!ta) ta = $$('.tb-ta').pop();
+  if (!ta) return;
+  const s = ta.selectionStart, e = ta.selectionEnd;
+  ta.blur();
+  ta.focus({ preventScroll: true });
+  if (lastFocus && !active) ta.setSelectionRange(lastFocus.s, lastFocus.e); else ta.setSelectionRange(s, e);
+}
+
+const blocksEl = $('#blocks');
+blocksEl.addEventListener('input', (e) => {
+  const ta = e.target;
+  if (!ta.classList.contains('tb-ta')) return;
+  const b = blockById(ta.closest('.blk').dataset.id);
+  if (!b) return;
+  if (!e.isComposing) L.tidyLists(ta);
+  if (b.text === ta.value) { autosize(ta); return; }
+  pushUndo(!keyStep);
+  keyStep = false;
+  b.text = ta.value;
+  autosize(ta);
+  rememberFocus(ta);
+  keepCaretInView(ta);
+  save();
+});
+const rememberFocus = (ta) => {
+  const blk = ta.closest('.blk');
+  if (blk) lastFocus = { id: blk.dataset.id, s: ta.selectionStart, e: ta.selectionEnd };
+};
+for (const t of ['click', 'keyup', 'focusin']) {
+  blocksEl.addEventListener(t, (e) => {
+    if (!e.target.classList.contains('tb-ta')) return;
+    rememberFocus(e.target);
+    keepCaretInView(e.target);
+    document.body.classList.add('typing');
+  });
+}
+blocksEl.addEventListener('focusout', (e) => {
+  if (!e.target.classList.contains('tb-ta')) return;
+  rememberFocus(e.target);
+  drawCaret(e.target);
+  setTimeout(() => { if (!(document.activeElement && document.activeElement.classList.contains('tb-ta'))) document.body.classList.remove('typing'); }, 0);
+});
+document.addEventListener('selectionchange', () => {
+  const ta = document.activeElement;
+  if (ta && ta.classList && ta.classList.contains('tb-ta')) { rememberFocus(ta); drawCaret(ta, true); }
+});
+blocksEl.addEventListener('keydown', (e) => {
+  const ta = e.target;
+  if (!ta.classList.contains('tb-ta') || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  keyStep = true;
+  if (e.key === 'Tab') { e.preventDefault(); e.shiftKey ? KEYS.outdent(ta) : KEYS.tab(ta); }
+  else if (e.key === 'Enter' && !e.shiftKey) { if (L.listEnter(ta)) e.preventDefault(); }
+  else if (e.key === 'Backspace') { if (L.listBackspace(ta)) e.preventDefault(); }
+  keyStep = false;
+});
+
+// a Pencil anywhere: from now on the on-screen keyboard stays down unless asked for
+document.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'pen' || penSeen()) return;
+  notePen();
+  if (kbdPref === null) { for (const ta of $$('.tb-ta')) setInputMode(ta); syncKbdKey(); }
+}, true);
+
+// ---------- keys ----------
+
+const KEYS = {
+  bksp: (ta) => L.listBackspace(ta) || L.backspace(ta),
+  tab: (ta) => L.listShift(ta, +1) || L.tab(ta),
+  outdent: (ta) => L.listShift(ta, -1) || L.outdent(ta),
+  enter: (ta) => L.listEnter(ta) || L.enter(ta),
+  bullets: (ta) => L.listToggle(ta, 'bullet'),
+  numbers: (ta) => L.listToggle(ta, 'number'),
+};
+
+function keyTarget() {
+  const a = document.activeElement;
+  if (a && a.classList && a.classList.contains('tb-ta')) return a;
+  // not focused: go back to where the caret was
+  const ta = (lastFocus && $(`.blk-text[data-id="${CSS.escape(lastFocus.id)}"] .tb-ta`)) || $$('.tb-ta').pop();
+  if (!ta) return null;
+  ta.focus({ preventScroll: true });
+  if (lastFocus) ta.setSelectionRange(lastFocus.s, lastFocus.e);
+  return ta;
+}
+
+let repeatT = null;
+const stopRepeat = () => { clearTimeout(repeatT); repeatT = null; };
+function runKey(k) {
+  if (k === 'kbd') return setKeyboard(!kbdOn());
+  const ta = keyTarget();
+  if (!ta) return;
+  keyStep = true;
+  KEYS[k](ta);
+  keyStep = false;
+}
+const keybar = $('#keybar');
+keybar.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('[data-key]');
+  if (!b) return;
+  e.preventDefault();                  // the text box keeps the focus, and the keyboard stays as it is
+  runKey(b.dataset.key);
+  if (b.dataset.key === 'bksp') {      // hold ⌫ to repeat
+    const rep = () => { runKey('bksp'); repeatT = setTimeout(rep, 70); };
+    repeatT = setTimeout(rep, 420);
+  }
+});
+for (const t of ['pointerup', 'pointercancel', 'pointerleave']) keybar.addEventListener(t, stopRepeat);
+keybar.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-key]');
+  if (b && e.detail === 0) runKey(b.dataset.key);   // a hardware keyboard or VoiceOver
+});
+keybar.addEventListener('touchstart', (e) => { if (e.target.closest('[data-key]')) e.preventDefault(); }, { passive: false });
+
+// ---------- handwriting ----------
+
+$('#add-ink').addEventListener('click', async () => {
+  if (!cur) return;
+  const r = await pad.open(null);
+  if (!r || !r.strokes.length) return;
+  const b = { id: uid('b'), type: 'ink', created: now(), ...r };
+  insertBlocks([b]);
+});
+
+async function editInk(b) {
+  const r = await pad.open(b);
+  if (!r) return;
+  pushUndo();
+  if (!r.strokes.length) { removeBlock(b); return; }
+  Object.assign(b, r);
+  renderBlocks();
+  save();
+}
+
+async function convertInk(b) {
+  const lp = Math.min(lineHeight() * 1.6, 56);
+  const r = await dialog({
+    title: 'Turn this into text',
+    cls: 'dlg-wide',
+    body: `<div class="convert-ink">${inkSVG(b, lp)}</div>
+      <label class="lbl" for="conv-ta">Write it again with Apple Pencil, or type it</label>
+      <textarea id="conv-ta" class="ruled" rows="4" name="text" inputmode="${kbdOn() ? 'text' : 'none'}">${esc(b.recognized || '')}</textarea>`,
+    buttons: [
+      { label: 'Cancel', value: 'cancel' },
+      { label: 'Keep handwriting, add as search text', value: 'keep' },
+      { label: 'Replace with text', value: 'replace', primary: true },
+    ],
+    onOpen: (d) => d.querySelector('textarea').focus(),
+  });
+  const text = r.form.elements.text.value.trim();
+  if (r.value === 'keep') {
+    pushUndo();
+    b.recognized = text;
+    renderBlocks();
+    save();
+  } else if (r.value === 'replace' && text) {
+    pushUndo();
+    const i = cur.blocks.indexOf(b);
+    cur.blocks.splice(i, 1, { id: uid('b'), type: 'text', text });
+    cur.blocks = normalize(cur.blocks);
+    renderBlocks();
+    save();
+    toast('Converted to text', 'Undo', undo);
+  }
+}
+
+// ---------- photos ----------
+
+let pickResolve = null;
+const photoInput = $('#photo-input');
+function pickPhotos() {
+  return new Promise((res) => {
+    pickResolve = res;
+    photoInput.value = '';
+    photoInput.click();
+  });
+}
+photoInput.addEventListener('change', () => {
+  const files = [...photoInput.files];
+  if (pickResolve) pickResolve(files);
+  pickResolve = null;
+});
+photoInput.addEventListener('cancel', () => { if (pickResolve) pickResolve([]); pickResolve = null; });
+
+async function addPhotos(files, afterId) {
+  if (!files.length) return [];
+  toast(files.length > 1 ? `Adding ${files.length} photos…` : 'Adding photo…');
+  const blocks = [];
+  for (const f of files) {
+    try {
+      const rec = await photoFromFile(f);
+      blocks.push({ id: uid('b'), type: 'photo', media: rec.id, name: rec.name, desc: '', taken: rec.taken, added: rec.added, w: rec.w, h: rec.h });
+    } catch (e) {
+      toast(`${f.name || 'A photo'}: ${e.message}`);
+    }
+  }
+  if (!blocks.length) return [];
+  $('#toast').hidden = true;
+  insertBlocks(blocks, afterId);
+  if (blocks.length === 1 && pref('askDesc', 'true') === 'true') await describe(blocks[0], true);
+  return blocks;
+}
+
+$('#add-photo').addEventListener('click', async () => {
+  if (!cur) return;
+  const files = await pickPhotos();
+  await addPhotos(files);
+});
+
+/** The description dialog. `asking`: right after adding, with "Don't ask" offered. */
+async function describe(b, asking = false) {
+  await media.load(b.media);
+  const r = await dialog({
+    title: asking ? 'Describe this photo' : 'Description',
+    body: `<div class="desc-dlg"><img src="${esc(media.thumbUrl(b.media) || '')}" alt="">
+      <textarea name="desc" rows="4" placeholder="e.g. Rebar at grid B-3 before the pour" inputmode="${kbdOn() ? 'text' : 'none'}">${esc(b.desc || '')}</textarea></div>
+      ${asking ? '<label class="check-row"><input type="checkbox" name="dontask"> Don\'t ask when I add photos</label>' : ''}`,
+    buttons: [{ label: asking ? 'Skip' : 'Cancel', value: 'cancel' }, { label: 'Done', value: 'ok', primary: true }],
+    onOpen: (d) => { const t = d.querySelector('textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); },
+  });
+  if (asking && r.form.elements.dontask && r.form.elements.dontask.checked) {
+    setPref('askDesc', 'false');
+    toast('Turn it back on in ⋯ › Ask for photo descriptions');
+  }
+  if (r.value !== 'ok') return;
+  const desc = r.form.elements.desc.value.trim();
+  if (desc === (b.desc || '')) return;
+  pushUndo();
+  b.desc = desc;
+  renderBlocks();
+  save();
+}
+
+async function markupPhoto(b) {
+  const r = await openPhotoEditor(b);
+  if (!r) return;
+  pushUndo();
+  b.media = r.media;
+  b.w = r.w; b.h = r.h;
+  if (r.orig) { b.orig = r.orig; b.marks = r.marks; } else { delete b.orig; delete b.marks; }
+  renderBlocks();
+  save();
+}
+
+async function deletePhoto(b) {
+  if (!(await confirmBox('Delete this photo? Undo brings it back.'))) return false;
+  pushUndo();
+  removeBlock(b);
+  toast('Photo deleted', 'Undo', undo);
+  return true;
+}
+
+function viewPhoto(b) {
+  const list = () => (cur ? cur.blocks.filter((x) => x.type === 'photo') : []);
+  openViewer({
+    list, index: list().indexOf(b),
+    onDescribe: (x) => describe(x),
+    onMarkup: (x) => markupPhoto(x),
+    onDelete: (x) => deletePhoto(x),
+    onShare: (file) => shareFile(file),
+    onAdd: async (x) => { const files = await pickPhotos(); const nb = await addPhotos(files, x.id); return nb[0]; },
+  });
+}
+
+// clicks on blocks
+blocksEl.addEventListener('click', async (e) => {
+  const blk = e.target.closest('.blk');
+  if (!blk) return;
+  const b = blockById(blk.dataset.id);
+  if (!b) return;
+  if (e.target.closest('.ink-view')) return editInk(b);
+  if (e.target.closest('.ph-open')) return viewPhoto(b);
+  if (e.target.closest('.ph-desc')) return describe(b);
+  const more = e.target.closest('.blk-more');
+  if (!more) return;
+  const others = cur.blocks.filter((x) => x.type !== 'text');
+  const k = others.indexOf(b);
+  const items = b.type === 'ink'
+    ? [{ label: '✎ Edit handwriting', value: 'edit' }, { label: 'Aa Convert to text…', value: 'convert' }]
+    : [{ label: '⤢ Open', value: 'open' }, { label: '✎ Description…', value: 'desc' }, { label: '✏︎ Markup', value: 'markup' }];
+  items.push('-',
+    { label: '↑ Move up', value: 'up', disabled: k === 0 && cur.blocks.indexOf(b) <= 1 },
+    { label: '↓ Move down', value: 'down', disabled: k === others.length - 1 && cur.blocks.indexOf(b) >= cur.blocks.length - 2 },
+    '-', { label: '🗑 Delete', value: 'delete', danger: true });
+  const v = await menu(more, items);
+  if (v === 'edit') editInk(b);
+  else if (v === 'convert') convertInk(b);
+  else if (v === 'open') viewPhoto(b);
+  else if (v === 'desc') describe(b);
+  else if (v === 'markup') markupPhoto(b);
+  else if (v === 'up') moveBlock(b, -1);
+  else if (v === 'down') moveBlock(b, 1);
+  else if (v === 'delete') {
+    if (b.type === 'photo') deletePhoto(b);
+    else { pushUndo(); removeBlock(b); toast('Handwriting deleted', 'Undo', undo); }
+  }
+});
+
+$('#undo').addEventListener('click', undo);
+$('#redo').addEventListener('click', redo);
+
+// ---------- export, backup ----------
+
+const blobToDataURL = (blob) => new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => res(r.result);
+  r.onerror = () => rej(r.error);
+  r.readAsDataURL(blob);
+});
+const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'Note';
+
+function noteText(n) {
+  const out = [noteTitle(n), ''];
+  for (const b of n.blocks) {
+    if (b.type === 'text') { if (b.text.trim()) out.push(b.text.replace(/ /g, ' ')); }
+    else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
+    else out.push(`[Photo${b.desc ? ': ' + b.desc : ''}]`);
+  }
+  return out.join('\n').trim() + '\n';
+}
+
+async function exportHTML(n) {
+  const parts = [];
+  for (const b of n.blocks) {
+    if (b.type === 'text') { if (b.text.trim()) parts.push(`<p class="t">${esc(b.text)}</p>`); }
+    else if (b.type === 'ink') {
+      parts.push(`<figure class="ink">${inkSVG(b, 30 * (SIZES[b.size] || 1.4))}${b.recognized ? `<figcaption>${esc(b.recognized)}</figcaption>` : ''}</figure>`);
+    } else {
+      const rec = await media.load(b.media);
+      const src = rec ? await blobToDataURL(rec.blob) : '';
+      parts.push(`<figure class="ph"><img src="${src}" alt="${esc(b.desc || b.name || 'Photo')}">${b.desc ? `<figcaption>${esc(b.desc)}</figcaption>` : ''}</figure>`);
+    }
+  }
+  const title = noteTitle(n);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title><style>
+body{font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#1c1c1e;background:#fff;max-width:760px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:28px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px;margin:0 0 24px}
+.t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
+.ink svg{max-width:100%;height:auto}figcaption{color:#3a3a3c;font-size:15px;margin-top:6px}
+@media print{body{padding:0}figure{break-inside:avoid}}
+</style></head><body><h1>${esc(title)}</h1><p class="d">${esc(new Date(n.created).toLocaleString())}</p>
+${parts.join('\n')}
+</body></html>`;
+  await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
+}
+
+async function backupAll() {
+  await flush();
+  toast('Preparing backup…');
+  const ids = new Set();
+  for (const n of all) for (const b of n.blocks) { if (b.media) ids.add(b.media); if (b.orig) ids.add(b.orig); }
+  const list = [];
+  for (const id of ids) {
+    const r = await media.load(id);
+    if (!r) continue;
+    list.push({ id: r.id, name: r.name, type: r.type, w: r.w, h: r.h, added: r.added, taken: r.taken,
+      data: await blobToDataURL(r.blob), thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
+  }
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, media: list };
+  const d = new Date(), z = (v) => String(v).padStart(2, '0');
+  const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
+  $('#toast').hidden = true;
+  await shareFile(file);
+}
+
+async function restoreFrom(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { return toast('That file is not a Notesmith backup.'); }
+  if (!data || data.app !== 'Notesmith' || !Array.isArray(data.notes)) return toast('That file is not a Notesmith backup.');
+  toast('Restoring…');
+  for (const m of data.media || []) {
+    if (await media.load(m.id)) continue;
+    const blob = await (await fetch(m.data)).blob();
+    const thumb = m.thumb ? await (await fetch(m.thumb)).blob() : null;
+    await media.put({ id: m.id, blob, thumb, name: m.name, type: m.type || 'image/jpeg', w: m.w, h: m.h, added: m.added, taken: m.taken, size: blob.size });
+  }
+  let added = 0, updated = 0;
+  for (const n of data.notes) {
+    if (!n || !n.id || !Array.isArray(n.blocks)) continue;
+    const have = all.find((x) => x.id === n.id);
+    if (have && have.updated >= n.updated) continue;
+    if (have) { Object.assign(have, n); updated++; } else { all.push(n); added++; }
+    await noteStore.put(n);
+  }
+  renderList();
+  if (cur) openNote(cur.id);
+  toast(`Restored: ${added} new note${added === 1 ? '' : 's'}${updated ? `, ${updated} updated` : ''}.`);
+}
+$('#restore-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreFrom(f); });
+
+// ---------- menus ----------
+
+$('#app-menu').addEventListener('click', async (e) => {
+  const fm = fingersMode();
+  const v = await menu(e.currentTarget, [
+    { label: '⇪ Back up all notes', value: 'backup' },
+    { label: '⤓ Restore from a backup…', value: 'restore' },
+    '-',
+    { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
+    '-',
+    { note: 'Fingers on the handwriting pad' },
+    { label: 'Draw until a Pencil is used', value: 'f-auto', checked: fm === 'auto' },
+    { label: 'Always scroll', value: 'f-scroll', checked: fm === 'scroll' },
+    { label: 'Always draw', value: 'f-draw', checked: fm === 'draw' },
+    '-',
+    { note: `Notesmith ${VERSION} · notes stay on this device` },
+  ]);
+  if (v === 'backup') backupAll();
+  else if (v === 'restore') $('#restore-input').click();
+  else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');
+  else if (v && v.startsWith('f-')) setFingersMode(v.slice(2));
+});
+
+$('#note-menu').addEventListener('click', async (e) => {
+  if (!cur) return;
+  const v = await menu(e.currentTarget, [
+    { label: '⇪ Export as a web page', value: 'html' },
+    { label: '⧉ Copy as text', value: 'copy' },
+    '-',
+    { label: '🗑 Delete note', value: 'delete', danger: true },
+  ]);
+  if (v === 'html') exportHTML(cur);
+  else if (v === 'copy') {
+    try { await navigator.clipboard.writeText(noteText(cur)); toast('Copied'); } catch { toast('Could not copy'); }
+  } else if (v === 'delete') {
+    if (!(await confirmBox(`Delete “${noteTitle(cur)}”?`))) return;
+    const n = cur;
+    clearTimeout(saveT); saveT = null;
+    all = all.filter((x) => x !== n);
+    await noteStore.delete(n.id);
+    location.hash = '';
+    toast('Note deleted', 'Undo', async () => { all.push(n); await noteStore.put(n); location.hash = '#/n/' + n.id; });
+  }
+});
+
+// ---------- the screen ----------
+
+// keep the app inside the visible area, above the on-screen keyboard
+function fitViewport() {
+  const vv = visualViewport;
+  const h = vv ? vv.height : innerHeight, top = vv ? vv.offsetTop : 0;
+  document.documentElement.style.setProperty('--vvh', h + 'px');
+  document.documentElement.style.setProperty('--vvt', top + 'px');
+  const ta = document.activeElement;
+  if (ta && ta.classList && ta.classList.contains('tb-ta')) keepCaretInView(ta);
+}
+if (window.visualViewport) {
+  visualViewport.addEventListener('resize', fitViewport);
+  visualViewport.addEventListener('scroll', fitViewport);
+}
+let resizeT;
+addEventListener('resize', () => {
+  fitViewport();
+  clearTimeout(resizeT);
+  resizeT = setTimeout(() => { if (cur) renderBlocks(); }, 150);
+});
+
+// ---------- start ----------
+
+async function start() {
+  fitViewport();
+  syncKbdKey();
+  try {
+    all = await noteStore.all();
+  } catch (e) {
+    toast('Could not open the notes on this device: ' + e.message);
+    all = [];
+  }
+  route();
+  // photos no note refers to any more (kept 3 days so Undo can bring them back)
+  const refs = new Set();
+  for (const n of all) for (const b of n.blocks) { if (b.media) refs.add(b.media); if (b.orig) refs.add(b.orig); }
+  setTimeout(() => cleanMedia(refs), 4000);
+
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    let reloaded = false;
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      toast('A new version of Notesmith is ready', 'Reload', () => location.reload(), 15000);
+    });
+  }
+}
+
+// for tests
+window.__notesmith = { get notes() { return all; }, get current() { return cur; }, flush: () => flush(), VERSION };
+
+start();

@@ -1,0 +1,114 @@
+// Storage: notes and photos live in IndexedDB on the device.
+// Notes hold only photo ids; the photos themselves are Blobs in the `media` store.
+
+const DB_NAME = 'notesmith';
+let dbp = null;
+
+function open() {
+  if (!dbp) {
+    dbp = new Promise((res, rej) => {
+      const r = indexedDB.open(DB_NAME, 1);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains('notes')) db.createObjectStore('notes', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('media')) db.createObjectStore('media', { keyPath: 'id' });
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+  }
+  return dbp;
+}
+
+async function tx(store, mode, fn) {
+  const db = await open();
+  return new Promise((res, rej) => {
+    const t = db.transaction(store, mode);
+    const req = fn(t.objectStore(store));
+    t.oncomplete = () => res(req && req.result);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error);
+  });
+}
+
+export const notes = {
+  all: () => tx('notes', 'readonly', (s) => s.getAll()),
+  put: (note) => tx('notes', 'readwrite', (s) => s.put(note)),
+  delete: (id) => tx('notes', 'readwrite', (s) => s.delete(id)),
+};
+
+export const media = {
+  mem: new Map(),
+  pending: new Map(),
+
+  put(rec) {
+    this.mem.set(rec.id, rec);
+    const { url, thumbUrl, ...data } = rec; // object URLs are not stored
+    return tx('media', 'readwrite', (s) => s.put({ ...data, t: Date.now() }));
+  },
+
+  load(id) {
+    if (!id) return Promise.resolve(null);
+    if (this.mem.has(id)) return Promise.resolve(this.mem.get(id));
+    if (!this.pending.has(id)) {
+      this.pending.set(id, tx('media', 'readonly', (s) => s.get(id)).then((r) => {
+        this.pending.delete(id);
+        if (r) this.mem.set(id, r);
+        return r || null;
+      }));
+    }
+    return this.pending.get(id);
+  },
+
+  url(id) {
+    const r = this.mem.get(id);
+    return r ? (r.url ||= URL.createObjectURL(r.blob)) : null;
+  },
+
+  thumbUrl(id) {
+    const r = this.mem.get(id);
+    if (!r) return null;
+    return r.thumb ? (r.thumbUrl ||= URL.createObjectURL(r.thumb)) : this.url(id);
+  },
+
+  async ids() {
+    return tx('media', 'readonly', (s) => s.getAllKeys());
+  },
+
+  async meta(id) {
+    return tx('media', 'readonly', (s) => s.get(id));
+  },
+
+  async delete(id) {
+    const r = this.mem.get(id);
+    if (r) {
+      if (r.url) URL.revokeObjectURL(r.url);
+      if (r.thumbUrl) URL.revokeObjectURL(r.thumbUrl);
+      this.mem.delete(id);
+    }
+    return tx('media', 'readwrite', (s) => s.delete(id));
+  },
+};
+
+/** Ask Safari to keep our data (less likely to be cleared when the app isn't used for a while). */
+let persistAsked = false;
+export function askPersist() {
+  if (persistAsked) return;
+  persistAsked = true;
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
+}
+
+/** Delete stored photos that no note refers to, once they are more than 3 days old. */
+export async function cleanMedia(referenced) {
+  const MAX_AGE = 3 * 24 * 3600 * 1000;
+  try {
+    const ids = await media.ids();
+    for (const id of ids) {
+      if (referenced.has(id)) continue;
+      const r = await media.meta(id);
+      if (r && Date.now() - (r.t || 0) > MAX_AGE) await media.delete(id);
+    }
+  } catch (e) {
+    console.warn('cleanup skipped', e);
+  }
+}
