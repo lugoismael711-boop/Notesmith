@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 // ---------- state ----------
 
@@ -24,11 +24,70 @@ const now = () => new Date().toISOString();
 const pref = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
+// ---------- the look: fonts, ink colors, paper ----------
+// Fonts built into iPhone and iPad, so nothing has to download; other systems get a close match.
+
+export const FONTS = {
+  hand:       { label: 'Noteworthy',          css: '"Noteworthy", "Segoe Print", "Comic Sans MS", cursive' },
+  bradley:    { label: 'Bradley Hand',        css: '"Bradley Hand", "Segoe Script", "Brush Script MT", cursive' },
+  marker:     { label: 'Marker Felt',         css: '"Marker Felt", "Chalkboard SE", "Comic Sans MS", cursive' },
+  chalk:      { label: 'Chalkboard',          css: '"Chalkboard SE", "Chalkboard", "Comic Sans MS", cursive' },
+  typewriter: { label: 'American Typewriter', css: '"American Typewriter", "Courier New", Courier, monospace' },
+  serif:      { label: 'Georgia',             css: 'Georgia, "Times New Roman", serif' },
+  sans:       { label: 'Helvetica',           css: '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif' },
+};
+export const INKS = [
+  ['#1a237e', 'Navy'], ['#1565c0', 'Blue'], ['#222222', 'Black'], ['#c62828', 'Red'],
+  ['#2e7d32', 'Green'], ['#6a1b9a', 'Purple'], ['#5d4037', 'Brown'],
+];
+export const PAPERS = {
+  cream:  { label: 'Classic cream',  bg: '#fbf6e4', rule: '#a9c2e2', margin: '#e49a9a' },
+  white:  { label: 'White',          bg: '#ffffff', rule: '#b4c8e6', margin: '#eba5a5' },
+  yellow: { label: 'Legal pad',      bg: '#fdf2a6', rule: '#8fb3d9', margin: '#d97f7f' },
+  green:  { label: 'Engineer green', bg: '#e8f1de', rule: '#9cc092', margin: '#d99a8a' },
+  blue:   { label: 'Pale blue',      bg: '#eaf2fb', rule: '#a3bddf', margin: '#e49a9a' },
+};
+export const LINES = { ruled: 'Ruled', grid: 'Grid', dots: 'Dots', plain: 'Plain' };
+const BASE_STYLE = { font: 'hand', size: 'm', color: '#1a237e', paper: 'cream', lines: 'ruled' };
+
+function defaultStyle() {
+  try { return { ...BASE_STYLE, ...JSON.parse(localStorage.getItem('style') || '{}') }; } catch { return { ...BASE_STYLE }; }
+}
+function noteStyle(n) {
+  const st = { ...BASE_STYLE, ...(n && n.style) };
+  if (!FONTS[st.font]) st.font = BASE_STYLE.font;
+  if (!PAPERS[st.paper]) st.paper = BASE_STYLE.paper;
+  if (!LINES[st.lines]) st.lines = BASE_STYLE.lines;
+  return st;
+}
+
+/** Put the note's look on the page: the font, size, ink color, paper and lines. */
+function applyStyle() {
+  const pane = $('#note-pane'), st = noteStyle(cur), pp = PAPERS[st.paper];
+  pane.dataset.size = st.size;
+  pane.dataset.lines = st.lines;
+  pane.style.setProperty('--note-font', FONTS[st.font].css);
+  pane.style.setProperty('--note-ink', st.color);
+  pane.style.setProperty('--paper', pp.bg);
+  pane.style.setProperty('--rule', pp.rule);
+  pane.style.setProperty('--margin-line', pp.margin);
+}
+
+function setStyle(patch) {
+  if (!cur) return;
+  pushUndo();
+  cur.style = { ...noteStyle(cur), ...patch };
+  setPref('style', JSON.stringify(cur.style));   // new notes get this look too
+  applyStyle();
+  renderBlocks();
+  save();
+}
+
 // ---------- the model ----------
 
 function newNote() {
   const t = now();
-  return { id: uid('n'), title: '', created: t, updated: t, blocks: [{ id: uid('b'), type: 'text', text: '' }] };
+  return { id: uid('n'), title: '', created: t, updated: t, style: defaultStyle(), blocks: [{ id: uid('b'), type: 'text', text: '' }] };
 }
 
 /** Text blocks sit between every other block: text, X, text, Y, text. Neighbouring texts are merged. */
@@ -82,7 +141,7 @@ function searchText(n) {
 
 // ---------- saving and undo ----------
 
-function snapshot() { return JSON.stringify({ title: cur.title, blocks: cur.blocks }); }
+function snapshot() { return JSON.stringify({ title: cur.title, style: cur.style, blocks: cur.blocks }); }
 
 /** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
 function pushUndo(coalesce = false) {
@@ -98,9 +157,12 @@ function pushUndo(coalesce = false) {
 function restore(snap) {
   const s = JSON.parse(snap);
   cur.title = s.title;
+  cur.style = s.style;
   cur.blocks = s.blocks;
   $('#note-title').value = cur.title;
+  applyStyle();
   renderBlocks();
+  syncStylePanel();
   save();
 }
 function undo() {
@@ -158,8 +220,10 @@ function renderList() {
   ul.innerHTML = shown.map((n) => {
     const p = n.blocks.find((b) => b.type === 'photo');
     const photos = n.blocks.filter((b) => b.type === 'photo').length;
-    return `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}">
-      <span class="ni-text"><b>${esc(noteTitle(n))}</b>
+    const st = noteStyle(n), pp = PAPERS[st.paper];
+    return `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"
+      style="--card:${pp.bg};--card-rule:${pp.rule};--card-margin:${pp.margin}">
+      <span class="ni-text"><b style="font-family:${esc(FONTS[st.font].css)};color:${esc(st.color)}">${esc(noteTitle(n))}</b>
       <span class="ni-meta">${esc(fmtDate(n.updated))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}</span>
       <span class="ni-snip">${esc(snippet(n))}</span></span>
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
@@ -197,10 +261,12 @@ function openNote(id) {
   syncUndo();
   document.body.classList.toggle('show-note', !!cur);
   document.body.classList.toggle('no-note', !cur);
+  closeStylePanel();
   if (!cur) { renderList(); return; }
   cur.blocks = normalize(cur.blocks);
   $('#note-title').value = cur.title || '';
-  $('#note-date').textContent = new Date(cur.created).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
+  applyStyle();
   renderBlocks();
   renderList();
   $('#note-scroll').scrollTop = 0;
@@ -243,7 +309,7 @@ function textBlockEl(b, i) {
 function inkBlockEl(b) {
   const lp = lineHeight() * (SIZES[b.size] || SIZES.m);
   return el(`<div class="blk blk-ink" data-id="${esc(b.id)}">
-    <button type="button" class="ink-view" aria-label="Handwriting. Tap to edit">${inkSVG(b, lp)}</button>
+    <button type="button" class="ink-view" aria-label="Handwriting. Tap to edit" data-lp="${lp}">${inkSVG(b, lp, { rules: false })}</button>
     ${b.recognized ? `<div class="ink-text" title="Text for search">Aa ${esc(b.recognized)}</div>` : ''}
     <button type="button" class="blk-more" aria-label="Handwriting options">⋯</button>
   </div>`);
@@ -258,6 +324,7 @@ function photoBlockEl(b) {
   </figure>`);
   const img = e.querySelector('img');
   img.style.maxWidth = `min(100%, calc(60vh / ${r}))`;
+  img.addEventListener('load', () => snapBlock(e));
   media.load(b.media).then(() => { img.src = media.url(b.media) || ''; });
   return e;
 }
@@ -272,7 +339,28 @@ function renderBlocks() {
   });
   measureLines();
   for (const ta of $$('.tb-ta', box)) { setInputMode(ta); autosize(ta); }
+  lineUpBlocks();
   if (keep) focusText(keep.id, keep.s, keep.e);
+}
+
+/**
+ * Like a page in a notebook: every block is a whole number of lines tall, so the text after it
+ * still sits on the page's lines. Handwriting is moved so its lines fall on the page's rules.
+ */
+function lineUpBlocks() {
+  const box = $('#blocks'), lt = lineHeight();
+  const rule = (parseFloat(box.style.getPropertyValue('--b0')) || lt * 0.7) + 4.5;
+  for (const v of $$('.ink-view', box)) {
+    const lp = parseFloat(v.dataset.lp) || lt;
+    v.style.marginTop = (((rule - 0.78 * lp) % lt) + lt) % lt + 'px';
+  }
+  for (const b of $$('.blk-ink, .blk-photo', box)) snapBlock(b);
+}
+function snapBlock(node) {
+  const lt = lineHeight();
+  node.style.paddingBottom = '0px';
+  const h = node.getBoundingClientRect().height;
+  node.style.paddingBottom = Math.max(0, Math.ceil(h / lt - 0.02) * lt - h) + 'px';
 }
 
 function focusText(id, s = 0, e = s) {
@@ -690,7 +778,13 @@ function viewPhoto(b) {
 // clicks on blocks
 blocksEl.addEventListener('click', async (e) => {
   const blk = e.target.closest('.blk');
-  if (!blk) return;
+  if (!blk) {
+    if (e.target === blocksEl) {
+      const ta = $$('.tb-ta', blocksEl).pop();
+      if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); keepCaretInView(ta); }
+    }
+    return;
+  }
   const b = blockById(blk.dataset.id);
   if (!b) return;
   if (e.target.closest('.ink-view')) return editInk(b);
@@ -723,6 +817,81 @@ blocksEl.addEventListener('click', async (e) => {
 
 $('#undo').addEventListener('click', undo);
 $('#redo').addEventListener('click', redo);
+
+// ---------- the Style panel ----------
+
+let stylePanel = null;
+
+function closeStylePanel() {
+  if (!stylePanel) return;
+  stylePanel.panel.remove();
+  stylePanel.scrim.remove();
+  stylePanel = null;
+  $('#style-btn').setAttribute('aria-expanded', 'false');
+}
+
+function syncStylePanel() {
+  if (!stylePanel || !cur) return;
+  const st = noteStyle(cur);
+  for (const [k, sel] of [['font', '[data-font]'], ['size', '[data-size]'], ['color', '[data-ink]'], ['paper', '[data-paper]'], ['lines', '[data-lines]']]) {
+    for (const b of $$(sel, stylePanel.panel)) b.setAttribute('aria-pressed', String(Object.values(b.dataset)[0] === st[k]));
+  }
+}
+
+function openStylePanel() {
+  if (stylePanel) return closeStylePanel();
+  const paperSwatch = (k, pp) => `<button type="button" class="sp-paper" data-paper="${k}" aria-label="${esc(pp.label)}" title="${esc(pp.label)}"
+    style="--pbg:${pp.bg};--prule:${pp.rule};--pmargin:${pp.margin}"><span>${esc(pp.label)}</span></button>`;
+  const panel = el(`<div class="style-panel" role="dialog" aria-label="Style">
+    <div class="sp-head"><b>Style</b><button type="button" class="sp-close" aria-label="Close">Done</button></div>
+    <div class="sp-sec"><h3>Font</h3><div class="sp-fonts">${Object.entries(FONTS).map(([k, f]) =>
+      `<button type="button" data-font="${k}" style="font-family:${esc(f.css)}">${esc(f.label)}</button>`).join('')}</div></div>
+    <div class="sp-sec"><h3>Size</h3><div class="sp-seg">
+      <button type="button" data-size="s">Small</button><button type="button" data-size="m">Medium</button><button type="button" data-size="l">Large</button></div></div>
+    <div class="sp-sec"><h3>Ink color</h3><div class="sp-inks">${INKS.map(([c, n]) =>
+      `<button type="button" class="swatch" data-ink="${c}" style="--c:${c}" aria-label="${n}" title="${n}"></button>`).join('')}</div></div>
+    <div class="sp-sec"><h3>Paper</h3><div class="sp-papers">${Object.entries(PAPERS).map(([k, pp]) => paperSwatch(k, pp)).join('')}</div></div>
+    <div class="sp-sec"><h3>Lines</h3><div class="sp-seg">${Object.entries(LINES).map(([k, l]) =>
+      `<button type="button" data-lines="${k}">${l}</button>`).join('')}</div></div>
+    <p class="sp-note">New notes start with the look you pick here.</p>
+  </div>`);
+  const scrim = el('<div class="menu-scrim"></div>');
+  document.body.append(scrim, panel);
+  stylePanel = { panel, scrim };
+  $('#style-btn').setAttribute('aria-expanded', 'true');
+  // beside the button on iPad; a sheet at the bottom on iPhone
+  if (innerWidth >= 600) {
+    const r = $('#style-btn').getBoundingClientRect();
+    panel.style.left = Math.max(8, Math.min(innerWidth - panel.offsetWidth - 8, r.left)) + 'px';
+    panel.style.bottom = Math.max(8, innerHeight - r.top + 8) + 'px';
+  } else panel.classList.add('sheet');
+  scrim.addEventListener('pointerdown', (e) => { e.preventDefault(); closeStylePanel(); });
+  panel.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.classList.contains('sp-close')) return closeStylePanel();
+    const d = b.dataset;
+    if (d.font) setStyle({ font: d.font });
+    else if (d.size) setStyle({ size: d.size });
+    else if (d.ink) setStyle({ color: d.ink });
+    else if (d.paper) setStyle({ paper: d.paper });
+    else if (d.lines) setStyle({ lines: d.lines });
+    syncStylePanel();
+  });
+  syncStylePanel();
+}
+$('#style-btn').addEventListener('click', () => { if (cur) openStylePanel(); });
+
+// ---------- notebook covers (the list) ----------
+
+const COVERS = {
+  navy: ['Navy', '#26344f'], red: ['Red', '#7c2323'], green: ['Green', '#25472f'],
+  brown: ['Brown leather', '#5a3b26'], black: ['Black', '#26262a'], purple: ['Purple', '#4a2c5e'],
+};
+function applyCover() {
+  const c = COVERS[pref('cover', 'navy')] || COVERS.navy;
+  document.documentElement.style.setProperty('--cover', c[1]);
+}
 
 // ---------- export, backup ----------
 
@@ -757,13 +926,16 @@ async function exportHTML(n) {
     }
   }
   const title = noteTitle(n);
+  const st = noteStyle(n), pp = PAPERS[st.paper];
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title><style>
-body{font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#1c1c1e;background:#fff;max-width:760px;margin:0 auto;padding:24px 16px 48px}
-h1{font-size:28px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px;margin:0 0 24px}
+html{background:${pp.bg}}
+body{font:18px/1.7 ${FONTS[st.font].css};color:${st.color};background:${pp.bg};max-width:760px;margin:0 auto;padding:24px 16px 48px 56px;
+  background-image:linear-gradient(90deg,transparent 36px,${pp.margin} 36px,${pp.margin} 38px,transparent 38px)}
+h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px;margin:0 0 24px}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
-.ink svg{max-width:100%;height:auto}figcaption{color:#3a3a3c;font-size:15px;margin-top:6px}
-@media print{body{padding:0}figure{break-inside:avoid}}
+.ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}
+@media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
 </style></head><body><h1>${esc(title)}</h1><p class="d">${esc(new Date(n.created).toLocaleString())}</p>
 ${parts.join('\n')}
 </body></html>`;
@@ -829,12 +1001,16 @@ $('#app-menu').addEventListener('click', async (e) => {
     { label: 'Always scroll', value: 'f-scroll', checked: fm === 'scroll' },
     { label: 'Always draw', value: 'f-draw', checked: fm === 'draw' },
     '-',
+    { note: 'Notebook cover' },
+    ...Object.entries(COVERS).map(([k, c]) => ({ label: c[0], value: 'c-' + k, checked: pref('cover', 'navy') === k })),
+    '-',
     { note: `Notesmith ${VERSION} · notes stay on this device` },
   ]);
   if (v === 'backup') backupAll();
   else if (v === 'restore') $('#restore-input').click();
   else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');
   else if (v && v.startsWith('f-')) setFingersMode(v.slice(2));
+  else if (v && v.startsWith('c-')) { setPref('cover', v.slice(2)); applyCover(); }
 });
 
 $('#note-menu').addEventListener('click', async (e) => {
@@ -884,6 +1060,7 @@ addEventListener('resize', () => {
 // ---------- start ----------
 
 async function start() {
+  applyCover();
   fitViewport();
   syncKbdKey();
   try {
@@ -893,6 +1070,7 @@ async function start() {
     all = [];
   }
   route();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (cur) renderBlocks(); });
   // photos no note refers to any more (kept 3 days so Undo can bring them back)
   const refs = new Set();
   for (const n of all) for (const b of n.blocks) { if (b.media) refs.add(b.media); if (b.orig) refs.add(b.orig); }

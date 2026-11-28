@@ -120,6 +120,42 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   if (OUT) await page.screenshot({ path: OUT + '/viewer.png' });
   await page.click('.pv-close');
 
+  console.log('Style: fonts, colors, paper');
+  await page.click('#style-btn');
+  await page.waitForSelector('.style-panel');
+  await page.click('.style-panel [data-font="typewriter"]');
+  await page.click('.style-panel [data-ink="#c62828"]');
+  await page.click('.style-panel [data-paper="yellow"]');
+  await page.click('.style-panel [data-lines="grid"]');
+  await page.click('.style-panel [data-size="l"]');
+  n = await note();
+  ok(n.style.font === 'typewriter' && n.style.color === '#c62828' && n.style.paper === 'yellow' && n.style.lines === 'grid' && n.style.size === 'l',
+    'style saved with the note: ' + JSON.stringify(n.style));
+  const look = await page.evaluate(() => {
+    const ta = document.querySelector('.tb-ta'), cs = getComputedStyle(ta);
+    return { font: cs.fontFamily, color: cs.color, paper: getComputedStyle(document.querySelector('#note-scroll')).backgroundColor, lt: cs.lineHeight };
+  });
+  ok(/Typewriter|Courier/.test(look.font) && look.color === 'rgb(198, 40, 40)' && look.paper === 'rgb(253, 242, 166)' && look.lt === '40px',
+    'page shows the font, ink color, paper and size: ' + JSON.stringify(look));
+  // every handwriting and photo block is a whole number of lines tall, so text stays on the lines
+  const aligned = await page.evaluate(() => {
+    const lt = parseFloat(getComputedStyle(document.querySelector('#blocks')).getPropertyValue('--lt'));
+    return [...document.querySelectorAll('.blk')].every((b) => Math.abs(b.getBoundingClientRect().height / lt - Math.round(b.getBoundingClientRect().height / lt)) < 0.05);
+  });
+  ok(aligned, 'blocks line up with the page lines');
+  if (OUT) await page.screenshot({ path: OUT + '/style-panel.png' });
+  await page.click('.sp-close');
+  await page.click('#undo');
+  n = await note();
+  ok(n.style.size === 'm' && n.style.font === 'typewriter', 'undo takes back one style change');
+  await page.click('#redo');
+  await page.click('#new-note');
+  n = await note();
+  ok(n.style.font === 'typewriter' && n.style.paper === 'yellow', 'a new note starts with the last look');
+  await page.click('#back').catch(() => {});
+  await page.goBack();
+  await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.title === 'Site walk — Level 4');
+
   console.log('Saving and search');
   await page.evaluate(() => window.__notesmith.flush());
   await page.reload();
@@ -128,6 +164,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(n.title === 'Site walk — Level 4' && n.blocks.map((b) => b.type).join() === 'text,ink,text,photo,text', 'note is there after reloading: ' + n.blocks.map((b) => b.type).join());
   await page.fill('#search', 'pour');
   ok(await page.locator('.note-item').count() === 1, 'search finds a photo description');
+  if (OUT) await page.screenshot({ path: OUT + '/list.png' });
   await page.fill('#search', 'check cover');
   ok(await page.locator('.note-item').count() === 1, 'search finds handwriting search text');
   await page.fill('#search', 'zebra');
@@ -148,11 +185,11 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#note-menu');
   await page.click('.menu [data-v="delete"]');
   await page.click('.dlg button[value="ok"]');
-  await page.waitForSelector('.note-item', { state: 'detached' }).catch(() => {});
-  ok(await page.locator('.note-item').count() === 0, 'note deleted');
+  await page.waitForFunction(() => document.querySelectorAll('.note-item').length === 1).catch(() => {});
+  ok(await page.locator('.note-item').count() === 1, 'note deleted');
   await page.click('#toast button');
-  await page.waitForSelector('.note-item');
-  ok(await page.locator('.note-item').count() === 1, 'Undo brings the note back');
+  await page.waitForFunction(() => document.querySelectorAll('.note-item').length === 2);
+  ok(await page.locator('.note-item').count() === 2, 'Undo brings the note back');
 
   console.log('iPhone');
   const phone = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block' });

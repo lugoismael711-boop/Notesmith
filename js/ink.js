@@ -187,9 +187,11 @@ export function createPad() {
     drawQueued = false;
     size_();
     g.clearRect(0, 0, cw, ch);
-    g.fillStyle = '#fff';
+    // the note's own paper and rules
+    const cs = getComputedStyle(sheet);
+    g.fillStyle = cs.getPropertyValue('--paper').trim() || '#fff';
     g.fillRect(0, 0, cw, ch);
-    g.strokeStyle = '#c9d6e8';
+    g.strokeStyle = cs.getPropertyValue('--rule').trim() || '#c9d6e8';
     g.lineWidth = 1;
     for (let y = RULE * L; y < ch; y += L) {
       g.beginPath();
