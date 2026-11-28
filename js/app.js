@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.9.0';
+export const VERSION = '1.10.0';
 
 // ---------- state ----------
 
@@ -281,6 +281,45 @@ function meetingHTML(n) {
   return rows.length ? `<table class="m">${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>` : '';
 }
 
+// ---------- project people ----------
+// Each project keeps the people who come to its meetings (saved with the minutes), to add to the next one.
+
+const rosterKey = (p) => String(p || '').replace(/\s+/g, ' ').trim().toLowerCase();
+function loadRosters() {
+  try { const r = JSON.parse(localStorage.getItem('projectPeople') || 'null'); return r && typeof r === 'object' && !Array.isArray(r) ? r : null; } catch { return null; }
+}
+function saveRosters(r) { setPref('projectPeople', JSON.stringify(r)); }
+/** A project's people, the most recently saved first. */
+function projectPeople(project) {
+  const e = (loadRosters() || {})[rosterKey(project)];
+  return e && Array.isArray(e.people) ? e.people.filter((a) => a && a.name).map((a) => ({ name: String(a.name), company: String(a.company || '') })) : [];
+}
+function rememberProjectPeople(project, people) {
+  const k = rosterKey(project);
+  if (!k || !people || !people.length) return;
+  const r = loadRosters() || {};
+  const merged = [...people, ...projectPeople(project)].filter((a, i, list) => list.findIndex((b) => personKey(b) === personKey(a)) === i);
+  r[k] = { name: String(project).replace(/\s+/g, ' ').trim(), people: merged };
+  saveRosters(r);
+}
+function forgetProjectPerson(project, person) {
+  const r = loadRosters() || {}, k = rosterKey(project);
+  if (!r[k]) return;
+  r[k].people = projectPeople(project).filter((a) => personKey(a) !== personKey(person));
+  saveRosters(r);
+}
+/** The first time: each project's people, from the attendees of its meetings so far. */
+function seedRosters() {
+  if (loadRosters()) return;
+  const r = {};
+  for (const n of [...all].sort((a, b) => (a.created > b.created ? -1 : 1))) {
+    if (typeOf(n).id !== 'meeting' || !rosterKey(n.project)) continue;
+    const e = r[rosterKey(n.project)] || (r[rosterKey(n.project)] = { name: n.project, people: [] });
+    for (const a of meetingOf(n).attendees) if (!e.people.some((b) => personKey(b) === personKey(a))) e.people.push(a);
+  }
+  saveRosters(r);
+}
+
 // ---------- the model ----------
 
 function newNote(type = 'note') {
@@ -517,7 +556,7 @@ $('#new-note').addEventListener('click', async (e) => {
 async function askTypeName() {
   const r = await dialog({
     title: 'New type of document',
-    body: `<input name="newtype" class="info-input" placeholder="e.g. Punch list" autocomplete="off" inputmode="${kbdOn() ? 'text' : 'none'}">`,
+    body: `<input name="newtype" class="info-input" placeholder="e.g. Punch list" autocomplete="off" inputmode="text">`,
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Create', value: 'ok', primary: true }],
     onOpen: (d) => {
       const i = d.querySelector('input');
@@ -648,9 +687,11 @@ actionsEl.addEventListener('click', async (e) => {
     toast('Action item deleted', 'Undo', undo);
   } else if (e.target.closest('.ai-pick')) {
     const people = meetingOf(cur).attendees;
+    const more = projectPeople(cur.project).filter((p) => !people.some((x) => personKey(x) === personKey(p)));
     const v = await menu(e.target.closest('.ai-pick'), [
-      { note: people.length ? 'Owner' : 'Add attendees in Document info to pick them here' },
+      { note: people.length || more.length ? 'Owner' : 'Add attendees in Document info to pick them here' },
       ...people.map((p) => ({ label: personLabel(p), value: 'p:' + p.name, checked: a.owner === p.name })),
+      ...(more.length ? ['-', { note: `Also on ${cur.project}` }, ...more.map((p) => ({ label: personLabel(p), value: 'p:' + p.name, checked: a.owner === p.name }))] : []),
       ...(a.owner ? ['-', { label: 'No owner', value: 'clear' }] : []),
     ]);
     if (!v) return;
@@ -674,7 +715,7 @@ const localInput = (iso) => { const d = new Date(iso); return `${d.getFullYear()
 async function infoForm({ title = '', type = 'note', project = '', created = now(), updated = null, isNew = false, meeting = null, id = null, focus = '' }) {
   const mt = meeting || emptyMeeting();
   const att = mt.attendees.map((a) => ({ ...a }));
-  const im = kbdOn() ? 'text' : 'none';
+  const im = 'text';      // a form: tapping a field brings up the keyboard (the Pencil still writes in it)
   const typeChips = (sel) => allTypes().map((t) => `<label class="type-chip"><input type="radio" name="doctype" value="${esc(t.id)}" ${t.id === sel ? 'checked' : ''}><span>${esc(t.label)}</span>` +
     (t.custom && !typeInUse(t.id) ? `<button type="button" class="chip-x" data-remove="${esc(t.id)}" aria-label="Remove the type ${esc(t.label)}">×</button>` : '') + '</label>').join('');
   const projChips = (typed) => {
@@ -714,6 +755,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
           <button type="button" class="att-add-btn">＋ Add</button>
         </div>
         <div class="att-suggest"></div>
+        <button type="button" class="att-all" hidden></button>
         <button type="button" class="att-copy" hidden></button>
         <label class="lbl" for="info-purpose">Purpose <span class="opt">Optional</span></label>
         <input id="info-purpose" name="purpose" class="info-input" value="${esc(mt.purpose)}" placeholder="e.g. Weekly OAC meeting" autocomplete="off" inputmode="${im}">
@@ -774,17 +816,26 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       });
       // meeting minutes: attendees, picked from earlier meetings or added one by one
       const sec = d.querySelector('.meeting-sec'), list = d.querySelector('.att-list');
-      const sug = d.querySelector('.att-suggest'), copy = d.querySelector('.att-copy');
+      const sug = d.querySelector('.att-suggest'), copy = d.querySelector('.att-copy'), allBtn = d.querySelector('.att-all');
       const nameIn = el('attname'), coIn = el('attco');
       const has = (a) => att.some((x) => personKey(x) === personKey(a));
       const drawAtt = () => {
         list.innerHTML = att.length
           ? att.map((a, i) => `<li><b>${esc(a.name)}</b>${a.company ? `<span>${esc(a.company)}</span>` : ''}<button type="button" class="chip-x" data-unatt="${i}" aria-label="Remove ${esc(a.name)}">×</button></li>`).join('')
           : '<li class="att-none">No attendees yet</li>';
-        const q = nameIn.value.trim().toLowerCase();
-        sug.innerHTML = knownPeople(att).filter((a) => !q || a.name.toLowerCase().includes(q) || a.company.toLowerCase().includes(q)).slice(0, 8)
-          .map((a) => `<button type="button" class="proj-chip" data-person="${esc(a.name)}" data-co="${esc(a.company)}">＋ ${esc(personLabel(a))}</button>`).join('');
-        const last = lastMeeting(proj.value.trim(), id);
+        const q = nameIn.value.trim().toLowerCase(), pname = proj.value.replace(/\s+/g, ' ').trim();
+        const match = (a) => !q || a.name.toLowerCase().includes(q) || a.company.toLowerCase().includes(q);
+        const roster = projectPeople(pname), inRoster = (a) => roster.some((r) => personKey(r) === personKey(a));
+        const mine = roster.filter((a) => !has(a) && match(a));
+        const others = q ? knownPeople(att).filter((a) => match(a) && !inRoster(a)).slice(0, 8) : [];
+        const chip = (a, x) => `<span class="proj-chip-wrap"><button type="button" class="proj-chip" data-person="${esc(a.name)}" data-co="${esc(a.company)}">＋ ${esc(personLabel(a))}</button>` +
+          (x ? `<button type="button" class="chip-x" data-unroster="${esc(a.name)}" data-co="${esc(a.company)}" aria-label="Take ${esc(a.name)} off ${esc(pname)}">×</button>` : '') + '</span>';
+        sug.innerHTML = (mine.length ? `<div class="sug-label">${esc(pname)} people</div>` + mine.map((a) => chip(a, true)).join('') : '') +
+          (others.length ? `<div class="sug-label">${mine.length ? 'Others' : 'People from earlier meetings'}</div>` + others.map((a) => chip(a, false)).join('') : '');
+        const left = roster.filter((a) => !has(a));
+        allBtn.hidden = q !== '' || left.length < 2;
+        allBtn.textContent = `＋ Add everyone on ${pname} (${left.length})`;
+        const last = lastMeeting(pname, id);
         copy.hidden = !last || meetingOf(last).attendees.every(has);
         if (last) copy.textContent = `＋ Same people as “${noteTitle(last)}”`;
       };
@@ -803,6 +854,8 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       proj.addEventListener('input', drawAtt);
       list.addEventListener('click', (e) => { const x = e.target.closest('[data-unatt]'); if (x) { att.splice(+x.dataset.unatt, 1); drawAtt(); } });
       sug.addEventListener('click', (e) => {
+        const x = e.target.closest('[data-unroster]');
+        if (x) { forgetProjectPerson(proj.value, { name: x.dataset.unroster, company: x.dataset.co }); drawAtt(); return; }
         const c = e.target.closest('[data-person]');
         if (!c) return;
         addAtt({ name: c.dataset.person, company: c.dataset.co });
@@ -810,6 +863,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
         drawAtt();
       });
       copy.addEventListener('click', () => { const last = lastMeeting(proj.value.trim(), id); if (last) meetingOf(last).attendees.forEach(addAtt); drawAtt(); });
+      allBtn.addEventListener('click', () => { projectPeople(proj.value).forEach(addAtt); drawAtt(); });
       tbox.addEventListener('change', () => { sec.hidden = picked() !== 'meeting'; });
       drawAtt();
       if (focus === 'meeting' && !sec.hidden) { sec.scrollIntoView({ block: 'start' }); nameIn.focus({ preventScroll: true }); }
@@ -820,7 +874,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
   const el = (n) => r.form.elements.namedItem(n);
   const cv = el('created').value;
   const proj = el('project').value.replace(/\s+/g, ' ').trim();
-  return {
+  const result = {
     title: el('doctitle').value.trim(),
     type: (r.form.querySelector('input[name="doctype"]:checked') || {}).value || type,
     project: proj ? rememberProject(proj) : '',
@@ -839,6 +893,9 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       };
     })(),
   };
+  // the attendees are saved to the project, for its next meetings
+  if (result.type === 'meeting' && result.project) rememberProjectPeople(result.project, result.meeting.attendees);
+  return result;
 }
 
 async function editInfo(focus) {
@@ -1800,7 +1857,7 @@ async function backupAll() {
     list.push({ id: r.id, name: r.name, type: r.type, w: r.w, h: r.h, added: r.added, taken: r.taken,
       data: await blobToDataURL(r.blob), thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
-  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), media: list };
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), projectPeople: loadRosters() || {}, media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
   const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
   $('#toast').hidden = true;
@@ -1812,6 +1869,9 @@ async function restoreFrom(file) {
   try { data = JSON.parse(await file.text()); } catch { return toast('That file is not a Notesmith backup.'); }
   if (!data || data.app !== 'Notesmith' || !Array.isArray(data.notes)) return toast('That file is not a Notesmith backup.');
   toast('Restoring…');
+  if (data.projectPeople && typeof data.projectPeople === 'object') {
+    for (const [k, e] of Object.entries(data.projectPeople)) if (e && Array.isArray(e.people)) rememberProjectPeople(e.name || k, e.people.filter((a) => a && a.name));
+  }
   if (Array.isArray(data.projects)) setSavedProjects([...savedProjects(), ...data.projects.filter((x) => typeof x === 'string' && x.trim())]);
   if (Array.isArray(data.types)) setSavedTypes([...savedTypes(), ...data.types.filter((x) => typeof x === 'string' && x.trim())]);
   for (const m of data.media || []) {
@@ -1899,6 +1959,7 @@ function fitViewport() {
   const h = vv ? vv.height : innerHeight, top = vv ? vv.offsetTop : 0;
   document.documentElement.style.setProperty('--vvh', h + 'px');
   document.documentElement.style.setProperty('--vvt', top + 'px');
+  document.documentElement.classList.toggle('kbd-up', innerHeight - h > 120);   // the on-screen keyboard is showing
   const ta = document.activeElement;
   if (ta && ta.classList && ta.classList.contains('tb-ta') && kbdOn()) keepCaretInView(ta);
 }
@@ -1933,6 +1994,7 @@ async function start() {
     toast('Could not open the notes on this device: ' + e.message);
     all = [];
   }
+  seedRosters();
   route();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (cur) renderBlocks(); });
   // photos no note refers to any more (kept 3 days so Undo can bring them back)

@@ -31,6 +31,10 @@ export function dialog({ title, body = '', buttons = [{ label: 'OK', value: 'ok'
     });
     d.addEventListener('cancel', () => { value = null; });
     d.showModal();
+    // with the on-screen keyboard up, keep the field being filled in view
+    d.addEventListener('focusin', (e) => {
+      setTimeout(() => { if (d.open && d.contains(e.target) && e.target.scrollIntoView) e.target.scrollIntoView({ block: 'nearest' }); }, 350);
+    });
     if (onOpen) onOpen(d);
   });
 }

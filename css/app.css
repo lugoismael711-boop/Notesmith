@@ -732,3 +732,12 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
 }
 html.aged .ai-text:focus, html.aged .ai-owner-in:focus, html.aged .ai-due:focus { background: rgba(255, 250, 235, 0.55); }
 html.aged .ai-add { background: rgba(138, 75, 31, 0.1); }
+
+
+/* forms with the on-screen keyboard up: at the top of what's visible, above the keyboard */
+html.kbd-up .dlg { margin: calc(var(--vvt, 0px) + 10px) auto auto; max-height: calc(var(--vvh, 100vh) - 20px); }
+
+/* the project's people, in the meeting form */
+.sug-label { width: 100%; margin: 2px 0 0; font: 700 11px/1.4 var(--font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.att-all { display: block; margin: 0 0 8px; padding: 9px 12px; border-radius: 8px; background: rgba(26, 86, 219, 0.08); color: var(--accent); font-size: 14px; font-weight: 600; text-align: left; }
+html.aged .att-all { background: rgba(138, 75, 31, 0.1); }
