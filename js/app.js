@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 
 // ---------- state ----------
 
@@ -48,7 +48,10 @@ export const PAPERS = {
   blue:   { label: 'Pale blue',      bg: '#eaf2fb', rule: '#a3bddf', margin: '#e49a9a' },
 };
 export const LINES = { ruled: 'Ruled', grid: 'Grid', dots: 'Dots', plain: 'Plain' };
-const BASE_STYLE = { font: 'hand', size: 'm', color: '#1a237e', paper: 'cream', lines: 'ruled' };
+const BASE_STYLE = { font: 'hand', size: 20, color: '#1a237e', paper: 'cream', lines: 'ruled' };
+export const FONT_SIZES = [12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48];
+const OLD_SIZES = { s: 17, m: 20, l: 24 };          // notes from version 1.1
+const lineFor = (fs) => Math.max(22, Math.round(fs * 1.7));
 
 function defaultStyle() {
   try { return { ...BASE_STYLE, ...JSON.parse(localStorage.getItem('style') || '{}') }; } catch { return { ...BASE_STYLE }; }
@@ -58,14 +61,16 @@ function noteStyle(n) {
   if (!FONTS[st.font]) st.font = BASE_STYLE.font;
   if (!PAPERS[st.paper]) st.paper = BASE_STYLE.paper;
   if (!LINES[st.lines]) st.lines = BASE_STYLE.lines;
+  st.size = OLD_SIZES[st.size] || Math.max(10, Math.min(72, Number(st.size) || BASE_STYLE.size));
   return st;
 }
 
 /** Put the note's look on the page: the font, size, ink color, paper and lines. */
 function applyStyle() {
   const pane = $('#note-pane'), st = noteStyle(cur), pp = PAPERS[st.paper];
-  pane.dataset.size = st.size;
   pane.dataset.lines = st.lines;
+  pane.style.setProperty('--fs', st.size + 'px');
+  pane.style.setProperty('--lt', lineFor(st.size) + 'px');
   pane.style.setProperty('--note-font', FONTS[st.font].css);
   pane.style.setProperty('--note-ink', st.color);
   pane.style.setProperty('--paper', pp.bg);
@@ -500,9 +505,16 @@ function keepCaretInView(ta) {
   });
 }
 
-const kbdOn = () => kbdPref ?? !penSeen();
+// Pencil first: on iPad the on-screen keyboard never comes up by itself, only with ⌨.
+// Write into any text field with Apple Pencil (Scribble). An iPhone has no Pencil, so it keeps its keyboard.
+const IS_PHONE = /iPhone|iPod/.test(navigator.userAgent) || matchMedia('(max-width: 599px) and (pointer: coarse)').matches;
+const kbdOn = () => kbdPref ?? IS_PHONE;
+const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
-function syncKbdKey() { $('#kbd-key').setAttribute('aria-pressed', String(kbdOn())); }
+function syncKbdKey() {
+  $('#kbd-key').setAttribute('aria-pressed', String(kbdOn()));
+  for (const f of $$('#note-title, #search')) setInputMode(f);
+}
 
 function setKeyboard(on) {
   kbdPref = on;
@@ -510,6 +522,7 @@ function setKeyboard(on) {
   const active = document.activeElement;
   for (const ta of $$('.tb-ta')) setInputMode(ta);
   // iOS reads inputmode only when a field gets the focus
+  if (active && active.matches && active.matches('#note-title, #search')) { active.blur(); active.focus({ preventScroll: true }); return; }
   let ta = active && active.classList && active.classList.contains('tb-ta') ? active : null;
   if (!ta && lastFocus) ta = $(`.blk-text[data-id="${CSS.escape(lastFocus.id)}"] .tb-ta`);
   if (!ta) ta = $$('.tb-ta').pop();
@@ -568,12 +581,59 @@ blocksEl.addEventListener('keydown', (e) => {
   keyStep = false;
 });
 
-// a Pencil anywhere: from now on the on-screen keyboard stays down unless asked for
-document.addEventListener('pointerdown', (e) => {
-  if (e.pointerType !== 'pen' || penSeen()) return;
-  notePen();
-  if (kbdPref === null) { for (const ta of $$('.tb-ta')) setInputMode(ta); syncKbdKey(); }
-}, true);
+// remember that a Pencil is used (fingers then scroll the handwriting pad), and when it last touched
+let lastPenT = 0;
+for (const t of ['pointerdown', 'pointermove']) {
+  document.addEventListener(t, (e) => {
+    if (e.pointerType !== 'pen') return;
+    lastPenT = performance.now();
+    if (!penSeen()) notePen();
+  }, true);
+}
+
+// ---------- two fingers tap: undo · three fingers tap: redo ----------
+
+const tap = { on: false };
+function gestureBlocked() {
+  return !cur || !!document.querySelector('.viewer, .photo-editor, dialog[open], .style-panel, .menu');
+}
+function showGesture(text) { toast(text, null, null, 900); }
+document.addEventListener('touchstart', (e) => {
+  if (!tap.on) {
+    Object.assign(tap, { on: true, t0: performance.now(), max: 0, moved: false, start: new Map(),
+      skip: gestureBlocked() || !e.target.closest || !e.target.closest('#note-pane') });
+  }
+  for (const t of e.changedTouches) tap.start.set(t.identifier, [t.clientX, t.clientY]);
+  tap.max = Math.max(tap.max, e.touches.length);
+  // keep iOS's own three-finger editing bar away
+  if (!tap.skip && e.touches.length >= 3 && e.cancelable) e.preventDefault();
+}, { capture: true, passive: false });
+document.addEventListener('touchmove', (e) => {
+  if (!tap.on) return;
+  for (const t of e.changedTouches) {
+    const s = tap.start.get(t.identifier);
+    if (s && Math.hypot(t.clientX - s[0], t.clientY - s[1]) > 14) tap.moved = true;  // a scroll or a pinch
+  }
+}, { capture: true, passive: true });
+function tapEnd(e) {
+  if (!tap.on) return;
+  if (e.type === 'touchcancel') tap.skip = true;
+  if (e.touches.length) return;
+  tap.on = false;
+  const quick = performance.now() - tap.t0 < 450;
+  const nearPen = performance.now() - lastPenT < 500;   // a palm while writing is not a tap
+  if (tap.skip || tap.moved || !quick || nearPen || tap.max < 2) return;
+  if (e.cancelable) e.preventDefault();
+  if (tap.max === 2) {
+    if (pad.isOpen) { if (pad.undo()) showGesture('↶ Undo'); return; }
+    if (hist.undo.length) { undo(); showGesture('↶ Undo'); } else showGesture('Nothing to undo');
+  } else if (tap.max === 3) {
+    if (pad.isOpen) { if (pad.redo()) showGesture('↷ Redo'); return; }
+    if (hist.redo.length) { redo(); showGesture('↷ Redo'); } else showGesture('Nothing to redo');
+  }
+}
+document.addEventListener('touchend', tapEnd, { capture: true, passive: false });
+document.addEventListener('touchcancel', tapEnd, { capture: true, passive: false });
 
 // ---------- keys ----------
 
@@ -833,9 +893,10 @@ function closeStylePanel() {
 function syncStylePanel() {
   if (!stylePanel || !cur) return;
   const st = noteStyle(cur);
-  for (const [k, sel] of [['font', '[data-font]'], ['size', '[data-size]'], ['color', '[data-ink]'], ['paper', '[data-paper]'], ['lines', '[data-lines]']]) {
-    for (const b of $$(sel, stylePanel.panel)) b.setAttribute('aria-pressed', String(Object.values(b.dataset)[0] === st[k]));
+  for (const [k, sel] of [['font', '[data-font]'], ['size', '[data-fs]'], ['color', '[data-ink]'], ['paper', '[data-paper]'], ['lines', '[data-lines]']]) {
+    for (const b of $$(sel, stylePanel.panel)) b.setAttribute('aria-pressed', String(Object.values(b.dataset)[0] === String(st[k])));
   }
+  $('.sp-size', stylePanel.panel).textContent = st.size + ' pt';
 }
 
 function openStylePanel() {
@@ -846,8 +907,11 @@ function openStylePanel() {
     <div class="sp-head"><b>Style</b><button type="button" class="sp-close" aria-label="Close">Done</button></div>
     <div class="sp-sec"><h3>Font</h3><div class="sp-fonts">${Object.entries(FONTS).map(([k, f]) =>
       `<button type="button" data-font="${k}" style="font-family:${esc(f.css)}">${esc(f.label)}</button>`).join('')}</div></div>
-    <div class="sp-sec"><h3>Size</h3><div class="sp-seg">
-      <button type="button" data-size="s">Small</button><button type="button" data-size="m">Medium</button><button type="button" data-size="l">Large</button></div></div>
+    <div class="sp-sec"><h3>Font size</h3>
+      <div class="sp-stepper"><button type="button" data-step="-1" aria-label="Smaller">A−</button>
+        <span class="sp-size" aria-live="polite"></span>
+        <button type="button" data-step="1" aria-label="Bigger">A+</button></div>
+      <div class="sp-sizes">${FONT_SIZES.map((n) => `<button type="button" data-fs="${n}">${n}</button>`).join('')}</div></div>
     <div class="sp-sec"><h3>Ink color</h3><div class="sp-inks">${INKS.map(([c, n]) =>
       `<button type="button" class="swatch" data-ink="${c}" style="--c:${c}" aria-label="${n}" title="${n}"></button>`).join('')}</div></div>
     <div class="sp-sec"><h3>Paper</h3><div class="sp-papers">${Object.entries(PAPERS).map(([k, pp]) => paperSwatch(k, pp)).join('')}</div></div>
@@ -872,7 +936,12 @@ function openStylePanel() {
     if (b.classList.contains('sp-close')) return closeStylePanel();
     const d = b.dataset;
     if (d.font) setStyle({ font: d.font });
-    else if (d.size) setStyle({ size: d.size });
+    else if (d.fs) setStyle({ size: Number(d.fs) });
+    else if (d.step) {
+      const now = noteStyle(cur).size, up = Number(d.step) > 0;
+      const next = up ? FONT_SIZES.find((n) => n > now) : [...FONT_SIZES].reverse().find((n) => n < now);
+      if (next) setStyle({ size: next });
+    }
     else if (d.ink) setStyle({ color: d.ink });
     else if (d.paper) setStyle({ paper: d.paper });
     else if (d.lines) setStyle({ lines: d.lines });
@@ -1076,6 +1145,7 @@ addEventListener('resize', () => {
 // ---------- start ----------
 
 async function start() {
+  syncKbdKey();
   applyCover();
   applyListHidden();
   fitViewport();

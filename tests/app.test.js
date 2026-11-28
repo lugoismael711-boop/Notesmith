@@ -22,6 +22,12 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     for (const p of pts.slice(1)) await ev('mouseMoved', p, 1);
     await ev('mouseReleased', pts[pts.length - 1], 0);
   };
+  const fingers = async (n, x = 700, y = 600) => {
+    const pts = Array.from({ length: n }, (_, i) => ({ x: x + i * 60, y }));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pts });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(50);
+  };
   const note = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__notesmith.current)));
   // dialogs finish asynchronously: wait (up to 3 s) until the note matches
   const noteWhen = async (fn) => {
@@ -35,6 +41,8 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
 
   console.log('Text and lists');
   await page.click('#new-note');
+  ok((await page.getAttribute('#note-title', 'inputmode')) === 'none' && (await page.getAttribute('.tb-ta', 'inputmode')) === 'none',
+    'iPad: the keyboard does not come up by itself');
   await page.fill('#note-title', 'Site walk — Level 4');
   await page.click('.tb-ta');
   await page.keyboard.type('Walk with the engineer');
@@ -59,6 +67,15 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   n = await note();
   ok(n.blocks[0].text.endsWith('• Cover'), 'undo brings back the bullet');
   await page.click('#redo');
+
+  console.log('Finger taps');
+  const last = async () => (await note()).blocks[0].text.split('\n')[3].replace(/\u00a0/g, '_');
+  await fingers(2);
+  ok((await last()) === '•_Cover', 'two-finger tap undoes');
+  await fingers(3);
+  ok((await last()) === '1._Cover', 'three-finger tap redoes');
+  await fingers(1);
+  ok((await last()) === '1._Cover', 'a one-finger tap does neither');
 
   console.log('Handwriting');
   await page.keyboard.press('End');
@@ -127,15 +144,15 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('.style-panel [data-ink="#c62828"]');
   await page.click('.style-panel [data-paper="yellow"]');
   await page.click('.style-panel [data-lines="grid"]');
-  await page.click('.style-panel [data-size="l"]');
+  await page.click('.style-panel [data-fs="28"]');
   n = await note();
-  ok(n.style.font === 'typewriter' && n.style.color === '#c62828' && n.style.paper === 'yellow' && n.style.lines === 'grid' && n.style.size === 'l',
+  ok(n.style.font === 'typewriter' && n.style.color === '#c62828' && n.style.paper === 'yellow' && n.style.lines === 'grid' && n.style.size === 28,
     'style saved with the note: ' + JSON.stringify(n.style));
   const look = await page.evaluate(() => {
     const ta = document.querySelector('.tb-ta'), cs = getComputedStyle(ta);
     return { font: cs.fontFamily, color: cs.color, paper: getComputedStyle(document.querySelector('#note-scroll')).backgroundColor, lt: cs.lineHeight };
   });
-  ok(/Typewriter|Courier/.test(look.font) && look.color === 'rgb(198, 40, 40)' && look.paper === 'rgb(253, 242, 166)' && look.lt === '40px',
+  ok(/Typewriter|Courier/.test(look.font) && look.color === 'rgb(198, 40, 40)' && look.paper === 'rgb(253, 242, 166)' && look.lt === '48px',
     'page shows the font, ink color, paper and size: ' + JSON.stringify(look));
   // every handwriting and photo block is a whole number of lines tall, so text stays on the lines
   const aligned = await page.evaluate(() => {
@@ -143,11 +160,14 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     return [...document.querySelectorAll('.blk')].every((b) => Math.abs(b.getBoundingClientRect().height / lt - Math.round(b.getBoundingClientRect().height / lt)) < 0.05);
   });
   ok(aligned, 'blocks line up with the page lines');
+  await page.click('.style-panel [data-step="1"]');
+  ok((await note()).style.size === 32 && (await page.textContent('.sp-size')) === '32 pt', 'A+ steps up to the next size');
+  await page.click('.style-panel [data-step="-1"]');
   if (OUT) await page.screenshot({ path: OUT + '/style-panel.png' });
   await page.click('.sp-close');
   await page.click('#undo');
   n = await note();
-  ok(n.style.size === 'm' && n.style.font === 'typewriter', 'undo takes back one style change');
+  ok(n.style.size === 32 && n.style.font === 'typewriter', 'undo takes back one style change');
   await page.click('#redo');
   await page.click('#new-note');
   n = await note();
@@ -201,6 +221,35 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#toast button');
   await page.waitForFunction(() => document.querySelectorAll('.note-item').length === 2);
   ok(await page.locator('.note-item').count() === 2, 'Undo brings the note back');
+
+  console.log('Finger taps on the handwriting pad');
+  await page.click('#new-note');
+  await page.click('#add-ink');
+  await page.waitForSelector('#pad:not([hidden])');
+  const pb = await page.locator('#pad-canvas').boundingBox();
+  await pen([[pb.x + 40, pb.y + 30], [pb.x + 80, pb.y + 40]]);
+  await pen([[pb.x + 120, pb.y + 30], [pb.x + 160, pb.y + 40]]);
+  await pen([[pb.x + 200, pb.y + 30], [pb.x + 240, pb.y + 40]]);
+  await page.waitForTimeout(600);                       // right after the Pencil, taps are treated as a palm
+  await fingers(2, pb.x + 300, pb.y + 60);
+  await fingers(2, pb.x + 300, pb.y + 60);
+  await fingers(3, pb.x + 300, pb.y + 60);
+  await page.click('#pad-done');
+  n = await note();
+  const padInk = n.blocks.find((b) => b.type === 'ink');
+  ok(padInk && padInk.strokes.length === 2, 'two-finger taps undo strokes, three fingers redo one');
+
+  console.log('iPad held upright');
+  const tall = await browser.newContext({ ...devices['iPad Pro 11'], serviceWorkers: 'block' });
+  const tp = await tall.newPage();
+  tp.on('pageerror', (e) => errs.push(e.message));
+  await tp.goto(URL_);
+  await tp.click('#new-note');
+  ok(await tp.isVisible('#list-pane') && await tp.isVisible('#side-btn'), 'list beside the page, with the hide button');
+  await tp.click('#side-btn');
+  ok(!(await tp.isVisible('#list-pane')), 'the hide button hides the list');
+  if (OUT) await tp.screenshot({ path: OUT + '/portrait.png' });
+  await tall.close();
 
   console.log('iPhone');
   const phone = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block' });
