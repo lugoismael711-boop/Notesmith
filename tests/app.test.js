@@ -1,0 +1,177 @@
+// End-to-end checks on an emulated iPad (Chromium). Run: node tests/app.test.js  (with the app served on URL)
+// Scribble can't be automated: try it by hand on a real iPad before each release.
+const { chromium, devices } = require('playwright');
+const path = require('path');
+const URL_ = process.env.URL || 'http://localhost:8765/';
+const OUT = process.env.OUT || null;
+
+let failed = 0;
+const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if (!cond) failed++; };
+
+(async () => {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ ...devices['iPad (gen 7) landscape'], serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(e.message));
+  const cdp = await ctx.newCDPSession(page);
+  const pen = async (pts) => {
+    const ev = (type, [x, y], buttons) => cdp.send('Input.dispatchMouseEvent',
+      { type, x, y, button: 'left', buttons, clickCount: 1, pointerType: 'pen', force: 0.5 });
+    await ev('mousePressed', pts[0], 1);
+    for (const p of pts.slice(1)) await ev('mouseMoved', p, 1);
+    await ev('mouseReleased', pts[pts.length - 1], 0);
+  };
+  const note = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__notesmith.current)));
+  // dialogs finish asynchronously: wait (up to 3 s) until the note matches
+  const noteWhen = async (fn) => {
+    const t = Date.now();
+    let n;
+    do { n = await note(); if (fn(n)) return n; await page.waitForTimeout(50); } while (Date.now() - t < 3000);
+    return n;
+  };
+
+  await page.goto(URL_);
+
+  console.log('Text and lists');
+  await page.click('#new-note');
+  await page.fill('#note-title', 'Site walk — Level 4');
+  await page.click('.tb-ta');
+  await page.keyboard.type('Walk with the engineer');
+  await page.keyboard.press('Enter');
+  await page.click('[data-key="bullets"]');
+  await page.keyboard.type('Rebar');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Grid B-3');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');   // empty child: out one level
+  await page.keyboard.type('Cover');
+  let n = await note();
+  let text = n.blocks[0].text.replace(/ /g, '_');
+  ok(text === 'Walk with the engineer\n•_Rebar\n____–_Grid B-3\n•_Cover', 'bullets with a child: ' + JSON.stringify(text));
+  await page.click('[data-key="numbers"]');
+  n = await note();
+  ok(n.blocks[0].text.split('\n')[3].replace(/ /g, '_') === '1._Cover', 'numbering toggles the line');
+
+  console.log('Undo');
+  await page.click('#undo');
+  n = await note();
+  ok(n.blocks[0].text.endsWith('• Cover'), 'undo brings back the bullet');
+  await page.click('#redo');
+
+  console.log('Handwriting');
+  await page.keyboard.press('End');
+  await page.click('#add-ink');
+  await page.waitForSelector('#pad:not([hidden])');
+  const box = await page.locator('#pad-canvas').boundingBox();
+  const x = box.x + 40, y = box.y + 20;
+  await pen([[x, y + 30], [x + 10, y + 10], [x + 20, y + 40], [x + 30, y + 12], [x + 40, y + 38]]);
+  await pen([[x + 60, y + 20], [x + 60, y + 44]]);
+  // a resting palm: once a Pencil is seen, fingers scroll and don't draw
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + 200, y: y + 30 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 240, y: y + 40 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  if (OUT) await page.screenshot({ path: OUT + '/pad.png' });
+  await page.click('#pad-done');
+  n = await note();
+  const ink = n.blocks.find((b) => b.type === 'ink');
+  ok(ink && ink.strokes.length === 2, 'two pen strokes placed, the palm ignored');
+  ok(ink && ink.strokes[0][0].length === 4, 'points keep time and pressure');
+  ok(await page.locator('.blk-ink svg path').count() === 1, 'ink shown in the note');
+  ok(n.blocks.map((b) => b.type).join() === 'text,ink,text', 'blocks: text, ink, text');
+
+  console.log('Convert to text');
+  await page.click('.blk-ink .blk-more');
+  await page.click('.menu [data-v="convert"]');
+  await page.fill('#conv-ta', 'check cover');
+  await page.click('.dlg button[value="keep"]');
+  n = await noteWhen((x) => x.blocks.some((b) => b.recognized));
+  ok(n.blocks.find((b) => b.type === 'ink').recognized === 'check cover', 'handwriting kept, with search text');
+
+  console.log('Photos');
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('#add-photo');
+  await (await chooser).setFiles(path.join(__dirname, '..', 'icons', 'icon-512.png'));
+  await page.waitForSelector('.dlg textarea');
+  await page.fill('.dlg textarea', 'Rebar at grid B-3 before the pour');
+  await page.click('.dlg button[value="ok"]');
+  n = await noteWhen((x) => x.blocks.some((b) => b.desc));
+  const ph = n.blocks.find((b) => b.type === 'photo');
+  ok(ph && ph.desc === 'Rebar at grid B-3 before the pour', 'photo added with its description');
+  ok(ph && ph.name.endsWith('.jpg') && ph.w === 512, 'photo re-encoded as JPEG');
+  await page.waitForFunction(() => document.querySelector('.blk-photo img').naturalWidth > 0);
+  ok(true, 'photo shown in the note');
+
+  console.log('Viewer and markup');
+  await page.click('.ph-open');
+  await page.waitForSelector('.viewer');
+  ok((await page.textContent('.pv-desc')) === 'Rebar at grid B-3 before the pour', 'viewer shows the description');
+  await page.click('.pv-actions [data-a="markup"]');
+  await page.waitForSelector('.photo-editor canvas');
+  await page.waitForTimeout(100);
+  const cb = await page.locator('.photo-editor canvas').boundingBox();
+  await pen([[cb.x + 20, cb.y + 20], [cb.x + 80, cb.y + 60], [cb.x + 120, cb.y + 50]]);
+  await page.click('.pe-bar [data-a="save"]');
+  await page.waitForSelector('.photo-editor', { state: 'detached' });
+  n = await note();
+  const ph2 = n.blocks.find((b) => b.type === 'photo');
+  ok(ph2.orig === ph.media && ph2.media !== ph.media && ph2.marks.length === 1, 'markup saved as a new image, original kept');
+  if (OUT) await page.screenshot({ path: OUT + '/viewer.png' });
+  await page.click('.pv-close');
+
+  console.log('Saving and search');
+  await page.evaluate(() => window.__notesmith.flush());
+  await page.reload();
+  await page.waitForSelector('.blk-photo');
+  n = await note();
+  ok(n.title === 'Site walk — Level 4' && n.blocks.map((b) => b.type).join() === 'text,ink,text,photo,text', 'note is there after reloading: ' + n.blocks.map((b) => b.type).join());
+  await page.fill('#search', 'pour');
+  ok(await page.locator('.note-item').count() === 1, 'search finds a photo description');
+  await page.fill('#search', 'check cover');
+  ok(await page.locator('.note-item').count() === 1, 'search finds handwriting search text');
+  await page.fill('#search', 'zebra');
+  ok(await page.locator('.note-item').count() === 0, 'search hides what does not match');
+  await page.fill('#search', '');
+  if (OUT) await page.screenshot({ path: OUT + '/note.png' });
+
+  console.log('Deleting with Undo');
+  await page.click('.blk-photo .blk-more');
+  await page.click('.menu [data-v="delete"]');
+  await page.click('.dlg button[value="ok"]');
+  n = await noteWhen((x) => !x.blocks.some((b) => b.type === 'photo'));
+  ok(!n.blocks.some((b) => b.type === 'photo'), 'photo deleted');
+  await page.click('#toast button');
+  n = await note();
+  ok(n.blocks.some((b) => b.type === 'photo'), 'Undo brings the photo back');
+
+  await page.click('#note-menu');
+  await page.click('.menu [data-v="delete"]');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.note-item', { state: 'detached' }).catch(() => {});
+  ok(await page.locator('.note-item').count() === 0, 'note deleted');
+  await page.click('#toast button');
+  await page.waitForSelector('.note-item');
+  ok(await page.locator('.note-item').count() === 1, 'Undo brings the note back');
+
+  console.log('iPhone');
+  const phone = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block' });
+  const pp = await phone.newPage();
+  pp.on('pageerror', (e) => errs.push(e.message));
+  await pp.goto(URL_);
+  await pp.click('#new-note');
+  await pp.click('.tb-ta');
+  await pp.keyboard.type('Phone note');
+  ok(await pp.isVisible('#back') && !(await pp.isVisible('#list-pane')), 'one pane at a time on iPhone');
+  ok((await pp.getAttribute('.tb-ta', 'inputmode')) === 'text', 'keyboard on by default without a Pencil');
+  const sw = await pp.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  ok(sw, 'no sideways scrolling');
+  if (OUT) await pp.screenshot({ path: OUT + '/phone.png' });
+  await pp.click('#back');
+  ok(await pp.isVisible('#list-pane'), 'back to the list');
+
+  ok(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
+  await browser.close();
+  console.log(failed ? `\n${failed} failed` : '\nAll passed');
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

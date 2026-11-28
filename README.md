@@ -1,2 +1,66 @@
 # Notesmith
-Note-taking app for iPhone and iPad with handwriting and photo descriptions
+
+Note-taking app for iPhone and iPad with handwriting and photo descriptions.
+
+It's a free web app that you install to the Home Screen. There's no account, no server and no subscription: your notes and photos stay on your device.
+
+## What it does
+
+- **Type, or write with Apple Pencil.** The text area works with iPad **Scribble**, so writing with the Pencil becomes typed text as you go. Turn it on in **Settings › Apple Pencil › Scribble**. The on-screen keyboard stays down once a Pencil has been used; **⌨** brings it up.
+- **Lists.** Use **• List** and **1. List**, with **⇥** to indent and **⇤** to outdent (up to 8 levels deep). **↵** starts the next item, and ↵ on an empty item moves out one level. Bullets go • – › by level, and numbers go 1. a. i.
+- **Handwriting kept as ink.** Tap **✍︎ Write**, write big on the ruled pad, then **✓ Place**. The ink is shown small (S, M or L) in the note.
+  - Once a Pencil has been used, fingers scroll the pad instead of drawing, so a resting palm leaves no marks.
+  - Tap the ink to edit it.
+  - **⋯ › Convert to text** turns it into typed text, or keeps the ink and adds text to make it searchable.
+- **Photos with descriptions.** Tap **📷 Photo** to take a photo or pick from your library. You're asked for a description when you add one photo (you can turn this off).
+  - Tap a photo to open the viewer: swipe between photos, pinch or double-tap to zoom, edit the description, **Markup** (pen and arrows), **Save / Share**, or delete.
+  - Markup keeps the original photo, so your marks can be changed later.
+  - Photos are shrunk to at most 2560 px and saved without location data.
+- **Search** covers note text, photo descriptions and the text added to handwriting.
+- **Undo / Redo** for every change. Deleting a photo or a note offers **Undo**.
+- **Export** a note as a web page with its photos and handwriting. Open it and use Print › Save to PDF to get a PDF. **Copy as text** is there too.
+- **Back up all notes** to one file, and **restore** it on the same or another device (⋯ menu in the list).
+- **Works offline** once it has been opened.
+
+## Put it on your iPhone and iPad (free)
+
+1. **Publish it with GitHub Pages.** On GitHub, open the repository's **Settings › Pages**. Under *Build and deployment*, set *Source* to **Deploy from a branch**, pick the branch (`main`) and the folder **/ (root)**, then **Save**. After a minute the page shows the address, like `https://<your-user>.github.io/Notesmith/`.
+2. **Install it.** On the iPhone or iPad, open that address in **Safari**. Tap **Share › Add to Home Screen**. Always open Notesmith from the Home Screen icon.
+3. **Back up now and then.** Use ⋯ › *Back up all notes* and save the file to iCloud Drive or Files. Safari keeps the app's data on the device, but a backup is your safety net if the app or Safari's website data gets deleted. Each device keeps its own notes; use backup and restore to move them between devices.
+
+GitHub Pages is free for public repositories.
+
+## Updating
+
+When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The app then offers **Reload** when a new version is ready, and the version is shown at the bottom of the ⋯ menu.
+
+## Files
+
+| File | What's in it |
+|---|---|
+| `index.html`, `css/app.css` | The screens |
+| `js/app.js` | Notes, blocks, text keys, the caret, undo, search, export and backup |
+| `js/lists.js` | Bullets, numbering and indenting |
+| `js/ink.js` | The handwriting pad, palm rejection, stroke smoothing, and drawing ink as SVG |
+| `js/photos.js` | Taking in photos, the viewer, and markup on photos |
+| `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
+| `js/ui.js` | Dialogs, menus, the Undo note |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Offline use and the Home Screen icon |
+
+## How notes are stored
+
+A note is a list of blocks: `text`, `ink` and `photo`. Text blocks sit between the other blocks.
+
+- **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
+- **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
+
+## Tests
+
+The tests use Playwright with Chromium emulating an iPad and an iPhone, and send Apple Pencil strokes and finger touches through the DevTools protocol.
+
+```sh
+python3 -m http.server 8765 &
+node tests/app.test.js
+```
+
+Scribble can't be automated, so try it by hand on a real iPad before each release.

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Notesmith</title>
+  <meta name="description" content="Notes for iPhone and iPad: type, write with Apple Pencil, and add photos with descriptions.">
+  <meta name="theme-color" content="#1a237e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Notesmith">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app">
+    <!-- the list of notes -->
+    <section id="list-pane" aria-label="Notes">
+      <header class="bar">
+        <h1>Notesmith</h1>
+        <button type="button" id="app-menu" class="icon" aria-label="More">⋯</button>
+        <button type="button" id="new-note" class="primary" aria-label="New note">＋ New</button>
+      </header>
+      <div class="search"><input id="search" type="search" placeholder="Search notes, photo descriptions…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"></div>
+      <ul id="note-list"></ul>
+      <p id="list-empty" hidden>No notes yet. Tap <b>＋ New</b> to start one.</p>
+    </section>
+
+    <!-- one note -->
+    <section id="note-pane" aria-label="Note">
+      <div id="note-none"><p>Choose a note, or tap <b>＋ New</b>.</p></div>
+      <header class="bar note-bar">
+        <button type="button" id="back" class="icon" aria-label="All notes">‹ Notes</button>
+        <span class="spacer"></span>
+        <button type="button" id="undo" class="icon" aria-label="Undo" disabled>↶</button>
+        <button type="button" id="redo" class="icon" aria-label="Redo" disabled>↷</button>
+        <button type="button" id="note-menu" class="icon" aria-label="Note options">⋯</button>
+      </header>
+      <div id="note-scroll">
+        <div id="note-page">
+          <input id="note-title" type="text" placeholder="Title" autocomplete="off" aria-label="Title">
+          <div id="note-date"></div>
+          <div id="blocks"></div>
+        </div>
+      </div>
+
+      <!-- the handwriting pad -->
+      <div id="pad" hidden>
+        <div class="pad-bar">
+          <span class="pad-sizes" role="group" aria-label="Size in the note">
+            <button type="button" data-size="s" aria-label="Small">S</button>
+            <button type="button" data-size="m" aria-label="Medium">M</button>
+            <button type="button" data-size="l" aria-label="Large">L</button>
+          </span>
+          <span id="pad-colors" role="group" aria-label="Color"></span>
+          <span class="spacer"></span>
+          <button type="button" data-pad="undo">↶ Undo</button>
+          <button type="button" data-pad="clear">Clear</button>
+          <button type="button" data-pad="enter" aria-label="Next line">↵</button>
+          <button type="button" data-pad="cancel">Cancel</button>
+          <button type="button" data-pad="done" id="pad-done" class="primary">✓ Place</button>
+        </div>
+        <div id="pad-scroll"><canvas id="pad-canvas"></canvas></div>
+        <p class="pad-hint">Write big on the lines. It's placed in the note at the size you pick.</p>
+      </div>
+
+      <!-- inserting, and keys for text -->
+      <div id="bottombar">
+        <div class="insert">
+          <button type="button" id="add-ink" aria-label="Handwriting">✍︎ Write</button>
+          <button type="button" id="add-photo" aria-label="Add photo">📷 Photo</button>
+        </div>
+        <div id="keybar" role="toolbar" aria-label="Text keys">
+          <button type="button" data-key="bksp" aria-label="Backspace">⌫</button>
+          <button type="button" data-key="outdent" aria-label="Outdent">⇤</button>
+          <button type="button" data-key="tab" aria-label="Indent">⇥</button>
+          <button type="button" data-key="enter" aria-label="New line">↵</button>
+          <button type="button" data-key="bullets" aria-label="Bullets">• List</button>
+          <button type="button" data-key="numbers" aria-label="Numbering">1. List</button>
+          <button type="button" data-key="kbd" id="kbd-key" aria-label="Keyboard" aria-pressed="false">⌨︎</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <input type="file" id="photo-input" accept="image/*" multiple hidden>
+  <input type="file" id="restore-input" accept=".json,application/json" hidden>
+  <div id="toast" role="status" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
