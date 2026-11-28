@@ -201,6 +201,15 @@ body.show-note #note-pane { display: flex; }
 
 .blk { position: relative; }
 .tb { position: relative; }
+/* text boxes span the whole page, margins included: writing that starts in a margin still lands as text */
+.blk-text {
+  margin-left: calc(-1 * (var(--pl) + env(safe-area-inset-left)));
+  margin-right: calc(-1 * max(var(--pr), env(safe-area-inset-right)));
+}
+.blk-text .tb-ta {
+  padding-left: calc(var(--pl) + env(safe-area-inset-left));
+  padding-right: max(var(--pr), env(safe-area-inset-right));
+}
 .tb-ta {
   display: block; width: 100%; resize: none; border: 0; outline: 0; overflow: hidden; margin: 0;
   padding: 0; min-height: var(--lt); background: transparent;
