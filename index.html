@@ -64,7 +64,7 @@
           <span class="spacer"></span>
           <button type="button" data-pad="undo">↶ Undo</button>
           <button type="button" data-pad="clear">Clear</button>
-          <button type="button" data-pad="enter" aria-label="Next line">↵</button>
+          <button type="button" data-pad="enter" class="enter-key" aria-label="Enter: next line">↵ Enter</button>
           <button type="button" data-pad="cancel">Cancel</button>
           <button type="button" data-pad="done" id="pad-done" class="primary">✓ Place</button>
         </div>
@@ -75,15 +75,15 @@
       <!-- inserting, and keys for text -->
       <div id="bottombar">
         <div class="insert">
-          <button type="button" id="add-ink" aria-label="Handwriting">✍︎ Write</button>
-          <button type="button" id="add-photo" aria-label="Add photo">📷 Photo</button>
-          <button type="button" id="style-btn" aria-label="Style" aria-expanded="false"><span class="aa">Aa</span> Style</button>
+          <button type="button" id="add-ink" aria-label="Handwriting">✍︎<span class="btn-text"> Write</span></button>
+          <button type="button" id="add-photo" aria-label="Add photo">📷<span class="btn-text"> Photo</span></button>
+          <button type="button" id="style-btn" aria-label="Style" aria-expanded="false"><span class="aa">Aa</span><span class="btn-text"> Style</span></button>
         </div>
         <div id="keybar" role="toolbar" aria-label="Text keys">
           <button type="button" data-key="bksp" aria-label="Backspace">⌫</button>
           <button type="button" data-key="outdent" aria-label="Outdent">⇤</button>
           <button type="button" data-key="tab" aria-label="Indent">⇥</button>
-          <button type="button" data-key="enter" aria-label="New line">↵</button>
+          <button type="button" data-key="enter" class="enter-key" aria-label="Enter: new line">↵ Enter</button>
           <button type="button" data-key="bullets" aria-label="Bullets">• List</button>
           <button type="button" data-key="numbers" aria-label="Numbering">1. List</button>
           <button type="button" data-key="kbd" id="kbd-key" aria-label="Keyboard" aria-pressed="false">⌨︎</button>

@@ -80,6 +80,14 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(n.blocks[0].text.endsWith('• Cover'), 'undo brings back the bullet');
   await page.click('#redo');
 
+  const enterBox = await page.locator('[data-key="enter"]').boundingBox();
+  const bkspBox = await page.locator('[data-key="bksp"]').boundingBox();
+  ok(enterBox.width >= 3 * bkspBox.width && enterBox.height > bkspBox.height, `Enter is a big key (${Math.round(enterBox.width)}×${Math.round(enterBox.height)})`);
+  const lines0 = (await note()).blocks[0].text.split('\n').length;
+  await page.click('[data-key="enter"]');
+  ok((await note()).blocks[0].text.split('\n').length === lines0 + 1, 'Enter starts a new line');
+  await page.click('#undo');
+
   console.log('Finger taps');
   console.log('    before:', JSON.stringify(await page.evaluate(() => window.__notesmith.debug)));
   const last = async () => (await note()).blocks[0].text.split('\n')[3].replace(/\u00a0/g, '_');
