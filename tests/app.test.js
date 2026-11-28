@@ -69,11 +69,15 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#redo');
 
   console.log('Finger taps');
+  console.log('    before:', JSON.stringify(await page.evaluate(() => window.__notesmith.debug)));
   const last = async () => (await note()).blocks[0].text.split('\n')[3].replace(/\u00a0/g, '_');
+  const lastWhen = async (want) => { for (let i = 0; i < 20; i++) { if ((await last()) === want) return want; await page.waitForTimeout(50); } return last(); };
   await fingers(2);
-  ok((await last()) === '•_Cover', 'two-finger tap undoes');
+  const undone = (await lastWhen('•_Cover')) === '•_Cover';
+  if (!undone) console.log('    debug:', JSON.stringify(await page.evaluate(() => window.__notesmith.debug)), JSON.stringify(await last()));
+  ok(undone, 'two-finger tap undoes');
   await fingers(3);
-  ok((await last()) === '1._Cover', 'three-finger tap redoes');
+  ok((await lastWhen('1._Cover')) === '1._Cover', 'three-finger tap redoes');
   await fingers(1);
   ok((await last()) === '1._Cover', 'a one-finger tap does neither');
 

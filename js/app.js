@@ -620,7 +620,7 @@ function tapEnd(e) {
   if (e.type === 'touchcancel') tap.skip = true;
   if (e.touches.length) return;
   tap.on = false;
-  const quick = performance.now() - tap.t0 < 450;
+  const quick = performance.now() - tap.t0 < 600;
   const nearPen = performance.now() - lastPenT < 500;   // a palm while writing is not a tap
   if (tap.skip || tap.moved || !quick || nearPen || tap.max < 2) return;
   if (e.cancelable) e.preventDefault();
@@ -1190,6 +1190,6 @@ async function start() {
 }
 
 // for tests
-window.__notesmith = { get notes() { return all; }, get current() { return cur; }, flush: () => flush(), VERSION };
+window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), VERSION };
 
 start();
