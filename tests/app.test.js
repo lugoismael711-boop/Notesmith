@@ -878,6 +878,106 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(n.type === 'clue' && n.clue.players[1].name === 'Ann' && n.clue.log.length === 0 && !Object.keys(n.clue.notes).length, 'New game: a fresh sheet, same players and cards');
   if (OUT) await page.screenshot({ path: OUT + '/clue.png' });
 
+  console.log('Sections');
+  await newDoc(page, 'site', 'Level 3 walk');
+  const heads = () => page.$$eval('#blocks .tb-head-btn', (bs) => bs.map((b) => b.textContent));
+  ok((await heads()).join() === 'Weather,On site,Work in place,Issues,Safety,Follow-up' &&
+    (await page.getAttribute('#blocks .blk-text >> nth=1 >> .tb-ta', 'placeholder')) === 'Trades and head counts',
+    'a site visit starts with its sections, each with a hint, to write under');
+  const secTa = (i) => `#blocks .blk-text.has-head >> nth=${i} >> .tb-ta`;
+  await page.click(secTa(0));
+  await page.keyboard.type('Sunny, 72°');
+  await page.click(secTa(3));
+  await page.keyboard.type('Water at the stair 2 slab edge');
+  n = await noteWhen((x) => x.blocks[3] && x.blocks[3].text === 'Water at the stair 2 slab edge');
+  ok(n.blocks[0].head === 'Weather' && n.blocks[0].text === 'Sunny, 72°' && n.blocks[3].text === 'Water at the stair 2 slab edge', 'what’s written goes in its section');
+  const onLines = () => page.evaluate(() => {
+    const lt = parseFloat(getComputedStyle(document.querySelector('#blocks')).getPropertyValue('--lt'));
+    return [...document.querySelectorAll('.blk')].every((b) => Math.abs(b.getBoundingClientRect().height / lt - Math.round(b.getBoundingClientRect().height / lt)) < 0.05);
+  });
+  ok(await onLines(), 'headings sit on the page’s lines');
+  await page.click('#blocks .tb-head-btn:has-text("Issues")');
+  await page.click('.menu [data-v="rename"]');
+  await page.fill('.info-dlg input[name="name"]', 'Deficiencies');
+  await page.press('.info-dlg input[name="name"]', 'Enter');
+  await page.waitForSelector('.info-dlg', { state: 'detached' });
+  await page.click('#blocks .tb-head-btn:has-text("Deficiencies")');
+  await page.click('.menu [data-v="up"]');
+  ok((await heads()).join() === 'Weather,On site,Deficiencies,Work in place,Safety,Follow-up' && (await note()).blocks[2].text === 'Water at the stair 2 slab edge',
+    'tap a heading: rename it, move it up (its writing goes with it)');
+  await page.click('#blocks .tb-head-btn:has-text("Safety")');
+  await page.click('.menu [data-v="add"]');
+  await page.fill('.info-dlg input[name="name"]', 'Deliveries');
+  await page.click('.info-dlg button[value="ok"]');
+  await page.waitForSelector('#blocks .tb-head-btn:has-text("Deliveries")');
+  ok((await heads()).join() === 'Weather,On site,Deficiencies,Work in place,Safety,Deliveries,Follow-up', 'add a section below');
+  await page.click('#blocks .tb-head-btn:has-text("Deliveries")');
+  await page.click('.menu [data-v="delete"]');
+  ok(!(await heads()).includes('Deliveries'), 'delete a section');
+  await page.click('#toast button');
+  ok((await heads()).includes('Deliveries'), 'and Undo brings it back');
+  // photos in a section, numbered
+  await page.click(secTa(2));
+  await page.evaluate(() => { const ta = document.querySelectorAll('#blocks .blk-text.has-head .tb-ta')[2]; ta.setSelectionRange(ta.value.length, ta.value.length); });
+  const ch2 = page.waitForEvent('filechooser');
+  await page.click('#add-photo');
+  await (await ch2).setFiles(path.join(__dirname, '..', 'icons', 'icon-512.png'));
+  await page.waitForSelector('.dlg textarea');
+  await page.fill('.dlg textarea', 'Ponding at stair 2');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.blk-photo .ph-num');
+  n = await noteWhen((x) => x.blocks.some((b) => b.type === 'photo'));
+  const pi = n.blocks.findIndex((b) => b.type === 'photo');
+  ok(n.blocks[pi - 1].head === 'Deficiencies' && (await page.textContent('.blk-photo .ph-num')) === 'Photo 1' && await onLines(),
+    'a photo goes in the section being written in, numbered Photo 1, and the page stays on its lines');
+  const dl4 = page.waitForEvent('download');
+  await page.click('#note-menu');
+  await page.click('.menu [data-v="html"]');
+  const ex4 = fs.readFileSync(await (await dl4).path(), 'utf8');
+  ok(ex4.includes('<h2 class="sec">Weather</h2>') && ex4.includes('<h2 class="sec">Deficiencies</h2>') && !ex4.includes('<h2 class="sec">Safety</h2>') &&
+    ex4.includes('<b>Photo 1</b> — Ponding at stair 2') && ex4.includes('Photo log'), 'the export: headings (the empty ones left out), numbered photos and a photo log');
+  // your sections, for every new document of the type
+  await page.click('#note-menu');
+  await page.click('.menu [data-v="sec-save"]');
+  await newDoc(page, 'site', 'Level 5 walk');
+  ok((await heads()).join() === 'Weather,On site,Deficiencies,Work in place,Safety,Deliveries,Follow-up', 'Start new site visits with these sections: the next one does');
+  await page.click('#note-menu');
+  await page.click('.menu [data-v="sec-reset"]');
+  await newDoc(page, 'standup', 'Tuesday huddle');
+  ok((await heads()).join() === 'Yesterday,Today,Blockers', 'a stand-up starts with Yesterday, Today and Blockers');
+  await page.click('#note-menu');
+  await page.click('.menu [data-v="sec-add"]');
+  await page.fill('.info-dlg input[name="name"]', 'Safety topic');
+  await page.click('.info-dlg button[value="ok"]');
+  await page.waitForSelector('#blocks .tb-head-btn:has-text("Safety topic")');
+  ok((await heads()).join() === 'Yesterday,Today,Blockers,Safety topic' && await page.evaluate(() => document.activeElement === [...document.querySelectorAll('#blocks .tb-ta')].pop()),
+    '⋯ › Add a section, ready to write in');
+  await newDoc(page, 'site', 'Level 6 walk');
+  ok((await heads()).join() === 'Weather,On site,Work in place,Issues,Safety,Follow-up', 'and back to the usual sections');
+
+  console.log('Backup reminder');
+  await page.evaluate(() => { localStorage.setItem('lastBackup', new Date(Date.now() - 9 * 864e5).toISOString()); localStorage.removeItem('backupSnooze'); });
+  await page.reload();
+  await page.waitForSelector('#backup-nag:not([hidden])');
+  ok((await page.textContent('#backup-nag')).includes('Last backup: 9 days ago'), 'a week after the last backup, with changes since, a reminder on the list');
+  await page.click('#backup-nag .bn-later');
+  ok(!(await page.isVisible('#backup-nag')), 'Later puts it off');
+  await page.reload();
+  await page.waitForSelector('#note-list .note-item');
+  ok(!(await page.isVisible('#backup-nag')), 'until tomorrow');
+  await page.evaluate(() => localStorage.removeItem('backupSnooze'));
+  await page.reload();
+  await page.waitForSelector('#backup-nag:not([hidden])');
+  const dlb = page.waitForEvent('download');
+  await page.click('#backup-nag .bn-go');
+  const backup = JSON.parse(fs.readFileSync(await (await dlb).path(), 'utf8'));
+  await page.waitForFunction(() => document.querySelector('#backup-nag').hidden);
+  ok(backup.app === 'Notesmith' && backup.notes.length > 5 && (await page.evaluate(() => Date.now() - Date.parse(localStorage.getItem('lastBackup')))) < 60000,
+    'Back up now saves a backup of every note, and the reminder goes');
+  await page.click('#app-menu');
+  ok((await page.textContent('.menu')).includes('Last backup: today'), 'the ⋯ menu says when the last backup was');
+  await page.click('.menu-scrim', { position: { x: 5, y: 5 } });
+
   console.log('iPad held upright');
   const tall = await browser.newContext({ ...devices['iPad Pro 11'], serviceWorkers: 'block' });
   const tp = await tall.newPage();

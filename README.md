@@ -72,9 +72,15 @@ It's a free web app that you install to the Home Screen. There's no account, no 
   - Tap a photo to open the viewer: swipe between photos, pinch or double-tap to zoom, edit the description, **Markup** (pen and arrows), **Save / Share**, or delete.
   - Markup keeps the original photo, so your marks can be changed later.
   - **Resize a photo:** drag its ⤡ corner (with a finger or the Pencil), or tap the corner (or ⋯) for Small, Medium, Large, Full width or Auto. Undo takes a resize back, and the export keeps the size.
+  - Photos are numbered in the note (Photo 1, Photo 2…). The export numbers them too, and ends with a **photo log**: each photo's number, description and when it was taken.
   - Photos are shrunk to at most 2560 px and saved without location data.
+- **Sections.** Site visit notes start with **Weather, On site, Work in place, Issues, Safety** and **Follow-up**, and daily stand-ups with **Yesterday, Today** and **Blockers**: headings on the page, each with a hint and room to write below it with the Pencil.
+  - Tap a heading to rename it, add a section below, move it up or down, or remove it (the heading alone, or the section with what's in it, with Undo).
+  - ⋯ › **Add a section** works in any document. **Start new “…” with these sections** makes a document's sections the ones every new document of its type starts with, for any type, your own included. **Start new “…” with the usual sections** goes back.
+  - The export and the copy show the headings, and leave out sections with nothing in them.
 - **Search** covers note text, photo descriptions and the text added to handwriting.
 - **Undo / Redo** for every change. Deleting a photo or a note offers **Undo**.
+- **A reminder to back up.** Your notes are only on this device. When something has changed and the last backup is a week old, a note on the list says so: **Back up now** saves a copy (to Files, say), and **Later** asks again tomorrow. The ⋯ menu says when the last backup was, and turns the reminder off.
 - **Export** a note as a web page with its photos and handwriting. Open it and use Print › Save to PDF to get a PDF. **Copy as text** is there too.
 - **Back up all notes** to one file, and **restore** it on the same or another device (⋯ menu in the list).
 - **Works offline** once it has been opened.

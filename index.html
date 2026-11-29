@@ -32,6 +32,12 @@
         <button type="button" id="sort-btn" aria-haspopup="menu" aria-label="Sort the list">⇅ <span id="sort-label">Date created</span> ▾</button>
         <span id="note-count"></span>
       </div>
+      <!-- a reminder to back up, once a week -->
+      <div id="backup-nag" role="status" hidden>
+        <b>Back up your notes</b>
+        <p><span class="bn-when"></span> <span class="bn-where"></span></p>
+        <div class="bn-btns"><button type="button" class="bn-later">Later</button><button type="button" class="bn-go">⇪ Back up now</button></div>
+      </div>
       <ul id="note-list"></ul>
       <p id="list-empty" hidden>No notes yet. Tap <b>✎ Scratch pad</b> or <b>＋ New</b> to start one.</p>
     </section>

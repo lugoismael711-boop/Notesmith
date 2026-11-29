@@ -87,10 +87,10 @@ export function menu(anchor, items) {
   });
 }
 
-/** Share a file through the iOS share sheet (Save to Files, AirDrop, Mail…), or download it. */
+/** Share a file through the iOS share sheet (Save to Files, AirDrop, Mail…), or download it. Resolves to false if cancelled. */
 export async function shareFile(file) {
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file);
@@ -99,4 +99,5 @@ export async function shareFile(file) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  return true;
 }
