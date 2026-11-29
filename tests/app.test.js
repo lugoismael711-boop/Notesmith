@@ -172,6 +172,34 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   if (OUT) await page.screenshot({ path: OUT + '/viewer.png' });
   await page.click('.pv-close');
 
+  console.log('Photo size');
+  const phPx = () => page.evaluate(() => { const f = document.querySelector('.blk-photo'); return [f.querySelector('.ph-frame').getBoundingClientRect().width, f.clientWidth]; });
+  await page.click('.blk-photo .blk-more');
+  await page.click('.menu [data-v="sz:50"]');
+  n = await noteWhen((x) => x.blocks.some((b) => b.pct === 50));
+  let [fw, cw] = await phPx();
+  ok(n.blocks.find((b) => b.type === 'photo').pct === 50 && Math.abs(fw / cw - 0.5) < 0.01, 'Medium, in the ⋯ menu: the photo is half the page wide');
+  await page.locator('.blk-photo .ph-grip').scrollIntoViewIfNeeded();
+  const top0 = await page.evaluate(() => document.querySelector('#note-scroll').scrollTop);
+  const gb = await page.locator('.blk-photo .ph-grip').boundingBox(), gx = gb.x + gb.width / 2, gy = gb.y + gb.height / 2;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: gx, y: gy }] });
+  for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: gx + cw * 0.25 * i / 8, y: gy + 10 * i / 8 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  n = await noteWhen((x) => x.blocks.some((b) => b.type === 'photo' && b.pct === 75));
+  [fw, cw] = await phPx();
+  ok(n.blocks.find((b) => b.type === 'photo').pct === 75 && Math.abs(fw / cw - 0.75) < 0.01, 'drag the ⤡ corner with a finger: it grows with it (and holds at ¾)');
+  ok((await page.evaluate(() => document.querySelector('#note-scroll').scrollTop)) === top0 && !(await page.isVisible('.menu')), 'the page didn’t scroll, and no menu');
+  await page.click('#undo');
+  n = await noteWhen((x) => x.blocks.some((b) => b.type === 'photo' && b.pct === 50));
+  ok(n.blocks.find((b) => b.type === 'photo').pct === 50, 'undo takes a resize back');
+  await page.waitForTimeout(300);
+  await page.click('.blk-photo .ph-grip');
+  await page.click('.menu [data-v="sz:auto"]');
+  n = await noteWhen((x) => x.blocks.some((b) => b.type === 'photo' && !b.pct));
+  [fw, cw] = await phPx();
+  const fit = await page.evaluate(() => Math.min(document.querySelector('.blk-photo').clientWidth, innerHeight * 0.6));
+  ok(!n.blocks.find((b) => b.type === 'photo').pct && Math.abs(fw - fit) < 2, 'tap the corner for the sizes: Auto is as wide as fits again');
+
   console.log('Style: fonts, colors, paper');
   await page.click('#style-btn');
   await page.waitForSelector('.style-panel');
@@ -716,18 +744,54 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(await page.isVisible('#note-clue .cl-cell[data-key="who:Dr. Orchid"][data-p="0"]') && (await note()).clue.log.length === 2,
     'other editions (Dr. Orchid, the Dagger); suggestions that still fit are kept');
   await page.click('#note-clue [data-mode="notes"]');
-  ok(await page.locator('#note-clue .cl-note-in').count() === 21 * 4 && await page.locator('#note-clue .cl-rownote').count() === 21,
-    'Notes: every box takes a note, and so does each card');
-  await page.fill('#note-clue .cl-note-in[data-key="who:Miss Scarlet"][data-p="0"]', 'mine');
-  await page.press('#note-clue .cl-note-in[data-key="who:Miss Scarlet"][data-p="0"]', 'Enter');
-  ok(await page.evaluate(() => document.activeElement.matches('.cl-note-in[data-key="who:Colonel Mustard"][data-p="0"]')), 'Enter moves to the box below');
-  await page.fill('#note-clue .cl-rownote[data-key="where:Ballroom"]', 'Ann keeps asking');
-  n = await noteWhen((x) => x.clue.notes['who:Miss Scarlet'] && x.clue.rowNotes['where:Ballroom']);
-  ok(n.clue.notes['who:Miss Scarlet'][0] === 'mine' && n.clue.rowNotes['where:Ballroom'] === 'Ann keeps asking', 'notes are saved, in a box and beside a card');
+  ok(await page.locator('#note-clue .cl-nbox').count() === 21 * 4 && await page.locator('#note-clue .cl-rownote').count() === 21,
+    'Notes: every box has notes, and so does each card');
+  await page.click('#note-clue .cl-nbox[data-key="who:Miss Scarlet"][data-p="0"]');
+  await page.waitForSelector('#clue-side:not([hidden])');
+  ok((await page.textContent('#clue-side .cs-name')) === 'Miss Scarlet' && (await page.textContent('#clue-side .cs-sub')).startsWith('Me: has it') &&
+    await page.locator('#note-clue .cl-sel').count() === 1, 'tap a box: its notes open on the side, and the box is outlined');
+  await page.waitForFunction(() => document.querySelector('#clue-side').classList.contains('dock'));
+  const sideBox = await page.locator('#clue-side').boundingBox(), pageBox = await page.locator('#note-scroll').boundingBox();
+  ok(sideBox.width >= 280 && pageBox.x + pageBox.width <= sideBox.x + 1 && pageBox.width >= 640 && !(await page.isVisible('#list-pane')),
+    'on iPad it sits beside the page; the notes list steps aside to leave the page its room');
+  const longThought = 'Dealt to me. Ann asked about her twice, so Ann may think she is in the envelope.';
+  await page.fill('#clue-side .cs-input', longThought);
+  await page.click('#clue-side .cs-add-btn');
+  await page.fill('#clue-side .cs-input', 'T4: Bob looked at Ann when she asked');
+  await page.press('#clue-side .cs-input', 'Enter');
+  ok(await page.locator('#clue-side .cs-item').count() === 2 && (await page.inputValue('#clue-side .cs-input')) === '', 'Add, and keep adding: two thoughts, and the field is ready for the next');
+  n = await noteWhen((x) => (((x.clue.notes['who:Miss Scarlet'] || {})[0]) || []).length === 2);
+  const sc0 = n.clue.notes['who:Miss Scarlet'][0];
+  ok(sc0[0].text === longThought && sc0[1].text.startsWith('T4: Bob') && sc0[0].at && sc0[1].turn === 2 && (await page.textContent('#clue-side .cs-item >> nth=1')).includes('after T2'),
+    'saved in order, long ones whole, with when (after T2)');
+  const sbox = await page.textContent('#note-clue .cl-nbox[data-key="who:Miss Scarlet"][data-p="0"]');
+  ok(sbox.includes('T4: Bob looked') && sbox.includes('2'), 'the box shows its latest thought, and how many');
+  await page.click('#clue-side .cs-item >> nth=0 >> [data-tedit]');
+  await page.fill('#clue-side .cs-edit', 'Dealt to me');
+  await page.press('#clue-side .cs-edit', 'Enter');
+  n = await noteWhen((x) => x.clue.notes['who:Miss Scarlet'][0][0].text === 'Dealt to me');
+  ok(n.clue.notes['who:Miss Scarlet'][0][0].text === 'Dealt to me' && n.clue.notes['who:Miss Scarlet'][0].length === 2, '✎ changes a thought');
+  await page.click('#clue-side .cs-item >> nth=1 >> [data-tdel]');
+  ok(await page.locator('#clue-side .cs-item').count() === 1, '× deletes one');
+  await page.click('#toast button');
+  ok(await page.locator('#clue-side .cs-item').count() === 2, 'and Undo brings it back');
+  await page.click('#note-clue .cl-nbox[data-key="who:Mr. Green"][data-p="2"]');
+  ok((await page.textContent('#clue-side .cs-name')) === 'Mr. Green' && (await page.textContent('#clue-side .cs-sub')).startsWith('Bob') &&
+    await page.locator('#clue-side .cs-item').count() === 0, 'tap another box: the side follows it');
+  await page.click('#clue-side [data-mark="v"]');
+  n = await noteWhen((x) => (x.clue.marks['who:Mr. Green'] || {})[2] === 'v');
+  ok(n.clue.marks['who:Mr. Green'][2] === 'v' && (await page.getAttribute('#clue-side [data-mark="v"]', 'aria-pressed')) === 'true', 'and marks the box from there');
+  await page.click('#note-clue .cl-rownote[data-key="where:Ballroom"]');
+  ok((await page.textContent('#clue-side .cs-name')) === 'Ballroom' && !(await page.isVisible('#clue-side .cs-marks')), 'a card’s Notes open on the side too');
+  await page.fill('#clue-side .cs-input', 'Ann keeps asking');
+  await page.click('#clue-side .cs-close');
+  ok(!(await page.isVisible('#clue-side')) && await page.isVisible('#list-pane'), 'Done puts it away, and the notes list comes back');
+  n = await noteWhen((x) => (x.clue.rowNotes['where:Ballroom'] || []).length === 1);
+  ok((n.clue.rowNotes['where:Ballroom'] || [])[0] && n.clue.rowNotes['where:Ballroom'][0].text === 'Ann keeps asking', 'keeping what was written but not yet added');
   await page.click('#note-clue [data-mode="marks"]');
   const scarlet = await page.textContent('#note-clue .cl-cell[data-key="who:Miss Scarlet"][data-p="0"]');
-  ok(scarlet.includes('✓') && scarlet.includes('mine') && (await page.inputValue('#note-clue .cl-rownote[data-key="where:Ballroom"]')) === 'Ann keeps asking',
-    'back in Marks, a box shows its mark and its note');
+  ok(scarlet.includes('✓') && scarlet.includes('T4: Bob') && (await page.textContent('#note-clue .cl-rownote[data-key="where:Ballroom"]')).includes('Ann keeps asking'),
+    'back in Marks, a box shows its mark and its latest thought');
   await page.fill('#search', 'keeps asking');
   ok(await page.locator('.note-item').count() === 1, 'search finds the notes');
   await page.fill('#search', '');

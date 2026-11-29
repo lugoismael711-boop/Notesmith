@@ -21,7 +21,11 @@ It's a free web app that you install to the Home Screen. There's no account, no 
   - The type, project and meeting details are saved with the document, for the Word / PDF export.
 - **Clue tracker** (＋ New › Games): a detective's sheet for the board game.
   - Every suspect, weapon and room against each player, in seating order. Tap a box to cycle ✗ / ✓ / ? / blank.
-  - **✓ Marks / ✎ Notes:** in Notes, write in any box (a turn number or initials, say). Enter moves down, and the mark shows faintly behind. In Marks, a box shows its mark with its note under it. A **Notes** column beside each card takes longer notes. Notes are saved, searchable and undoable.
+  - **✓ Marks / ✎ Notes:** in Notes, tap a box to open its notes on the side: beside the page on iPad, from the bottom on iPhone.
+    - Write a thought, as long as you like, and tap **＋ Add** (or Enter). Keep adding. Each one shows when it was added, and after which suggestion (T3).
+    - ✎ changes one, and × deletes it (with Undo). Tap another box and the side follows it. ✗ ✓ ? mark the box from there too. **Done** puts it away, keeping anything not yet added.
+    - The box shows its latest thought, up to two lines, and how many there are. Each card's **Notes** cell opens the same way, for notes about the card.
+    - Notes are saved, searchable and undoable. The copy and the export include them.
   - It works out what it can, shown as faint marks:
     - your other cards, once yours are marked
     - a card someone has is nobody else's
@@ -61,6 +65,7 @@ It's a free web app that you install to the Home Screen. There's no account, no 
 - **Photos with descriptions.** Tap **📷 Photo** to take a photo or pick from your library. You're asked for a description when you add one photo (you can turn this off).
   - Tap a photo to open the viewer: swipe between photos, pinch or double-tap to zoom, edit the description, **Markup** (pen and arrows), **Save / Share**, or delete.
   - Markup keeps the original photo, so your marks can be changed later.
+  - **Resize a photo:** drag its ⤡ corner (with a finger or the Pencil), or tap the corner (or ⋯) for Small, Medium, Large, Full width or Auto. Undo takes a resize back, and the export keeps the size.
   - Photos are shrunk to at most 2560 px and saved without location data.
 - **Search** covers note text, photo descriptions and the text added to handwriting.
 - **Undo / Redo** for every change. Deleting a photo or a note offers **Undo**.
