@@ -23,6 +23,8 @@ It's a free web app that you install to the Home Screen. There's no account, no 
   - Every suspect, weapon and room against each player, in seating order. Tap a box to cycle ✗ / ✓ / ? / blank.
   - **✓ Marks / ✎ Notes:** in Notes, tap a box to open its notes on the side: beside the page on iPad, from the bottom on iPhone.
     - Write a thought, as long as you like, and tap **＋ Add** (or Enter). Keep adding. Each one shows when it was added, and after which suggestion (T3).
+    - On iPad it opens with a ruled pad at the bottom, ready for the Pencil: your handwriting turns into text (Scribble), at the cursor on the same line, as on the page. **Clear** empties it. With ⌨ on (and on iPhone) it's a field to type in.
+    - The **last suggestion** is shown above it while you write, with this box's card or player underlined. Tap it to see it on the grid.
     - ✎ changes one, and × deletes it (with Undo). Tap another box and the side follows it. ✗ ✓ ? mark the box from there too. **Done** puts it away, keeping anything not yet added.
     - The box shows its latest thought, up to two lines, and how many there are. Each card's **Notes** cell opens the same way, for notes about the card.
     - Notes are saved, searchable and undoable. The copy and the export include them.

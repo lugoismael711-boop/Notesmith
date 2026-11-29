@@ -73,9 +73,14 @@
         </div>
         <div class="cs-marks" role="group" aria-label="Mark this box"></div>
         <ol class="cs-list" aria-label="Notes, oldest first"></ol>
+        <button type="button" class="cs-ref" hidden></button>
         <div class="cs-add">
-          <textarea class="cs-input" rows="1" placeholder="Add a thought…" aria-label="Add a thought" autocomplete="off" autocapitalize="sentences" enterkeyhint="done"></textarea>
-          <button type="button" class="cs-add-btn">＋ Add</button>
+          <textarea class="cs-input" rows="1" placeholder="Add a thought…" aria-label="Write a note" autocomplete="off" autocapitalize="sentences" enterkeyhint="done"></textarea>
+          <div class="cs-add-bar">
+            <span class="cs-hint" aria-hidden="true">✍︎ Write here: it turns into text</span>
+            <button type="button" class="cs-clear" hidden>Clear</button>
+            <button type="button" class="cs-add-btn">＋ Add</button>
+          </div>
         </div>
       </aside>
       </div>

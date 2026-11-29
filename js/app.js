@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.13.0';
+export const VERSION = '1.14.0';
 
 // ---------- state ----------
 
@@ -1176,8 +1176,9 @@ function clueShowFocus() {
   const sc = $('#note-scroll'), s = sc.getBoundingClientRect(), bar = clueEl.querySelector('.cl-focusbar');
   const barH = bar ? bar.offsetHeight + 8 : 0;
   const top = rows[0].getBoundingClientRect().top - s.top, bottom = rows[rows.length - 1].getBoundingClientRect().bottom - s.top;
-  if (top >= barH && bottom <= s.height) return;                      // all in view already
-  const room = s.height - barH, off = bottom - top <= room - 16 ? (room - (bottom - top)) / 2 : 8;
+  const seen = (!sideEl.hidden && sideEl.classList.contains('sheet') ? Math.min(s.bottom, sideEl.getBoundingClientRect().top) : s.bottom) - s.top;   // above the notes sheet
+  if (top >= barH && bottom <= seen) return;                          // all in view already
+  const room = seen - barH, off = bottom - top <= room - 16 ? (room - (bottom - top)) / 2 : 8;
   stopGlide();
   sc.scrollTo({ top: Math.max(0, sc.scrollTop + top - barH - off), behavior: 'smooth' });
 }
@@ -1187,7 +1188,10 @@ function clueShowFocus() {
 // another. Beside the page on iPad; from the bottom on iPhone, and on an iPad page too narrow to share.
 
 const sideEl = $('#clue-side'), sideIn = $('.cs-input', sideEl), sideList = $('.cs-list', sideEl);
+const sideRef = $('.cs-ref', sideEl), sideClear = $('.cs-clear', sideEl);
 let side = null;            // what's open: { note, key, p } (p null: the card's own notes)
+let sideRefId = null;       // the suggestion shown for reference (the last one)
+let padMark = null, sidePrev = '';    // the writing pad's cursor, and its text before the last change
 let sideEditing = null;     // the thought being changed (its id)
 let sideLast = null;        // what the side last showed (to start a new one at its newest thought)
 const sideOf = (c, s = side) => (s.p == null ? c.rowNotes[s.key] || [] : (c.notes[s.key] || {})[s.p] || []);
@@ -1220,9 +1224,11 @@ function openSide(key, p) {
   if (side && (side.key !== key || side.p !== p)) sideCommit();      // what was written goes where it was written
   side = { note: cur.id, key, p };
   sideEl.hidden = false;
+  sideEl.classList.toggle('write', !kbdOn());                        // writing by hand: a ruled pad at the bottom
   sideLayout();
   renderClue();                                                      // the box is outlined, and the side drawn
-  if (!kbdOn() || !sideOf(clueOf(cur)).length) sideIn.focus({ preventScroll: true });
+  sizeSideIn();
+  if (!kbdOn() || !sideOf(clueOf(cur)).length) sideIn.focus({ preventScroll: true });   // ready to write in
   requestAnimationFrame(sideShowBox);
 }
 /** Put the side away. */
@@ -1289,8 +1295,25 @@ function renderSide() {
   sideList.scrollTop = fresh ? sideList.scrollHeight : top;
   const ed = $('.cs-edit', sideEl);
   if (ed) { setInputMode(ed); if (hadFocus) ed.focus({ preventScroll: true }); }
-  sideIn.placeholder = list.length ? 'Another thought…' : 'Add a thought…';
+  const write = !kbdOn();
+  sideEl.classList.toggle('write', write);
+  sideIn.placeholder = write ? (list.length ? 'Write another note here…' : 'Write your note here…') : list.length ? 'Another thought…' : 'Add a thought…';
   setInputMode(sideIn);
+  // the last suggestion, for reference while writing (what's in it from this box is underlined)
+  const R = clueRead(c, d), last = R[R.length - 1];
+  sideRefId = last ? last.id : null;
+  sideRef.hidden = !last;
+  if (last) {
+    const e = last.e, pn = (i) => (c.players[i] || {}).name || '?', res = clueResult(c, last);
+    const hit = (on) => (on ? ' class="hit"' : '');
+    sideRef.className = `cs-ref k-${last.kind}`;
+    sideRef.innerHTML = '<span class="cs-ref-k">Last suggestion · tap to see it on the grid</span>' +
+      `<span class="cs-ref-q"><b>T${last.n}</b> <span${hit(last.by === side.p)}>${esc(pn(last.by))}</span>: ` +
+      [['who', e.who], ['what', e.what], ['where', e.where]].map(([cat, nm]) => `<span${hit(clueKey(cat, nm) === side.key)}>${esc(nm)}</span>`).join(' · ') + '</span>' +
+      `<span class="cs-ref-a">${last.chain.map(([p, v]) => `<span class="cl-c ${v}${p === side.p ? ' hit' : ''}">${esc(pn(p))} ${v === 'v' ? '✓' : '✗'}</span>`).join(' · ')}` +
+      ` <span class="cl-res">→ ${esc(res)}</span></span>`;
+    sideRef.setAttribute('aria-label', `Last suggestion, T${last.n}: ${pn(last.by)} suggested ${e.who}, ${e.what}, ${e.where}. ${res}. Show it on the grid`);
+  }
 }
 /** When a thought was added: the time (the date too, another day), and after which suggestion. */
 function thoughtWhen(t) {
@@ -1310,8 +1333,7 @@ function addThought() {
   const c = cur.clue, t = { id: uid('t'), text, at: now(), turn: c.log.length };
   if (side.p == null) (c.rowNotes[side.key] || (c.rowNotes[side.key] = [])).push(t);
   else { const m = c.notes[side.key] || (c.notes[side.key] = {}); (m[side.p] || (m[side.p] = [])).push(t); }
-  sideIn.value = '';
-  sizeSideIn();
+  clearPad();
   save();
   renderClue();
   sideList.scrollTop = sideList.scrollHeight;          // the newest, just above the field
@@ -1365,11 +1387,27 @@ function sideShowBox() {
   if (w && r.right > w.right) wrap.scrollLeft += r.right - w.right + 8;
   else if (w && r.left < w.left) wrap.scrollLeft -= w.left - r.left + 8;
 }
-function sizeSideIn() { sideIn.style.height = 'auto'; sideIn.style.height = Math.min(150, sideIn.scrollHeight + 2) + 'px'; }
+/** The field grows with what's in it (between the heights its look allows). */
+function sizeSideIn() {
+  if (sideEl.hidden) return;
+  sideIn.style.height = 'auto';
+  sideIn.style.height = sideIn.scrollHeight + 2 + 'px';
+}
+function clearPad() {
+  sideIn.value = '';
+  sidePrev = '';
+  padMark = null;
+  sideClear.hidden = true;
+  sizeSideIn();
+}
 
 sideEl.addEventListener('click', (e) => {
   if (!side || !cur) return;
   if (e.target.closest('.cs-close')) return closeSide();
+  if (e.target.closest('.cs-ref')) {                   // the last suggestion: light it up on the grid
+    if (sideRefId) { clueFocus = sideRefId; renderClue(); clueShowFocus(); }
+    return;
+  }
   const mk = e.target.closest('[data-mark]');
   if (mk) return sideMark(mk.dataset.mark);
   const ed = e.target.closest('[data-tedit]');
@@ -1391,7 +1429,22 @@ const sideAdd = $('.cs-add-btn', sideEl);
 sideAdd.addEventListener('pointerdown', (e) => { e.preventDefault(); addThought(); });
 sideAdd.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
 sideAdd.addEventListener('click', (e) => { if (e.detail === 0) addThought(); });     // a keyboard or VoiceOver
-sideIn.addEventListener('input', sizeSideIn);
+sideClear.addEventListener('pointerdown', (e) => { e.preventDefault(); clearPad(); });
+sideClear.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+sideClear.addEventListener('click', (e) => { if (e.detail === 0) clearPad(); });
+// handwriting (Scribble) goes where the cursor is, on the same line, as on the page; Enter or Add adds it
+sideIn.addEventListener('input', (e) => {
+  const page = caretMark;                             // the page keeps its own cursor
+  caretMark = padMark;
+  placeAtCursor(sideIn, { text: sidePrev }, e);
+  if (keysJustNow()) markCaret(sideIn);
+  padMark = caretMark;
+  caretMark = page;
+  sidePrev = sideIn.value;
+  sideClear.hidden = !sideIn.value;
+  sizeSideIn();
+});
+for (const t of ['click', 'keyup']) sideIn.addEventListener(t, () => { padMark = { ta: sideIn, s: sideIn.selectionStart, e: sideIn.selectionEnd }; });
 sideEl.addEventListener('keydown', (e) => {
   const t = e.target, cl = t.classList || { contains: () => false };
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -1969,6 +2022,7 @@ function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'non
 function syncKbdKey() {
   $('#kbd-key').setAttribute('aria-pressed', String(kbdOn()));
   for (const f of $$('#note-title, #search, .ai-text, .ai-owner-in, .cs-input, .cs-edit')) setInputMode(f);
+  if (side) { renderSide(); sideLayout(); sizeSideIn(); }
 }
 
 function setKeyboard(on) {
