@@ -30,6 +30,11 @@ It's a free web app that you install to the Home Screen. There's no account, no 
     - whoever showed a card has the one still possible
     - the card nobody can have is in the envelope
   - The answer panel shows Who / What / Where as they're found. Rows that can't all be true turn red.
+  - **Suggestions log** (＋ Log): who made it, the three cards, and who showed a card, asked in turn going round. "Who made it?" starts on the next player.
+    - Each is numbered (T1, T2…) with who passed ✗ and who showed ✓, and what it tells you, kept up to date as you mark the grid: "Cat has the Rope or the Library", "Cat showed the Library (worked out)", "Nobody but Bob has any of them".
+    - **Unresolved** lists only the ones where it isn't known yet which card was shown.
+    - Tap one to light up its three cards on the grid, with whoever showed outlined. ‹ › step through them, and × puts it away.
+    - ✎ edits one, and × deletes it (with Undo). The copy and the export include the log.
   - **Players & cards** sets the players, the cards in each hand, and the edition (Classic, since 2016, Cluedo UK, or your own list).
   - **New game** starts a fresh sheet with the same players. The page below is free for notes.
 - **An aged notebook** (the default): a worn leather cover with stitching, yellowed pages with grain, foxing, an old coffee ring and darkened edges, faded rules and ink, and sepia accents. It ages any paper and ink a note uses. Switch to **Classic** in the list's ⋯ menu (Notebook style).

@@ -663,12 +663,57 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(true, 'the card says how far the case has got');
   await page.click('#undo');
   ok((await page.textContent('#note-clue .cl-ans >> nth=1')).includes('2 left'), 'undo takes back a mark');
+  // the suggestions log
+  const t1 = '#note-clue .cl-entry >> nth=0';
+  ok((await page.textContent(t1 + ' >> .cl-turn')) === 'T1' && (await page.textContent(t1 + ' >> .cl-a')).includes('Bob ✗') && (await page.textContent(t1 + ' >> .cl-a')).includes('Cat ✓') &&
+    (await page.textContent(t1 + ' >> .cl-res')).includes('Cat showed the Library (worked out)'), 'the log: T1, who passed and who showed, and what it tells you now');
+  const checked = (sel) => page.$eval(sel, (i) => i.checked);
+  await page.click('#note-clue .cl-log-btn2');
+  await page.waitForSelector('.clue-dlg');
+  ok(await checked('.clue-dlg input[name="by"][value="2"]'), 'the next one: who made it starts on the next player (Bob)');
+  await page.click('.clue-dlg .type-chip:has(input[name="who"][value="Mrs. Peacock"])');
+  await page.click('.clue-dlg .type-chip:has(input[name="what"][value="Wrench"])');
+  await page.click('.clue-dlg .type-chip:has(input[name="where"][value="Ballroom"])');
+  await page.click('.clue-dlg .cl-shown .type-chip:has(input[value="1"])');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.clue-dlg', { state: 'detached' });
+  const t2 = '#note-clue .cl-entry >> nth=1';
+  ok((await page.textContent(t2 + ' >> .cl-a')).includes('Cat ✗') && (await page.textContent(t2 + ' >> .cl-a')).includes('Me ✗') &&
+    (await page.textContent(t2 + ' >> .cl-res')).includes('Ann has Mrs. Peacock, the Wrench or the Ballroom'), 'T2: Cat and you passed, Ann has one of the three');
+  ok((await page.textContent('#toast')).includes('T2 logged: Ann has'), 'logging it says what it tells you');
+  ok((await page.textContent('#note-clue [data-logview="open"]')).includes('1'), 'one unresolved');
+  await page.click('#note-clue [data-logview="open"]');
+  ok(await page.locator('#note-clue .cl-entry').count() === 1 && (await page.textContent('#note-clue .cl-entry .cl-turn')) === 'T2', 'Unresolved lists only T2');
+  await page.click('#note-clue .cl-entry [data-edit]');
+  await page.waitForSelector('.clue-dlg');
+  ok(await checked('.clue-dlg input[name="by"][value="2"]') && await checked('.clue-dlg input[name="what"][value="Wrench"]') && await checked('.clue-dlg .cl-shown input[value="1"]'),
+    '✎ opens it, filled in');
+  await page.click('.clue-dlg .cl-shown .type-chip:has(input[value="none"])');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.clue-dlg', { state: 'detached' });
+  ok((await page.textContent('#note-clue .cl-log')).includes('Nothing unresolved'), 'changed to nobody could show: nothing unresolved');
+  await page.click('#note-clue [data-logview="all"]');
+  n = await noteWhen((x) => x.clue.log.length === 2 && x.clue.log[1].shown === null);
+  ok(n.clue.log[1].shown === null && n.clue.log[1].what === 'Wrench' && (await page.textContent(t2 + ' >> .cl-res')).includes('Nobody but Bob has any of them'), 'the edit is saved in place');
+  ok((await cellText('what:Wrench', 1)) === '✗', 'and Ann is crossed off the Wrench');
+  await page.click(t1 + ' >> .cl-ent-main');
+  ok(await page.locator('#note-clue tr.cl-focus').count() === 3 && await page.locator('#note-clue td.cl-fshow').count() === 3 &&
+    (await page.textContent('#note-clue .cl-focusbar')).includes('T1'), 'tap T1: its three cards light up on the grid, Cat (who showed) outlined');
+  await page.click('#note-clue .cl-focusbar [data-fstep="1"]');
+  ok((await page.textContent('#note-clue .cl-focusbar')).includes('T2') && await page.locator('#note-clue tr.cl-focus th:has-text("Ballroom")').count() === 1 &&
+    await page.locator('#note-clue td.cl-fshow').count() === 0, '› steps to T2');
+  await page.click('#note-clue .cl-focusbar [data-unfocus]');
+  ok(!(await page.locator('#note-clue tr.cl-focus').count()) && !(await page.isVisible('#note-clue .cl-focusbar')), '× takes it off the grid');
+  await page.click(t2 + ' >> [data-unlog]');
+  ok((await noteWhen((x) => x.clue.log.length === 1)).clue.log.length === 1, '× deletes a suggestion');
+  await page.click('#toast button');
+  ok((await noteWhen((x) => x.clue.log.length === 2)).clue.log.length === 2, 'and Undo brings it back');
   await page.click('#note-clue .cl-setup');
   await page.waitForSelector('.clue-dlg');
   await page.click('.clue-dlg [data-set="modern"]');
   await page.click('.dlg button[value="ok"]');
   await page.waitForSelector('.clue-dlg', { state: 'detached' });
-  ok(await page.isVisible('#note-clue .cl-cell[data-key="who:Dr. Orchid"][data-p="0"]') && (await note()).clue.log.length === 1,
+  ok(await page.isVisible('#note-clue .cl-cell[data-key="who:Dr. Orchid"][data-p="0"]') && (await note()).clue.log.length === 2,
     'other editions (Dr. Orchid, the Dagger); suggestions that still fit are kept');
   await page.click('#note-clue [data-mode="notes"]');
   ok(await page.locator('#note-clue .cl-note-in').count() === 21 * 4 && await page.locator('#note-clue .cl-rownote').count() === 21,
