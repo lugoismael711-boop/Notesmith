@@ -358,7 +358,7 @@ html.aged .ph-grip::before { background: rgba(251, 244, 226, 0.95); }
 .insert button { color: var(--accent); font-weight: 600; }
 .aa { font: italic 700 18px Georgia, serif; }
 #style-btn[aria-expanded="true"] { background: rgba(26, 86, 219, 0.12); }
-#keybar { display: flex; gap: 2px; }
+#keybar { flex: 1 0 auto; display: flex; gap: 2px; }
 #keybar button { background: #fffdf6; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.18); }
 #keybar button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 /* Enter: a big key, easy to hit with a finger or the Pencil */
@@ -374,6 +374,22 @@ html.aged .ph-grip::before { background: rgba(251, 244, 226, 0.95); }
   #keybar .enter-key { order: -1; }        /* and Enter first among the keys */
 }
 body.pad-open #bottombar { display: none; }
+/* the space bar: a long key, like a keyboard's, taking the room the bar has */
+#bottombar { container-type: inline-size; }
+#bottombar .space-key {
+  flex: 1 0 auto; min-width: 150px; max-width: 480px; height: 50px;
+  font-size: 15px; font-weight: 600; letter-spacing: 0.06em; color: var(--muted);
+}
+/* a narrower bar: Write, Photo and Style as icons and the list keys short, so every key still fits */
+@container (max-width: 939px) { .btn-text { display: none; } .insert button { padding: 0 10px; } }
+@container (max-width: 859px) { .key-text { display: none; } #bottombar .enter-key { min-width: 150px; } }
+@container (max-width: 640px) {
+  #bottombar .space-key { min-width: 130px; }
+  #bottombar .enter-key { min-width: 110px; }
+  #keybar .enter-key { order: -2; }        /* Enter, then space, first among the keys */
+  #keybar .space-key { order: -1; }
+}
+@container (max-width: 420px) { #bottombar .space-key { min-width: 100px; } }     /* iPhone: its keyboard has one too */
 
 /* ---------- the handwriting pad ---------- */
 
