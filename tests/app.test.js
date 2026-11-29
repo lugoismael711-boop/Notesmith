@@ -619,6 +619,63 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.type === 'standup');
   ok(!(await page.isVisible('#note-actions')), 'other types have no action items table');
 
+  console.log('Clue tracker');
+  await page.click('#new-note');
+  ok(await page.isVisible('.menu [data-v="t:clue"]'), 'a Clue tracker is in ＋ New, under Games');
+  await page.click('.menu [data-v="t:clue"]');
+  await page.waitForSelector('.info-dlg');
+  ok((await page.inputValue('#info-title')).startsWith('Clue game'), 'it comes with a title');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.clue-dlg');
+  await page.click('.cl-count [data-count="4"]');
+  await page.fill('.clue-dlg input[name="pname1"]', 'Ann');
+  await page.fill('.clue-dlg input[name="pname2"]', 'Bob');
+  await page.fill('.clue-dlg input[name="pname3"]', 'Cat');
+  for (const [i, h] of [[0, 5], [1, 5], [2, 4], [3, 4]]) await page.fill(`.clue-dlg input[name="phand${i}"]`, String(h));
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForFunction(() => document.querySelectorAll('#note-clue thead th').length === 5);
+  const sheet = await page.evaluate(() => [document.querySelectorAll('#note-clue tbody tr:not(.cl-cat)').length, document.querySelectorAll('#note-clue thead th').length]);
+  ok(sheet[0] === 21 && sheet[1] === 5, 'a sheet of 21 cards by 4 players: ' + sheet.join(' rows, ') + ' header cells');
+  const tap = async (card, p, times = 1) => { for (let i = 0; i < times; i++) await page.click(`#note-clue .cl-cell[data-key="${card}"][data-p="${p}"]`); };
+  const cellText = (card, p) => page.textContent(`#note-clue .cl-cell[data-key="${card}"][data-p="${p}"]`);
+  for (const card of ['who:Miss Scarlet', 'who:Mrs. White', 'what:Knife', 'where:Kitchen', 'where:Hall']) await tap(card, 0, 2);
+  const myColumn = await page.$$eval('#note-clue .cl-cell[data-p="0"]', (bs) => bs.map((b) => b.textContent));
+  ok(myColumn.filter((t) => t === '✓').length === 5 && myColumn.filter((t) => t === '✗').length === 16, 'mark your 5 cards: the other 16 are crossed off for you');
+  ok((await cellText('who:Miss Scarlet', 1)) === '✗' && (await cellText('who:Miss Scarlet', 3)) === '✗', 'and nobody else has yours');
+  await page.click('#note-clue .cl-log-btn');
+  await page.waitForSelector('.clue-dlg');
+  await page.click('.clue-dlg .type-chip:has(input[name="by"][value="1"])');
+  await page.click('.clue-dlg .type-chip:has(input[name="who"][value="Professor Plum"])');
+  await page.click('.clue-dlg .type-chip:has(input[name="what"][value="Rope"])');
+  await page.click('.clue-dlg .type-chip:has(input[name="where"][value="Library"])');
+  await page.click('.clue-dlg .cl-shown .type-chip:has(input[value="3"])');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.clue-dlg', { state: 'detached' });
+  ok((await cellText('who:Professor Plum', 2)) === '✗' && (await cellText('what:Rope', 2)) === '✗' && (await cellText('where:Library', 2)) === '✗',
+    'a suggestion: whoever passed has none of the three');
+  await tap('who:Professor Plum', 3);
+  await tap('what:Rope', 3);
+  ok((await cellText('where:Library', 3)) === '✓', 'Cat showed a card, but has neither Plum nor the Rope: so Cat has the Library');
+  for (const [card, p] of [['what:Candlestick', 1], ['what:Lead Pipe', 2], ['what:Revolver', 1], ['what:Wrench', 2]]) await tap(card, p, 2);
+  ok((await page.textContent('#note-clue .cl-ans >> nth=1')).includes('Rope') && (await page.textContent('#note-clue tr.cl-sol th')).includes('Rope'),
+    'every other weapon is in someone’s hand: it was the Rope');
+  await page.waitForFunction(() => { const m = document.querySelector('.note-item.current .ni-meta'); return m && m.textContent.includes('1 of 3 found'); });
+  ok(true, 'the card says how far the case has got');
+  await page.click('#undo');
+  ok((await page.textContent('#note-clue .cl-ans >> nth=1')).includes('2 left'), 'undo takes back a mark');
+  await page.click('#note-clue .cl-setup');
+  await page.waitForSelector('.clue-dlg');
+  await page.click('.clue-dlg [data-set="modern"]');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.clue-dlg', { state: 'detached' });
+  ok(await page.isVisible('#note-clue .cl-cell[data-key="who:Dr. Orchid"][data-p="0"]') && (await note()).clue.log.length === 1,
+    'other editions (Dr. Orchid, the Dagger); suggestions that still fit are kept');
+  await page.click('#note-clue .cl-new');
+  await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.clue && Object.keys(window.__notesmith.current.clue.marks).length === 0);
+  n = await note();
+  ok(n.type === 'clue' && n.clue.players[1].name === 'Ann' && n.clue.log.length === 0, 'New game: a fresh sheet, same players and cards');
+  if (OUT) await page.screenshot({ path: OUT + '/clue.png' });
+
   console.log('iPad held upright');
   const tall = await browser.newContext({ ...devices['iPad Pro 11'], serviceWorkers: 'block' });
   const tp = await tall.newPage();

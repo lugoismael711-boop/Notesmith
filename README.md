@@ -19,6 +19,18 @@ It's a free web app that you install to the Home Screen. There's no account, no 
       - Enter starts the next one, and × deletes one (with Undo). Overdue dates show in red.
       - The card shows how many are still open. Search, copy and the export include them.
   - The type, project and meeting details are saved with the document, for the Word / PDF export.
+- **Clue tracker** (＋ New › Games): a detective's sheet for the board game.
+  - Every suspect, weapon and room against each player, in seating order. Tap a box to cycle ✗ / ✓ / ? / blank.
+  - It works out what it can, shown as faint marks:
+    - your other cards, once yours are marked
+    - a card someone has is nobody else's
+    - a player's full hand leaves the rest of their column empty
+    - whoever passed on a suggestion has none of its cards
+    - whoever showed a card has the one still possible
+    - the card nobody can have is in the envelope
+  - The answer panel shows Who / What / Where as they're found. Rows that can't all be true turn red.
+  - **Players & cards** sets the players, the cards in each hand, and the edition (Classic, since 2016, Cluedo UK, or your own list).
+  - **New game** starts a fresh sheet with the same players. The page below is free for notes.
 - **An aged notebook** (the default): a worn leather cover with stitching, yellowed pages with grain, foxing, an old coffee ring and darkened edges, faded rules and ink, and sepia accents. It ages any paper and ink a note uses. Switch to **Classic** in the list's ⋯ menu (Notebook style).
 - **A classic notebook.** Each note is a lined page with a red margin line (and punched holes on iPad). Photos are taped in, and the list of notes is the notebook's cover.
 - **Fonts and colors.** Tap **Aa Style** in a note to choose:
