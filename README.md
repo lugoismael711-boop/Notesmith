@@ -36,7 +36,10 @@ It's a free web app that you install to the Home Screen. There's no account, no 
     - whoever showed a card has the one still possible
     - the card nobody can have is in the envelope
   - The answer panel shows Who / What / Where as they're found. Rows that can't all be true turn red.
-  - **Suggestions log** (＋ Log): who made it, the three cards, and who showed a card, asked in turn going round. "Who made it?" starts on the next player.
+  - **Suggestions log** (＋ Log): who made it, the three cards, and each player's answer, asked in turn going round: ✗ No card or ✓ Showed. Tap ✓ by whoever showed and the players before them are marked ✗ (the ones after weren't asked), or tap **Nobody could**. Nothing is assumed: it asks if you leave it blank. "Who made it?" starts on the next player.
+    - You asked: which card you saw. You showed one: which card you showed (only your cards can be picked, and it says when the asker has seen one from you before, so you can show it again and give nothing away).
+    - **On the grid:** a suggestion's turn (T2) sits in the boxes of whoever showed a card, in each card it could be; it turns green in the box once it's known which. In your column, letters show who has seen each of your cards.
+    - **By player:** what each player has shown and to whom, when they couldn't show a card, how many of their cards are known, and who has seen each of your cards. Tap one to see it on the grid.
     - Each is numbered (T1, T2…) with who passed ✗ and who showed ✓, and what it tells you, kept up to date as you mark the grid: "Cat has the Rope or the Library", "Cat showed the Library (worked out)", "Nobody but Bob has any of them".
     - **Unresolved** lists only the ones where it isn't known yet which card was shown.
     - Tap one to light up its three cards on the grid, with whoever showed outlined. ‹ › step through them, and × puts it away.

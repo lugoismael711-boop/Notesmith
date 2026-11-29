@@ -1015,3 +1015,56 @@ html.aged .cs-add-btn, html.aged .cs-btn.cs-save { color: #f6ead0; }
   body.side-list-away:not(.no-note) #app { grid-template-columns: 1fr; }
   body.side-list-away:not(.no-note) #list-pane { display: none !important; }
 }
+
+/* ---------- the Clue tracker: who showed a card ---------- */
+
+/* in the log dialog: each player, asked in turn */
+.cl-asked { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.cl-arow { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 4px 4px 12px; border-radius: 10px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+.cl-arow.showed { box-shadow: inset 0 0 0 2px #2e7d32; }
+.cl-arow.skip { background: transparent; opacity: 0.55; }
+.cl-an { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; }
+.cl-an i { font-style: normal; font-weight: 500; color: var(--muted); }
+.cl-aseg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: rgba(0, 0, 0, 0.07); }
+.cl-aseg button { height: 38px; padding: 0 12px; border-radius: 7px; font-size: 15px; font-weight: 600; color: var(--ink); }
+.cl-aseg button[data-ans="x"][aria-pressed="true"] { background: #fff; color: var(--danger); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+.cl-aseg button[data-ans="v"][aria-pressed="true"] { background: #2e7d32; color: #fff; }
+.cl-askip { padding-right: 10px; font-size: 14px; font-style: italic; color: var(--muted); }
+.cl-nobody { display: block; width: 100%; height: 42px; margin: 0 0 12px; border-radius: 10px; background: rgba(26, 86, 219, 0.08); color: var(--accent); font-size: 15px; font-weight: 600; }
+.cl-nobody[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.type-chip input:disabled + span { opacity: 0.4; text-decoration: line-through; cursor: default; }
+html.aged .cl-arow { background: #fbf4e2; }
+html.aged .cl-arow.skip { background: transparent; }
+html.aged .cl-aseg button[data-ans="x"][aria-pressed="true"] { background: #fbf4e2; }
+html.aged .cl-nobody { background: rgba(138, 75, 31, 0.1); }
+html.aged .cl-nobody[aria-pressed="true"] { background: var(--accent); color: #f6ead0; }
+
+/* on the grid: the turn in the boxes of whoever showed; in your column, who has seen your card */
+.cl-tags { position: absolute; top: 2px; left: 3px; display: flex; gap: 3px; max-width: calc(100% - 20px); overflow: hidden; pointer-events: none; }
+.cl-tags i { font: 700 9.5px/1.15 var(--font); font-style: normal; white-space: nowrap; color: #b26a00; }
+.cl-tags i.got { color: #2e7d32; }
+.cl-tags i.known { color: var(--muted); }
+.cl-tags i.bad { color: var(--danger); }
+.cl-tags i.saw { color: var(--accent); }
+.cl-legend b { color: #b26a00; }
+
+/* the log, by player */
+.k-mine .cl-res { color: var(--accent); }
+.cl-pblock { padding: 8px 0 10px; border-bottom: 1px solid var(--rule); }
+.cl-ph { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 2px; }
+.cl-ph b { font-family: var(--note-font); font-size: 19px; }
+.cl-ph span { font-size: 13px; color: var(--muted); }
+.cl-plist { list-style: none; margin: 0; padding: 0; }
+.cl-pbtn { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 5px 4px; border-radius: 6px; text-align: left; font-size: 15px; line-height: 1.35; color: var(--note-ink); }
+.cl-pbtn:active { background: rgba(0, 0, 0, 0.05); }
+.cl-pitem.on .cl-pbtn { background: rgba(26, 86, 219, 0.1); box-shadow: inset 3px 0 0 var(--accent); }
+.cl-pwhat { flex: 1; min-width: 0; padding-top: 2px; }
+.cl-pwhat i { font-style: normal; color: var(--muted); }
+.cl-pitem.k-open .cl-pwhat { color: #b26a00; }
+.cl-pitem.k-seen .cl-pwhat, .cl-pitem.k-solved .cl-pwhat { color: #2e7d32; }
+.cl-ppass { margin: 3px 0 0 4px; font-size: 14px; color: var(--muted); }
+.cl-yours { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 6px 0 0 4px; font-size: 14px; }
+.cl-yk { width: 100%; font: 700 11px/1.5 var(--font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.cl-yc b { margin-right: 4px; font-family: var(--note-font); font-weight: 600; }
+.cl-yc i, .cl-pnone { font-style: normal; color: var(--muted); }
+html.aged .cl-pitem.on .cl-pbtn { background: rgba(138, 75, 31, 0.12); }

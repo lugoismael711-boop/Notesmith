@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.15.0';
+export const VERSION = '1.16.0';
 
 // ---------- state ----------
 
@@ -854,6 +854,7 @@ const clueList = (l, word = 'or') => (l.length > 1 ? `${l.slice(0, -1).join(', '
  *   known     whoever showed is known to have one of them: nothing more to learn from it
  *   open      unresolved: they have one of two or three, and which isn't known yet
  *   conflict  the marks say they have none of them
+ *   mine      you showed a card (seen: the one you showed, when you noted it)
  */
 function clueRead(c, d) {
   const P = c.players.length;
@@ -867,9 +868,10 @@ function clueRead(c, d) {
     }
     const x = { id: String(e.id || 'i' + i), n: i + 1, e, keys, chain, by: e.by, shown: e.shown == null || e.shown >= P ? null : e.shown, has: [], open: [], seen: null, kind: 'none' };
     if (x.shown == null) return x;
+    x.seen = (e.card && keys.find((k) => clueName(k) === e.card)) || null;
+    if (x.shown === 0) { x.kind = 'mine'; return x; }
     x.has = keys.filter((k) => d.K[k][x.shown] === 'v');
     x.open = keys.filter((k) => d.K[k][x.shown] !== 'x');
-    x.seen = (e.card && keys.find((k) => clueName(k) === e.card)) || null;
     x.kind = x.seen ? 'seen' : !x.open.length ? 'conflict' : x.open.length === 1 ? 'solved' : x.has.length ? 'known' : 'open';
     return x;
   });
@@ -881,11 +883,48 @@ function clueResult(c, x) {
   switch (x.kind) {
     case 'none': return x.by === 0 ? 'Nobody else has any of them' : `Nobody but ${pn(x.by)} has any of them`;
     case 'seen': return `${pn(x.shown)} showed you ${clueThe(x.seen)}`;
+    case 'mine': return x.seen ? `You showed ${pn(x.by)} ${clueThe(x.seen)}` : `You showed ${pn(x.by)} a card`;
     case 'solved': return `${pn(x.shown)} showed ${clueThe(x.open[0])} (worked out)`;
     case 'known': return `${pn(x.shown)} has ${clueList(x.has.map(clueThe), 'and')}: that explains it`;
     case 'open': return `${pn(x.shown)} has ${clueList(x.open.map(clueThe))}`;
     default: return `That can’t be: ${pn(x.shown)} has none of them`;
   }
+}
+
+/** Short names for tight spots: a first letter, or two where players share one. */
+function clueInitials(c) {
+  const first = c.players.map((p) => (p.name.trim()[0] || '?').toUpperCase());
+  return c.players.map((p, i) => (first.filter((f) => f === first[i]).length > 1 ? p.name.trim().slice(0, 2) : first[i]));
+}
+
+/** What each player has shown, and to whom; when they couldn't; and who has seen each of your cards. */
+function cluePlayersHTML(c, d, R) {
+  const pn = (i) => esc((c.players[i] || {}).name || '?'), the = (k) => esc(clueThe(k));
+  const list = (ks, w) => esc(clueList(ks.map(clueThe), w));
+  return c.players.map((pl, p) => {
+    const showed = R.filter((x) => x.shown === p);
+    const passed = R.filter((x) => x.chain.some(([q, v]) => q === p && v === 'x'));
+    const known = d.cards.filter((cd) => d.K[cd.key][p] === 'v');
+    const to = (x) => (x.by === 0 ? 'you' : pn(x.by));
+    const items = showed.map((x) => {
+      const what = p === 0 ? (x.seen ? `showed ${pn(x.by)} ${the(x.seen)}` : `showed ${pn(x.by)} a card <i>(which one wasn’t noted)</i>`)
+        : x.seen ? `showed you ${the(x.seen)}`
+        : x.kind === 'solved' ? `showed ${to(x)} ${the(x.open[0])} <i>(worked out)</i>`
+        : x.kind === 'known' ? `showed ${to(x)} one of ${list(x.keys)} <i>(has ${list(x.has, 'and')})</i>`
+        : x.kind === 'open' ? `showed ${to(x)} ${list(x.open)}`
+        : `showed ${to(x)} a card, but has none of ${list(x.keys, 'and')}`;
+      return `<li class="cl-pitem k-${x.kind}${x.id === clueFocus ? ' on' : ''}" data-entry="${esc(x.id)}"><button type="button" class="cl-pbtn" aria-pressed="${x.id === clueFocus}">` +
+        `<span class="cl-turn">T${x.n}</span><span class="cl-pwhat">${what}</span></button></li>`;
+    }).join('');
+    const yours = p ? '' : `<div class="cl-yours"><span class="cl-yk">Your cards, and who has seen them</span>${known.length ? known.map((cd) => {
+      const who = [...new Set(R.filter((x) => x.kind === 'mine' && x.seen === cd.key).map((x) => x.by))];
+      return `<span class="cl-yc"><b>${esc(cd.name)}</b> ${who.length ? who.map(pn).join(', ') : '<i>nobody yet</i>'}</span>`;
+    }).join('') : '<i class="cl-pnone">Mark your cards ✓ in your column</i>'}</div>`;
+    return `<div class="cl-pblock" data-p="${p}"><div class="cl-ph"><b>${p ? pn(p) : 'You'}</b><span>` +
+      `${showed.length ? `showed ${showed.length}` : 'nothing shown yet'}${passed.length ? ` · couldn’t ${passed.length}` : ''} · ${known.length}${pl.hand != null ? ' of ' + pl.hand : ''} cards known</span></div>` +
+      (items ? `<ul class="cl-plist">${items}</ul>` : '') +
+      (passed.length ? `<p class="cl-ppass">Couldn’t show a card on ${passed.map((x) => 'T' + x.n).join(', ')}</p>` : '') + yours + '</div>';
+  }).join('');
 }
 
 function clueMeta(n) {
@@ -910,7 +949,7 @@ function renderClue() {
   const box = $('#note-clue');
   if (!cur || typeOf(cur).id !== 'clue') { box.hidden = true; box.innerHTML = ''; hideSide(); return; }
   const c = clueOf(cur), d = deduce(c), P = c.players.length;
-  if (clueFocusNote !== cur.id) { clueFocus = null; clueOpenOnly = false; clueFocusNote = cur.id; }
+  if (clueFocusNote !== cur.id) { clueFocus = null; clueLogView = 'all'; clueFocusNote = cur.id; }
   if (side && side.note !== cur.id) hideSide();
   const R = clueRead(c, d);
   clueView = R.map((x) => ({ id: x.id, open: clueUnresolved(x) }));
@@ -918,6 +957,18 @@ function renderClue() {
   if (!F) clueFocus = null;
   const fkeys = new Set(F ? F.keys : []);
   const pn = (i) => esc((c.players[i] || {}).name || '?');
+  // who showed what, on the grid: a suggestion's turn in the boxes of whoever showed a card (only the card,
+  // once it's known which); in your column, who has seen the card you showed them
+  const tags = {}, ini = clueInitials(c);
+  const tag = (k, p, t) => { const m = tags[k] || (tags[k] = {}); (m[p] || (m[p] = [])).push(t); };
+  for (const x of R) {
+    if (x.shown == null) continue;
+    if (x.kind === 'mine') { if (x.seen) tag(x.seen, 0, { by: x.by }); continue; }
+    const got = x.seen || (x.kind === 'solved' ? x.open[0] : null);
+    if (got) tag(got, x.shown, { n: x.n, cls: 'got' });
+    else if (x.kind === 'known') for (const k of x.has) tag(k, x.shown, { n: x.n, cls: 'known' });
+    else for (const k of x.kind === 'conflict' ? x.keys : x.open) tag(k, x.shown, { n: x.n, cls: x.kind === 'conflict' ? 'bad' : 'open' });
+  }
   const answer = CLUE_CATS.map(([cat, label]) => {
     const sol = d.solution[cat];
     const left = c.cards[cat].filter((nm) => clueHolder(d, clueKey(cat, nm), P) < 0);
@@ -942,13 +993,16 @@ function renderClue() {
       const said = th.length ? `, ${th.length} note${th.length > 1 ? 's' : ''}: ${last}` : '';
       const sel = side && side.key === key && side.p === p ? ' cl-sel' : '';                         // open on the side
       const tdc = (p ? '' : 'me') + (F && F.shown === p && fkeys.has(key) ? ' cl-fshow' : '');     // who showed, outlined
+      const tg = (tags[key] || {})[p] || [], saw = p ? [] : [...new Set(tg.map((t) => t.by))];
+      const tagged = !tg.length ? '' : `<span class="cl-tags" aria-hidden="true">${p ? tg.map((t) => `<i class="${t.cls}">T${t.n}</i>`).join('') : saw.map((b) => `<i class="saw">${esc(ini[b])}</i>`).join('')}</span>`;
+      const told = !tg.length ? '' : p ? `, showed a card on ${tg.map((t) => 'T' + t.n).join(', ')}` : `, seen by ${saw.map((b) => c.players[b].name).join(', ')}`;
       if (notesMode) {
         // tap to open the box's notes on the side (its mark shows faintly behind)
-        return `<td class="${tdc} cl-ncell"><button type="button" class="cl-nbox${sel}" data-key="${esc(key)}" data-p="${p}" aria-label="Notes: ${esc(nm)}, ${esc(pl.name)}${esc(said)}">` +
-          `<span class="cl-bg ${show}" aria-hidden="true">${SYM[show] || ''}</span>${last ? `<span class="cl-note">${esc(last)}</span>` : ''}${more}</button></td>`;
+        return `<td class="${tdc} cl-ncell"><button type="button" class="cl-nbox${sel}" data-key="${esc(key)}" data-p="${p}" aria-label="Notes: ${esc(nm)}, ${esc(pl.name)}${esc(told + said)}">` +
+          `<span class="cl-bg ${show}" aria-hidden="true">${SYM[show] || ''}</span>${tagged}${last ? `<span class="cl-note">${esc(last)}</span>` : ''}${more}</button></td>`;
       }
-      return `<td class="${tdc}"><button type="button" class="cl-cell ${show} ${kind} ${th.length ? 'has-note' : ''}${sel}" data-key="${esc(key)}" data-p="${p}" aria-label="${esc(nm)}, ${esc(pl.name)}: ${SAY[show] || 'unknown'}${esc(said)}">` +
-        `<span class="cl-sym">${SYM[show] || ''}</span>${last ? `<span class="cl-note">${esc(last)}</span>` : ''}${more}</button></td>`;
+      return `<td class="${tdc}"><button type="button" class="cl-cell ${show} ${kind} ${th.length ? 'has-note' : ''}${sel}" data-key="${esc(key)}" data-p="${p}" aria-label="${esc(nm)}, ${esc(pl.name)}: ${SAY[show] || 'unknown'}${esc(told + said)}">` +
+        `${tagged}<span class="cl-sym">${SYM[show] || ''}</span>${last ? `<span class="cl-note">${esc(last)}</span>` : ''}${more}</button></td>`;
     }).join('');
     const rn = c.rowNotes[key] || [], rsel = side && side.key === key && side.p == null ? ' cl-sel' : '';
     return `<tr class="${cls}"><th>${d.solution[cat] === key ? '★ ' : ''}${esc(nm)}</th>${cells}` +
@@ -958,7 +1012,7 @@ function renderClue() {
   }).join('')).join('');
   // the suggestions: each turn, who was asked, and what it tells you now
   const nOpen = R.filter(clueUnresolved).length;
-  const log = R.filter((x) => !clueOpenOnly || clueUnresolved(x)).map((x) => {
+  const log = clueLogView === 'players' ? '' : R.filter((x) => clueLogView !== 'open' || clueUnresolved(x)).map((x) => {
     const e = x.e, res = clueResult(c, x), on = x.id === clueFocus;
     const chain = x.chain.map(([p, v]) => `<span class="cl-c ${v}">${pn(p)} ${v === 'v' ? '✓' : '✗'}</span>`).join('<span class="cl-dot"> · </span>');
     const said = `T${x.n}: ${(c.players[x.by] || {}).name || '?'} suggested ${e.who}, ${e.what}, ${e.where}. ${res}.`;
@@ -984,13 +1038,16 @@ function renderClue() {
     ${fbar}<div class="cl-wrap"><table class="cl-grid"><thead>${head}</thead><tbody>${rows}</tbody></table></div>
     <p class="cl-legend">${notesMode
       ? 'Notes: tap a box to open its notes on the side. Write a thought and tap Add, as many as you like. Each card’s Notes open the same way. Switch back to Marks to mark the boxes.'
-      : 'Tap a box: ✗ doesn’t have it · ✓ has it · ? maybe. Faint marks are worked out for you, from your marks, the cards in each hand and the suggestions. Switch to Notes to write about a box; a card’s Notes open on the side.'}</p>
+      : 'Tap a box: ✗ doesn’t have it · ✓ has it · ? maybe. Faint marks are worked out for you, from your marks, the cards in each hand and the suggestions. Switch to Notes to write about a box; a card’s Notes open on the side.'}
+      ${R.some((x) => x.shown != null) ? ' <b>T2</b> in a box: that player showed a card on T2, maybe this one (green: it was). Letters in your column: who has seen your card.' : ''}</p>
     <div class="cl-log"><div class="cl-log-head"><div class="ai-title"><b>Suggestions</b><span class="ai-count">${R.length || ''}</span></div>
-      ${R.length ? `<span class="cl-logview" role="group" aria-label="Which suggestions"><button type="button" data-logview="all" aria-pressed="${!clueOpenOnly}">All</button>` +
-        `<button type="button" data-logview="open" aria-pressed="${clueOpenOnly}">Unresolved${nOpen ? ` <span class="cl-n">${nOpen}</span>` : ''}</button></span>` : ''}
+      ${R.length ? `<span class="cl-logview" role="group" aria-label="Which suggestions"><button type="button" data-logview="all" aria-pressed="${clueLogView === 'all'}">All</button>` +
+        `<button type="button" data-logview="open" aria-pressed="${clueLogView === 'open'}">Unresolved${nOpen ? ` <span class="cl-n">${nOpen}</span>` : ''}</button>` +
+        `<button type="button" data-logview="players" aria-pressed="${clueLogView === 'players'}">By player</button></span>` : ''}
       <button type="button" class="cl-log-btn2">＋ Log</button></div>
-      ${log ? `<ol class="cl-entries">${log}</ol>` : `<p class="ai-none">${R.length ? 'Nothing unresolved: every suggestion is worked out.' : 'None logged yet. After each suggestion, tap ＋ Log.'}</p>`}
-      ${R.length ? '<p class="cl-legend">Tap one to see it on the grid. Unresolved: someone showed a card, and which one isn’t known yet.</p>' : ''}</div>`;
+      ${clueLogView === 'players' && R.length ? `<div class="cl-players-view">${cluePlayersHTML(c, d, R)}</div>`
+        : log ? `<ol class="cl-entries">${log}</ol>` : `<p class="ai-none">${R.length ? 'Nothing unresolved: every suggestion is worked out.' : 'None logged yet. After each suggestion, tap ＋ Log.'}</p>`}
+      ${R.length ? `<p class="cl-legend">${clueLogView === 'players' ? 'Tap one to see it on the grid.' : 'Tap one to see it on the grid. Unresolved: someone showed a card, and which one isn’t known yet.'}</p>` : ''}</div>`;
   box.hidden = false;
   renderSide();
 }
@@ -1089,50 +1146,93 @@ async function logSuggestion(id = null) {
   if (id && !old) return;
   const last = c.log[c.log.length - 1];
   const by0 = old ? old.by : last ? ((+last.by || 0) + 1) % P : 0;      // the next player, going round
-  const shown0 = old && old.shown != null ? String(old.shown) : 'none', seen0 = (old && old.card) || '';
+  const known = deduce(c).K, name = (p) => (c.players[p] || {}).name || '?';
+  // the answers, going round: ans[player] is 'x' (couldn't show a card) or 'v' (showed one). Nothing is assumed.
+  let ans = {};
+  if (old && old.shown == null) c.players.forEach((_, p) => { if (p !== old.by) ans[p] = 'x'; });
+  else if (old) ans[old.shown] = 'v';
+  let seenSel = (old && old.card) || '', seenTouched = !!old;
   const chips = (name, items, sel) => items.map(([v, label]) => `<label class="type-chip"><input type="radio" name="${name}" value="${esc(v)}" ${String(v) === String(sel) ? 'checked' : ''}><span>${esc(label)}</span></label>`).join('');
   const r = await dialog({
     title: old ? `Edit suggestion T${at + 1}` : 'Log a suggestion',
     cls: 'dlg-wide info-dlg clue-dlg',
     body: `<div class="lbl">Who made it?</div><div class="type-chips">${chips('by', c.players.map((p, i) => [i, p.name]), by0)}</div>
       ${CLUE_CATS.map(([cat, label]) => `<div class="lbl">${label}</div><div class="type-chips">${chips(cat, c.cards[cat].map((x) => [x, x]), old ? old[cat] : '')}</div>`).join('')}
-      <div class="lbl">Who showed a card? <span class="opt">asked in turn, going round</span></div>
-      <div class="type-chips cl-shown"></div>
-      <div class="cl-seen-sec" hidden><div class="lbl">Which card did you see?</div><div class="type-chips cl-seen"></div></div>
-      <p class="field-err" data-err="pick" hidden>Pick who, what and where.</p>`,
+      <div class="lbl">Asked in turn, going round <span class="opt">tap ✓ by who showed a card</span></div>
+      <div class="cl-asked"></div>
+      <button type="button" class="cl-nobody" aria-pressed="false">Nobody could show a card</button>
+      <div class="cl-seen-sec" hidden><div class="lbl cl-seen-lbl"></div><div class="type-chips cl-seen"></div></div>
+      <p class="field-err" data-err="pick" hidden>Pick who, what and where.</p>
+      <p class="field-err" data-err="shown" hidden>Who showed a card? Tap ✓ by their name, or Nobody could.</p>`,
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: old ? 'Save' : 'Log it', value: 'ok', primary: true }],
     onOpen: (d) => {
       const form = d.querySelector('form');
       const val = (n) => (form.querySelector(`input[name="${n}"]:checked`) || {}).value;
-      let first = true;                  // the first time, what was logged (when editing)
-      const draw = () => {
-        const by = +val('by'), order = Array.from({ length: P - 1 }, (_, i) => (by + 1 + i) % P);
-        const was = first ? shown0 : val('shown');
-        d.querySelector('.cl-shown').innerHTML = chips('shown', [['none', 'Nobody could'], ...order.map((p) => [p, c.players[p].name])],
-          was && (was === 'none' || order.includes(+was)) ? was : 'none');
-        const mine = by === 0 && val('shown') !== 'none';
-        d.querySelector('.cl-seen-sec').hidden = !mine;
-        if (mine) {
-          const picks = CLUE_CATS.map(([cat]) => val(cat)).filter(Boolean), seen = first ? seen0 : val('seen');
-          d.querySelector('.cl-seen').innerHTML = chips('seen', [['', 'Not sure'], ...picks.map((x) => [x, x])], picks.includes(seen) ? seen : '');
-        }
-        first = false;
+      const orderOf = () => { const by = +val('by'); return Array.from({ length: P - 1 }, (_, i) => (by + 1 + i) % P); };
+      // each player in turn: ✗ couldn't, ✓ showed; before whoever showed, they couldn't; after, nobody was asked
+      const drawAsked = () => {
+        const order = orderOf(), vAt = order.findIndex((q) => ans[q] === 'v'), nobody = vAt < 0 && order.every((q) => ans[q] === 'x');
+        d.querySelector('.cl-asked').innerHTML = order.map((p, i) => {
+          const st = vAt >= 0 ? (i < vAt ? 'x' : i === vAt ? 'v' : '-') : ans[p] === 'x' ? 'x' : '';
+          return `<div class="cl-arow${st === '-' ? ' skip' : ''}${st === 'v' ? ' showed' : ''}" data-p="${p}"><span class="cl-an">${esc(name(p))}${p === 0 ? ' <i>(you)</i>' : ''}</span>` +
+            (st === '-' ? '<span class="cl-askip">not asked</span>'
+              : `<span class="cl-aseg" role="group" aria-label="${esc(name(p))}"><button type="button" data-ans="x" aria-pressed="${st === 'x'}">✗ No card</button>` +
+                `<button type="button" data-ans="v" aria-pressed="${st === 'v'}">✓ Showed</button></span>`) + '</div>';
+        }).join('');
+        d.querySelector('.cl-nobody').setAttribute('aria-pressed', String(nobody));
+        if (vAt >= 0 || nobody) d.querySelector('[data-err="shown"]').hidden = true;
       };
-      form.addEventListener('change', (e) => { if (e.target.name !== 'seen') draw(); });
+      // the card: the one you saw (you asked), or the one you showed (you were asked)
+      const drawSeen = () => {
+        const by = +val('by'), order = orderOf(), sv = order.find((q) => ans[q] === 'v'), shower = sv === undefined ? null : sv;
+        const picks = CLUE_CATS.map(([cat]) => [cat, val(cat)]).filter(([, v]) => v);
+        const iAsked = by === 0 && shower != null, iShowed = shower === 0, sec = d.querySelector('.cl-seen-sec');
+        sec.hidden = !(iAsked || iShowed) || !picks.length;
+        if (sec.hidden) return;
+        d.querySelector('.cl-seen-lbl').textContent = iAsked ? `Which card did ${name(shower)} show you?` : `Which card did you show ${name(by)}?`;
+        // only your cards can be shown; one they've seen from you before gives nothing away
+        const opts = picks.map(([cat, nm]) => {
+          const k = clueKey(cat, nm), kn = known[k] || {};
+          return { nm, mine: iShowed && kn[0] === 'v', off: iShowed && kn[0] === 'x',
+            before: iShowed && c.log.some((e) => e !== old && e.shown === 0 && e.by === by && e.card === nm) };
+        });
+        if (!opts.some((o) => o.nm === seenSel && !o.off)) seenSel = '';
+        if (iShowed && !seenTouched && !seenSel) { const mine = opts.filter((o) => o.mine); if (mine.length === 1) seenSel = mine[0].nm; }
+        d.querySelector('.cl-seen').innerHTML = [{ nm: '', label: 'Not sure' }, ...opts.map((o) => ({ ...o, label: o.nm + (o.before ? ` · ${name(by)} has seen it` : '') }))]
+          .map((o) => `<label class="type-chip"><input type="radio" name="seen" value="${esc(o.nm)}" ${o.nm === seenSel ? 'checked' : ''} ${o.off ? 'disabled' : ''}><span>${esc(o.label)}</span></label>`).join('');
+      };
+      d.querySelector('.cl-asked').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-ans]');
+        if (!b) return;
+        const p = +b.closest('[data-p]').dataset.p, order = orderOf(), i = order.indexOf(p);
+        if (b.dataset.ans === 'v') { ans = {}; order.forEach((q, j) => { if (j < i) ans[q] = 'x'; }); ans[p] = 'v'; }
+        else order.forEach((q, j) => { if (j <= i) ans[q] = 'x'; });      // couldn't: nor could anyone asked before
+        drawAsked();
+        drawSeen();
+      });
+      d.querySelector('.cl-nobody').addEventListener('click', () => { ans = {}; for (const q of orderOf()) ans[q] = 'x'; drawAsked(); drawSeen(); });
+      form.addEventListener('change', (e) => {
+        if (e.target.name === 'seen') { seenSel = e.target.value; seenTouched = true; return; }
+        drawAsked();
+        drawSeen();
+      });
       form.addEventListener('submit', (e) => {
         if (!e.submitter || e.submitter.value !== 'ok') return;
-        const ok = CLUE_CATS.every(([cat]) => val(cat));
-        d.querySelector('[data-err="pick"]').hidden = ok;
-        if (!ok) e.preventDefault();
+        const order = orderOf(), okCards = CLUE_CATS.every(([cat]) => val(cat));
+        const okShown = order.some((q) => ans[q] === 'v') || order.every((q) => ans[q] === 'x');
+        d.querySelector('[data-err="pick"]').hidden = okCards;
+        d.querySelector('[data-err="shown"]').hidden = okShown;
+        if (!okCards || !okShown) e.preventDefault();
       });
-      draw();
+      drawAsked();
+      drawSeen();
     },
   });
   if (r.value !== 'ok') return;
   const val = (n) => (r.form.querySelector(`input[name="${n}"]:checked`) || {}).value;
-  const by = +val('by'), shown = val('shown');
-  const entry = { id: (old && old.id) || uid('s'), by, who: val('who'), what: val('what'), where: val('where'), shown: shown == null || shown === 'none' ? null : +shown, card: '' };
-  if (by === 0 && entry.shown != null) entry.card = val('seen') || '';
+  const by = +val('by'), sv = Array.from({ length: P - 1 }, (_, i) => (by + 1 + i) % P).find((q) => ans[q] === 'v');
+  const entry = { id: (old && old.id) || uid('s'), by, who: val('who'), what: val('what'), where: val('where'), shown: sv === undefined ? null : sv, card: '' };
+  if ((by === 0 && entry.shown != null) || entry.shown === 0) entry.card = val('seen') || '';
   pushUndo();
   cur.clue = clueOf(cur);
   const log = cur.clue.log, i = old ? log.findIndex((x, j) => String(x.id || 'i' + j) === id) : -1;
@@ -1160,13 +1260,13 @@ async function newClueGame() {
 const clueEl = $('#note-clue');
 let clueMode = 'marks';          // what tapping a box does: mark it, or write a note in it
 let clueFocus = null, clueFocusNote = null;   // the suggestion lit up on the grid (its id), and in which note
-let clueOpenOnly = false;        // the log lists only the unresolved suggestions
+let clueLogView = 'all';         // the log: all the suggestions, the unresolved ones, or by player
 let clueView = [];               // the suggestions as last drawn: [{ id, open }]
 /** The suggestion before (-1) or after (1) the one on the grid, in the log as it's filtered; or null. */
 function clueStep(dir) {
   const i = clueView.findIndex((x) => x.id === clueFocus);
   if (i < 0) return null;
-  for (let j = i + dir; j >= 0 && j < clueView.length; j += dir) if (!clueOpenOnly || clueView[j].open) return clueView[j].id;
+  for (let j = i + dir; j >= 0 && j < clueView.length; j += dir) if (clueLogView !== 'open' || clueView[j].open) return clueView[j].id;
   return null;
 }
 /** Bring the lit-up rows into view under the banner: all three, centred, when they fit. */
@@ -1481,7 +1581,7 @@ clueEl.addEventListener('click', (e) => {
   if (e.target.closest('.cl-setup')) return clueSetup(false);
   if (e.target.closest('.cl-new')) return newClueGame();
   const lv = e.target.closest('[data-logview]');
-  if (lv) { clueOpenOnly = lv.dataset.logview === 'open'; renderClue(); return; }
+  if (lv) { clueLogView = lv.dataset.logview; renderClue(); return; }
   const ed = e.target.closest('[data-edit]');
   if (ed) return logSuggestion(ed.dataset.edit);
   if (e.target.closest('[data-unfocus]')) { clueFocus = null; renderClue(); return; }
@@ -1491,7 +1591,7 @@ clueEl.addEventListener('click', (e) => {
     if (id) { clueFocus = id; renderClue(); clueShowFocus(); }
     return;
   }
-  const ent = e.target.closest('.cl-ent-main');
+  const ent = e.target.closest('.cl-ent-main, .cl-pbtn');
   if (ent) {              // tap a suggestion: light it up on the grid (tap again to put it away)
     const id = ent.closest('[data-entry]').dataset.entry;
     clueFocus = clueFocus === id ? null : id;
