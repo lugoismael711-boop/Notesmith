@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.10.0';
+export const VERSION = '1.11.0';
 
 // ---------- state ----------
 
@@ -167,6 +167,7 @@ export const TYPES = [
   { id: 'standup', label: 'Daily stand-up' },
   { id: 'site', label: 'Site visit notes' },
   { id: 'note', label: 'Note' },
+  { id: 'clue', label: 'Clue tracker', game: true },
 ];
 const CUSTOM = 'custom:';                 // a type you added: 'custom:Punch list'
 function savedTypes() {
@@ -385,7 +386,7 @@ function searchText(n) {
 
 // ---------- saving and undo ----------
 
-function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, meeting: cur.meeting, style: cur.style, blocks: cur.blocks }); }
+function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, meeting: cur.meeting, clue: cur.clue, style: cur.style, blocks: cur.blocks }); }
 
 /** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
 function pushUndo(coalesce = false) {
@@ -404,6 +405,7 @@ function restore(snap) {
   cur.type = s.type;
   cur.project = s.project || '';
   cur.meeting = s.meeting;
+  cur.clue = s.clue;
   if (s.created) cur.created = s.created;
   cur.style = s.style;
   cur.blocks = s.blocks;
@@ -503,7 +505,7 @@ function renderList() {
       <span class="ni-text"><span class="ni-top">${typePill(n)}</span>
       <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(agedColor(st.color, 'ink'))}">${esc(noteTitle(n))}</b>
       ${n.project ? `<span class="ni-project">${esc(n.project)}</span>` : ''}
-      <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}${attendeeCount(n)}</span>
+      <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}${attendeeCount(n)}${clueMeta(n)}</span>
       <span class="ni-snip">${esc(snippet(n))}</span></span>
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
     </button></li>`;
@@ -543,9 +545,12 @@ $('#new-scratch').addEventListener('click', () => createNote('scratch'));
 $('#new-note').addEventListener('click', async (e) => {
   const v = await menu(e.currentTarget, [
     { note: 'New document' },
-    ...allTypes().map((t) => ({ label: t.label, value: 't:' + t.id })),
+    ...allTypes().filter((t) => !t.game).map((t) => ({ label: t.label, value: 't:' + t.id })),
     '-',
     { label: '＋ New type…', value: 'add' },
+    '-',
+    { note: 'Games' },
+    ...allTypes().filter((t) => t.game).map((t) => ({ label: '🔎 ' + t.label, value: 't:' + t.id })),
   ]);
   if (!v) return;
   if (v === 'add') { const id = await askTypeName(); if (id) newDocument(id); }
@@ -579,6 +584,7 @@ function renderInfo() {
   pr.hidden = !cur.project;
   $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
   renderMeeting();
+  renderClue();
 }
 
 /** Meeting minutes: attendees and details in a box at the top of the page (tap it to edit them). */
@@ -703,6 +709,347 @@ actionsEl.addEventListener('click', async (e) => {
 });
 $('#note-meeting').addEventListener('click', () => editInfo('meeting'));
 
+// ---------- Clue tracker ----------
+// A detective's notepad for the board game: who holds which card, worked out as far as your marks, the
+// number of cards in each hand and the suggestions allow. Players are in seating order, you first.
+
+const CLUE_ROOMS = ['Kitchen', 'Ballroom', 'Conservatory', 'Dining Room', 'Billiard Room', 'Library', 'Lounge', 'Hall', 'Study'];
+const CLUE_SETS = {
+  classic: { label: 'Classic', who: ['Miss Scarlet', 'Colonel Mustard', 'Mrs. White', 'Mr. Green', 'Mrs. Peacock', 'Professor Plum'],
+    what: ['Candlestick', 'Knife', 'Lead Pipe', 'Revolver', 'Rope', 'Wrench'], where: CLUE_ROOMS },
+  modern: { label: 'Since 2016', who: ['Miss Scarlet', 'Colonel Mustard', 'Dr. Orchid', 'Mr. Green', 'Mrs. Peacock', 'Professor Plum'],
+    what: ['Candlestick', 'Dagger', 'Lead Pipe', 'Revolver', 'Rope', 'Wrench'], where: CLUE_ROOMS },
+  uk: { label: 'Cluedo (UK)', who: ['Miss Scarlett', 'Colonel Mustard', 'Mrs White', 'Reverend Green', 'Mrs Peacock', 'Professor Plum'],
+    what: ['Candlestick', 'Dagger', 'Lead Piping', 'Revolver', 'Rope', 'Spanner'], where: CLUE_ROOMS },
+};
+const CLUE_CATS = [['who', 'Who', 'Suspects'], ['what', 'What', 'Weapons'], ['where', 'Where', 'Rooms']];
+const clueKey = (cat, name) => `${cat}:${name}`;
+const handOf = (v) => (v === null || v === undefined || String(v).trim() === '' || !Number.isFinite(+v) ? null : Math.max(0, Math.round(+v)));
+/** Cards in each hand when they deal out evenly; null when some players get one more (you set those). */
+function clueDefaultHand(cards, players) {
+  const total = cards.who.length + cards.what.length + cards.where.length - 3;
+  return players > 0 && total % players === 0 ? total / players : null;
+}
+/** A note's Clue game, tidied: { set, cards: { who, what, where }, players: [{ name, hand }], marks, log }. */
+function clueOf(n) {
+  const c = (n && n.clue) || {};
+  const set = CLUE_SETS[c.set] ? c.set : c.cards ? 'custom' : 'classic';
+  const base = CLUE_SETS[set] || CLUE_SETS.classic;
+  const list = (k) => [...new Set((c.cards && Array.isArray(c.cards[k]) && c.cards[k].length ? c.cards[k] : base[k]).map((s) => String(s).trim()).filter(Boolean))];
+  const cards = { who: list('who'), what: list('what'), where: list('where') };
+  const raw = Array.isArray(c.players) && c.players.length >= 2 ? c.players.slice(0, 6) : [{ name: 'Me' }, { name: 'Player 2' }, { name: 'Player 3' }];
+  const dh = clueDefaultHand(cards, raw.length);
+  const players = raw.map((p, i) => ({ name: String((p && p.name) || (i ? `Player ${i + 1}` : 'Me')), hand: p && 'hand' in p ? handOf(p.hand) : dh }));
+  return { set, cards, players, marks: c.marks && typeof c.marks === 'object' ? c.marks : {},
+    log: Array.isArray(c.log) ? c.log.filter((e) => e && typeof e === 'object') : [] };
+}
+
+/**
+ * What the marks prove. K[card][player] is 'v' (has it) or 'x' (doesn't); solution[cat] is the card in
+ * the envelope once it's certain; conflicts are cards whose marks can't all be true.
+ */
+function deduce(c) {
+  const P = c.players.length;
+  const cards = CLUE_CATS.flatMap(([cat]) => c.cards[cat].map((name) => ({ key: clueKey(cat, name), cat, name })));
+  const K = {}, conflicts = new Set(), solution = {}, constraints = [];
+  const set = (key, p, v) => {
+    const now = K[key][p];
+    if (now === v) return false;
+    if (now) { conflicts.add(key); return false; }
+    K[key][p] = v;
+    return true;
+  };
+  for (const cd of cards) {
+    K[cd.key] = {};
+    const m = c.marks[cd.key] || {};
+    for (let p = 0; p < P; p++) if (m[p] === 'v' || m[p] === 'x') set(cd.key, p, m[p]);
+  }
+  // the suggestions: who passed has none of the three; who showed has one of them (or the one you saw)
+  for (const e of c.log) {
+    const keys = [clueKey('who', e.who), clueKey('what', e.what), clueKey('where', e.where)].filter((k) => K[k]);
+    for (let i = 1; i < P; i++) {
+      const p = (e.by + i) % P;
+      if (p === e.shown) break;
+      for (const k of keys) set(k, p, 'x');
+    }
+    if (e.shown != null && e.shown < P) {
+      const seen = e.card && keys.find((k) => k.slice(k.indexOf(':') + 1) === e.card);
+      if (seen) set(seen, e.shown, 'v');
+      else if (keys.length) constraints.push({ p: e.shown, keys });
+    }
+  }
+  const players = [...Array(P).keys()];
+  for (let changed = true, guard = 0; changed && guard < 60; guard++) {
+    changed = false;
+    // a card someone has: nobody else has it
+    for (const cd of cards) {
+      const h = players.find((p) => K[cd.key][p] === 'v');
+      if (h !== undefined) for (const p of players) if (p !== h) changed = set(cd.key, p, 'x') || changed;
+    }
+    // showed one of three: when two are ruled out, it's the third
+    for (const con of constraints) {
+      if (con.keys.some((k) => K[k][con.p] === 'v')) continue;
+      const open = con.keys.filter((k) => K[k][con.p] !== 'x');
+      if (open.length === 1) changed = set(open[0], con.p, 'v') || changed;
+      else if (!open.length) for (const k of con.keys) conflicts.add(k);
+    }
+    // cards in hand: all known, the rest are not theirs; just enough left, they're all theirs
+    for (const p of players) {
+      const hand = c.players[p].hand;
+      if (hand == null) continue;
+      const has = cards.filter((cd) => K[cd.key][p] === 'v').length;
+      const open = cards.filter((cd) => !K[cd.key][p]);
+      if (has > hand) { for (const cd of cards) if (K[cd.key][p] === 'v') conflicts.add(cd.key); continue; }
+      if (has === hand) for (const cd of open) changed = set(cd.key, p, 'x') || changed;
+      else if (has + open.length === hand) for (const cd of open) changed = set(cd.key, p, 'v') || changed;
+    }
+    // the envelope: a card nobody has, or the only one of its kind nobody is known to have
+    for (const [cat] of CLUE_CATS) {
+      const cs = cards.filter((cd) => cd.cat === cat);
+      const held = (cd) => players.some((p) => K[cd.key][p] === 'v');
+      let sol = cs.find((cd) => players.every((p) => K[cd.key][p] === 'x'));
+      if (!sol) { const free = cs.filter((cd) => !held(cd)); if (free.length === 1) sol = free[0]; }
+      if (!sol) continue;
+      if (solution[cat] && solution[cat] !== sol.key) conflicts.add(sol.key);
+      solution[cat] = sol.key;
+      for (const p of players) changed = set(sol.key, p, 'x') || changed;
+      for (const cd of cs) {
+        if (cd === sol || held(cd)) continue;
+        const open = players.filter((p) => K[cd.key][p] !== 'x');      // someone has it: if only one player could, they do
+        if (open.length === 1) changed = set(cd.key, open[0], 'v') || changed;
+        else if (!open.length) conflicts.add(cd.key);
+      }
+    }
+  }
+  return { K, solution, conflicts, cards };
+}
+const clueHolder = (d, key, P) => { for (let p = 0; p < P; p++) if (d.K[key][p] === 'v') return p; return -1; };
+const clueName = (key) => key.slice(key.indexOf(':') + 1);
+
+function clueMeta(n) {
+  if (typeOf(n).id !== 'clue') return '';
+  const s = deduce(clueOf(n)).solution, k = CLUE_CATS.filter(([cat]) => s[cat]).length;
+  return k === 3 ? ' · Solved!' : ` · ${k} of 3 found`;
+}
+function clueSummary(n) {
+  const c = clueOf(n), d = deduce(c), pn = (i) => (c.players[i] || {}).name || '?';
+  return {
+    answer: CLUE_CATS.map(([cat, label]) => `${label}: ${d.solution[cat] ? clueName(d.solution[cat]) : '?'}`),
+    log: c.log.map((e, i) => `${i + 1}. ${pn(e.by)}: ${e.who} · ${e.what} · ${e.where} → ${e.shown == null ? 'nobody could show a card' : `${pn(e.shown)} showed ${e.card || 'a card'}`}`),
+  };
+}
+
+function renderClue() {
+  const box = $('#note-clue');
+  if (!cur || typeOf(cur).id !== 'clue') { box.hidden = true; box.innerHTML = ''; return; }
+  const c = clueOf(cur), d = deduce(c), P = c.players.length;
+  const answer = CLUE_CATS.map(([cat, label]) => {
+    const sol = d.solution[cat];
+    const left = c.cards[cat].filter((nm) => clueHolder(d, clueKey(cat, nm), P) < 0);
+    return `<div class="cl-ans ${sol ? 'found' : ''}"><span class="cl-ans-k">${label}</span>` +
+      (sol ? `<b>${esc(clueName(sol))}</b>` : `<b>${left.length} left</b>${left.length && left.length <= 4 ? `<i>${left.map(esc).join(' · ')}</i>` : ''}`) + '</div>';
+  }).join('');
+  const head = `<tr><th></th>${c.players.map((p, i) => {
+    const known = d.cards.filter((cd) => d.K[cd.key][i] === 'v').length;
+    return `<th class="${i ? '' : 'me'}">${esc(p.name)}<small>${known}${p.hand != null ? '/' + p.hand : ''}</small></th>`;
+  }).join('')}</tr>`;
+  const SYM = { v: '✓', x: '✗', q: '?' }, SAY = { v: 'has it', x: "doesn't have it", q: 'maybe' };
+  const rows = CLUE_CATS.map(([cat, , plural]) => `<tr class="cl-cat"><th colspan="${P + 1}">${plural}</th></tr>` + c.cards[cat].map((nm) => {
+    const key = clueKey(cat, nm), m = c.marks[key] || {};
+    const cls = d.conflicts.has(key) ? 'cl-conflict' : d.solution[cat] === key ? 'cl-sol' : clueHolder(d, key, P) >= 0 ? 'cl-held' : '';
+    const cells = c.players.map((pl, p) => {
+      const user = m[p] || '', auto = d.K[key][p] || '';
+      const show = user === 'v' || user === 'x' ? user : auto || user;
+      const kind = show && show === user ? 'mine' : show ? 'auto' : '';
+      return `<td class="${p ? '' : 'me'}"><button type="button" class="cl-cell ${show} ${kind}" data-key="${esc(key)}" data-p="${p}" aria-label="${esc(nm)}, ${esc(pl.name)}: ${SAY[show] || 'unknown'}">${SYM[show] || ''}</button></td>`;
+    }).join('');
+    return `<tr class="${cls}"><th>${d.solution[cat] === key ? '★ ' : ''}${esc(nm)}</th>${cells}</tr>`;
+  }).join('')).join('');
+  const pn = (i) => esc((c.players[i] || {}).name || '?');
+  const log = c.log.map((e, i) => `<li><span>${pn(e.by)}: ${esc(e.who)} · ${esc(e.what)} · ${esc(e.where)} → ${e.shown == null ? 'nobody could show a card' : `${pn(e.shown)} showed ${e.card ? esc(e.card) : 'a card'}`}</span>` +
+    `<button type="button" class="chip-x" data-unlog="${esc(e.id || 'i' + i)}" aria-label="Delete suggestion ${i + 1}">×</button></li>`).join('');
+  box.innerHTML = `<div class="cl-bar"><b>Detective notes</b>
+      <button type="button" class="cl-log-btn">＋ Log a suggestion</button>
+      <button type="button" class="cl-setup">Players &amp; cards</button>
+      <button type="button" class="cl-new">New game</button></div>
+    <div class="cl-answer">${answer}</div>
+    ${d.conflicts.size ? '<p class="cl-warn">Some marks can’t all be true (the red rows). Check them, or undo the last change.</p>' : ''}
+    <div class="cl-wrap"><table class="cl-grid"><thead>${head}</thead><tbody>${rows}</tbody></table></div>
+    <p class="cl-legend">Tap a box: ✗ doesn’t have it · ✓ has it · ? maybe. Faint marks are worked out for you, from your marks, the cards in each hand and the suggestions.</p>
+    <div class="cl-log"><div class="ai-title"><b>Suggestions</b><span class="ai-count">${c.log.length || ''}</span></div>${log ? `<ol>${log}</ol>` : '<p class="ai-none">None logged yet.</p>'}</div>`;
+  box.hidden = false;
+}
+
+/** Players (seating order, cards in hand) and the cards of the edition you play. */
+async function clueSetup(isNew) {
+  if (!cur) return;
+  const c = clueOf(cur);
+  const names = c.players.map((p) => p.name), hands = c.players.map((p) => (p.hand == null ? '' : String(p.hand)));
+  let count = names.length;
+  const rows = () => Array.from({ length: count }, (_, i) => `<div class="cl-prow"><span class="cl-pnum">${i + 1}</span>
+      <input name="pname${i}" class="info-input" value="${esc(names[i] || (i ? `Player ${i + 1}` : 'Me'))}" placeholder="${i ? `Player ${i + 1}` : 'You'}" autocomplete="off" inputmode="text" aria-label="Player ${i + 1}">
+      <input name="phand${i}" class="info-input cl-hand" type="number" min="0" max="30" inputmode="numeric" value="${esc(hands[i] ?? '')}" placeholder="cards" aria-label="Cards in player ${i + 1}'s hand"></div>`).join('');
+  const r = await dialog({
+    title: isNew ? 'New Clue game' : 'Players and cards',
+    cls: 'dlg-wide info-dlg clue-dlg',
+    body: `<div class="lbl">Players, in seating order: you first, then going round the table</div>
+      <div class="cl-seg cl-count" role="group" aria-label="Number of players">${[2, 3, 4, 5, 6].map((k) => `<button type="button" data-count="${k}" aria-pressed="${k === count}">${k} players</button>`).join('')}</div>
+      <div class="cl-players">${rows()}</div>
+      <p class="cl-hint">Cards in hand: count yours; for the others, see how the cards were dealt. Leave it empty if you’re not sure.</p>
+      <div class="lbl">Cards</div>
+      <div class="cl-seg cl-sets">${Object.entries(CLUE_SETS).map(([k, s]) => `<button type="button" data-set="${k}" aria-pressed="${k === c.set}">${esc(s.label)}</button>`).join('')}<button type="button" data-set="custom" aria-pressed="${c.set === 'custom'}">Your own</button></div>
+      <div class="cl-lists">${CLUE_CATS.map(([cat, , plural]) => `<label><span class="lbl">${plural}, one per line</span><textarea name="${cat}" class="info-input cl-list" rows="9" inputmode="text">${esc(c.cards[cat].join('\n'))}</textarea></label>`).join('')}</div>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: isNew ? 'Start' : 'Save', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const form = d.querySelector('form'), el = (n) => form.elements.namedItem(n);
+      const lists = () => Object.fromEntries(CLUE_CATS.map(([cat]) => [cat, el(cat).value.split('\n').map((s) => s.trim()).filter(Boolean)]));
+      d.querySelector('.cl-count').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-count]');
+        if (!b) return;
+        for (let i = 0; i < count; i++) names[i] = el('pname' + i).value;
+        count = +b.dataset.count;
+        const dh = clueDefaultHand(lists(), count);
+        for (let i = 0; i < count; i++) hands[i] = dh == null ? '' : String(dh);
+        d.querySelector('.cl-players').innerHTML = rows();
+        for (const x of d.querySelectorAll('[data-count]')) x.setAttribute('aria-pressed', String(x === b));
+      });
+      d.querySelector('.cl-sets').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-set]');
+        if (!b) return;
+        const s = CLUE_SETS[b.dataset.set];
+        if (s) for (const [cat] of CLUE_CATS) el(cat).value = s[cat].join('\n');
+        for (const x of d.querySelectorAll('[data-set]')) x.setAttribute('aria-pressed', String(x === b));
+      });
+      for (const [cat] of CLUE_CATS) {
+        el(cat).addEventListener('input', () => { for (const x of d.querySelectorAll('[data-set]')) x.setAttribute('aria-pressed', String(x.dataset.set === 'custom')); });
+      }
+    },
+  });
+  if (r.value !== 'ok') return;
+  const f = r.form.elements;
+  const players = Array.from({ length: count }, (_, i) => ({
+    name: f.namedItem('pname' + i).value.replace(/\s+/g, ' ').trim() || (i ? `Player ${i + 1}` : 'Me'),
+    hand: handOf(f.namedItem('phand' + i).value),
+  }));
+  const cards = Object.fromEntries(CLUE_CATS.map(([cat]) => {
+    const l = [...new Set(f.namedItem(cat).value.split('\n').map((s) => s.trim()).filter(Boolean))];
+    return [cat, l.length ? l : c.cards[cat]];
+  }));
+  const pressed = r.form.querySelector('[data-set][aria-pressed="true"]');
+  const set = pressed ? pressed.dataset.set : 'custom';
+  // keep the marks and suggestions that still fit
+  const keys = new Set(CLUE_CATS.flatMap(([cat]) => cards[cat].map((nm) => clueKey(cat, nm))));
+  const marks = {};
+  for (const [k, m] of Object.entries(c.marks)) {
+    if (!keys.has(k) || !m) continue;
+    const mm = {};
+    for (const [p, v] of Object.entries(m)) if (+p < count) mm[p] = v;
+    marks[k] = mm;
+  }
+  const log = c.log.filter((e) => e.by < count && (e.shown == null || e.shown < count) &&
+    keys.has(clueKey('who', e.who)) && keys.has(clueKey('what', e.what)) && keys.has(clueKey('where', e.where)));
+  pushUndo();
+  cur.clue = { set, cards, players, marks, log };
+  save();
+  renderClue();
+  renderList();
+}
+
+/** Log a suggestion: who made it, the three cards, and who showed one (the first who could, going round). */
+async function logSuggestion() {
+  if (!cur) return;
+  const c = clueOf(cur), P = c.players.length;
+  const chips = (name, items, sel) => items.map(([v, label]) => `<label class="type-chip"><input type="radio" name="${name}" value="${esc(v)}" ${String(v) === String(sel) ? 'checked' : ''}><span>${esc(label)}</span></label>`).join('');
+  const r = await dialog({
+    title: 'Log a suggestion',
+    cls: 'dlg-wide info-dlg clue-dlg',
+    body: `<div class="lbl">Who made it?</div><div class="type-chips">${chips('by', c.players.map((p, i) => [i, p.name]), 0)}</div>
+      ${CLUE_CATS.map(([cat, label]) => `<div class="lbl">${label}</div><div class="type-chips">${chips(cat, c.cards[cat].map((x) => [x, x]), '')}</div>`).join('')}
+      <div class="lbl">Who showed a card? <span class="opt">asked in turn, going round</span></div>
+      <div class="type-chips cl-shown"></div>
+      <div class="cl-seen-sec" hidden><div class="lbl">Which card did you see?</div><div class="type-chips cl-seen"></div></div>
+      <p class="field-err" data-err="pick" hidden>Pick who, what and where.</p>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Log it', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const form = d.querySelector('form');
+      const val = (n) => (form.querySelector(`input[name="${n}"]:checked`) || {}).value;
+      const draw = () => {
+        const by = +val('by'), order = Array.from({ length: P - 1 }, (_, i) => (by + 1 + i) % P);
+        const was = val('shown');
+        d.querySelector('.cl-shown').innerHTML = chips('shown', [['none', 'Nobody could'], ...order.map((p) => [p, c.players[p].name])],
+          was && (was === 'none' || order.includes(+was)) ? was : 'none');
+        const mine = by === 0 && val('shown') !== 'none';
+        d.querySelector('.cl-seen-sec').hidden = !mine;
+        if (mine) {
+          const picks = CLUE_CATS.map(([cat]) => val(cat)).filter(Boolean), seen = val('seen');
+          d.querySelector('.cl-seen').innerHTML = chips('seen', [['', 'Not sure'], ...picks.map((x) => [x, x])], picks.includes(seen) ? seen : '');
+        }
+      };
+      form.addEventListener('change', (e) => { if (e.target.name !== 'seen') draw(); });
+      form.addEventListener('submit', (e) => {
+        if (!e.submitter || e.submitter.value !== 'ok') return;
+        const ok = CLUE_CATS.every(([cat]) => val(cat));
+        d.querySelector('[data-err="pick"]').hidden = ok;
+        if (!ok) e.preventDefault();
+      });
+      draw();
+    },
+  });
+  if (r.value !== 'ok') return;
+  const val = (n) => (r.form.querySelector(`input[name="${n}"]:checked`) || {}).value;
+  const by = +val('by'), shown = val('shown');
+  const entry = { id: uid('s'), by, who: val('who'), what: val('what'), where: val('where'), shown: shown == null || shown === 'none' ? null : +shown, card: '' };
+  if (by === 0 && entry.shown != null) entry.card = val('seen') || '';
+  pushUndo();
+  cur.clue = clueOf(cur);
+  cur.clue.log.push(entry);
+  save();
+  renderClue();
+  renderList();
+}
+
+/** New game: a fresh sheet (a new document), with the same players and cards. */
+async function newClueGame() {
+  const c = clueOf(cur);
+  await createNote('clue', { title: `Clue game, ${new Date().toLocaleDateString([], { dateStyle: 'medium' })}`, project: cur.project || '', created: now() });
+  cur.clue = { set: c.set, cards: c.cards, players: c.players, marks: {}, log: [] };
+  save();
+  renderClue();
+  renderList();
+  toast('New game: same players and cards');
+}
+
+const clueEl = $('#note-clue');
+clueEl.addEventListener('click', (e) => {
+  if (!cur) return;
+  const cell = e.target.closest('.cl-cell');
+  if (cell) {
+    pushUndo();
+    cur.clue = clueOf(cur);
+    const marks = cur.clue.marks, m = marks[cell.dataset.key] || (marks[cell.dataset.key] = {});
+    const next = { '': 'x', x: 'v', v: 'q', q: '' }[m[cell.dataset.p] || ''];
+    if (next) m[cell.dataset.p] = next; else delete m[cell.dataset.p];
+    save();
+    renderClue();
+    renderList();
+    return;
+  }
+  if (e.target.closest('.cl-log-btn')) return logSuggestion();
+  if (e.target.closest('.cl-setup')) return clueSetup(false);
+  if (e.target.closest('.cl-new')) return newClueGame();
+  const x = e.target.closest('[data-unlog]');
+  if (x) {
+    pushUndo();
+    cur.clue = clueOf(cur);
+    cur.clue.log = cur.clue.log.filter((en, i) => String(en.id || 'i' + i) !== x.dataset.unlog);
+    save();
+    renderClue();
+    renderList();
+    toast('Suggestion deleted', 'Undo', undo);
+  }
+});
+
+
 const zz = (v) => String(v).padStart(2, '0');
 /** An ISO date as the value of a datetime-local field (local time, to the minute). */
 const localInput = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${zz(d.getMonth() + 1)}-${zz(d.getDate())}T${zz(d.getHours())}:${zz(d.getMinutes())}`; };
@@ -716,7 +1063,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
   const mt = meeting || emptyMeeting();
   const att = mt.attendees.map((a) => ({ ...a }));
   const im = 'text';      // a form: tapping a field brings up the keyboard (the Pencil still writes in it)
-  const typeChips = (sel) => allTypes().map((t) => `<label class="type-chip"><input type="radio" name="doctype" value="${esc(t.id)}" ${t.id === sel ? 'checked' : ''}><span>${esc(t.label)}</span>` +
+  const typeChips = (sel) => allTypes().filter((t) => !t.game || t.id === sel).map((t) => `<label class="type-chip"><input type="radio" name="doctype" value="${esc(t.id)}" ${t.id === sel ? 'checked' : ''}><span>${esc(t.label)}</span>` +
     (t.custom && !typeInUse(t.id) ? `<button type="button" class="chip-x" data-remove="${esc(t.id)}" aria-label="Remove the type ${esc(t.label)}">×</button>` : '') + '</label>').join('');
   const projChips = (typed) => {
     const list = allProjects();
@@ -915,8 +1262,10 @@ async function editInfo(focus) {
 
 /** ＋ New: a document of a type, with its info (a title is required). Cancel: nothing is made. */
 async function newDocument(type) {
-  const v = await infoForm({ type, isNew: true });
-  if (v) createNote(v.type, v);
+  const v = await infoForm({ type, isNew: true, title: type === 'clue' ? `Clue game, ${new Date().toLocaleDateString([], { dateStyle: 'medium' })}` : '' });
+  if (!v) return;
+  await createNote(v.type, v);
+  if (v.type === 'clue') clueSetup(true);
 }
 $('#note-info').addEventListener('click', editInfo);
 
@@ -1804,6 +2153,11 @@ function noteText(n) {
       acts.forEach((a, i) => out.push(`${i + 1}. ${a.text}${a.owner ? ' — ' + a.owner : ''}${a.due ? ' — due ' + fmtDue(a.due) : ''}${a.done ? ' (done)' : ''}`));
     }
   }
+  if (typeOf(n).id === 'clue') {
+    const s = clueSummary(n);
+    out.push(...s.answer);
+    if (s.log.length) out.push('Suggestions:', ...s.log);
+  }
   out.push('');
   for (const b of n.blocks) {
     if (b.type === 'text') { if (b.text.trim()) out.push(b.text.replace(/ /g, ' ')); }
@@ -1841,6 +2195,7 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 </style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
 ${parts.join('\n')}
 ${actionsHTML(n)}
+${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detective notes</h2><p>${s.answer.map(esc).join('<br>')}</p>${s.log.length ? `<ol>${s.log.map((l) => `<li>${esc(l.replace(/^\d+\. /, ''))}</li>`).join('')}</ol>` : ''}`; })() : ''}
 </body></html>`;
   await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
 }

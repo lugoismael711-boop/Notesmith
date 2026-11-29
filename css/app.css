@@ -741,3 +741,69 @@ html.kbd-up .dlg { margin: calc(var(--vvt, 0px) + 10px) auto auto; max-height: c
 .sug-label { width: 100%; margin: 2px 0 0; font: 700 11px/1.4 var(--font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .att-all { display: block; margin: 0 0 8px; padding: 9px 12px; border-radius: 8px; background: rgba(26, 86, 219, 0.08); color: var(--accent); font-size: 14px; font-weight: 600; text-align: left; }
 html.aged .att-all { background: rgba(138, 75, 31, 0.1); }
+
+
+/* ---------- the Clue tracker ---------- */
+
+.t-clue { background: #f3d6d6; color: #7a1f2b; }
+html.aged .t-clue { background: #e3c3bd; color: #6b1d22; }
+#note-clue { margin: 14px 0 10px; color: var(--note-ink); }
+.cl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.cl-bar b { margin-right: auto; font: 700 13px/1 var(--font); letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.8; }
+.cl-bar button { height: 40px; padding: 0 14px; border-radius: 8px; background: rgba(26, 86, 219, 0.08); color: var(--accent); font-size: 15px; font-weight: 600; }
+.cl-bar .cl-log-btn { background: var(--accent); color: var(--accent-ink); }
+html.aged .cl-bar button { background: rgba(138, 75, 31, 0.1); }
+html.aged .cl-bar .cl-log-btn { background: var(--accent); color: #f6ead0; }
+.cl-answer { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.cl-ans { padding: 8px 12px; border-radius: 8px; border: 1.5px dashed var(--rule); min-width: 0; }
+.cl-ans.found { border: 2px solid #b8860b; background: rgba(218, 165, 32, 0.16); }
+.cl-ans-k { display: block; font: 700 11px/1.3 var(--font); letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.65; }
+.cl-ans b { display: block; font-family: var(--note-font); font-size: 20px; line-height: 1.3; }
+.cl-ans i { display: block; font-style: normal; font-size: 13px; line-height: 1.3; opacity: 0.75; overflow-wrap: anywhere; }
+.cl-warn { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; background: rgba(198, 40, 40, 0.1); color: var(--danger); font-size: 14px; }
+.cl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.cl-grid { border-collapse: collapse; width: 100%; }
+.cl-grid thead th { padding: 4px 2px 6px; font: 700 13px/1.2 var(--font); text-align: center; vertical-align: bottom; border-bottom: 1.5px solid var(--rule); }
+.cl-grid thead th small { display: block; font-weight: 500; font-size: 11px; opacity: 0.6; }
+.cl-grid tbody th { padding: 0 10px 0 2px; text-align: left; white-space: nowrap; font-family: var(--note-font); font-size: max(16px, calc(var(--fs) * 0.85)); font-weight: 500; }
+.cl-grid td, .cl-grid tbody th { border-bottom: 1px solid var(--rule); }
+.cl-grid td { padding: 2px; text-align: center; border-left: 1px solid var(--rule); }
+.cl-grid .me { background: rgba(26, 86, 219, 0.05); }
+html.aged .cl-grid .me { background: rgba(138, 75, 31, 0.06); }
+.cl-cat th { padding: 14px 2px 4px !important; font: 700 11px/1 var(--font) !important; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.65; border-bottom: 1.5px solid var(--rule) !important; }
+.cl-cell { display: block; width: 100%; min-width: 46px; height: 42px; border-radius: 6px; font: 700 22px/42px var(--font); color: var(--note-ink); }
+.cl-cell:active { background: rgba(0, 0, 0, 0.08); }
+.cl-cell.v { color: #2e7d32; }
+.cl-cell.q { color: #b26a00; }
+.cl-cell.auto { opacity: 0.38; font-weight: 600; }
+tr.cl-held th { text-decoration: line-through; opacity: 0.45; }
+tr.cl-sol { background: rgba(218, 165, 32, 0.2); }
+tr.cl-sol th { font-weight: 800; color: #7a5200; }
+tr.cl-conflict { background: rgba(198, 40, 40, 0.12); }
+.cl-legend { margin: 8px 0 14px; font-size: 13px; color: var(--muted); }
+.cl-log ol { margin: 4px 0 0; padding-left: 22px; font-size: 15px; }
+.cl-log li { padding: 3px 0; }
+.cl-log li span { vertical-align: middle; }
+.cl-log li .chip-x { vertical-align: middle; }
+@media (max-width: 599px) {
+  .cl-answer { gap: 6px; }
+  .cl-ans { padding: 6px 8px; }
+  .cl-ans b { font-size: 16px; }
+  .cl-ans i { display: none; }            /* the names left are in the grid, not struck through */
+  .cl-cell { min-width: 40px; }
+  .cl-grid tbody th { font-size: 15px; }
+}
+
+/* its dialogs */
+.cl-seg { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 10px; background: rgba(0, 0, 0, 0.07); border-radius: 9px; padding: 2px; }
+.cl-seg button { flex: 1; min-width: 74px; height: 38px; border-radius: 7px; font-size: 14px; }
+.cl-seg button[aria-pressed="true"] { background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); font-weight: 600; }
+html.aged .cl-seg button[aria-pressed="true"] { background: #fbf4e2; }
+.cl-prow { display: grid; grid-template-columns: 26px minmax(0, 1fr) 96px; gap: 8px; align-items: center; margin-bottom: 6px; }
+.cl-prow .info-input { margin: 0; }
+.cl-pnum { text-align: right; font-weight: 700; color: var(--muted); }
+.cl-hint { margin: 4px 0 12px; font-size: 13px; color: var(--muted); }
+.cl-lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cl-lists label { display: block; min-width: 0; }
+.cl-list { height: auto; min-height: 220px; padding: 8px 10px; resize: vertical; line-height: 1.45; font-size: 15px; }
+@media (max-width: 599px) { .cl-lists { grid-template-columns: 1fr; } .cl-list { min-height: 160px; } }
