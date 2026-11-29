@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.11.0';
+export const VERSION = '1.11.1';
 
 // ---------- state ----------
 
@@ -380,7 +380,9 @@ function snippet(n) {
 function searchText(n) {
   const m = meetingOf(n);
   return [n.title, typeOf(n).label, n.project || '', m.location, m.purpose, ...m.attendees.map(personLabel),
-    ...m.actions.map((a) => `${a.text} ${a.owner}`), ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
+    ...m.actions.map((a) => `${a.text} ${a.owner}`),
+    ...(n.clue ? [...Object.values(n.clue.rowNotes || {}), ...Object.values(n.clue.notes || {}).flatMap((x) => Object.values(x || {}))].map(String) : []),
+    ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
 
@@ -740,7 +742,10 @@ function clueOf(n) {
   const raw = Array.isArray(c.players) && c.players.length >= 2 ? c.players.slice(0, 6) : [{ name: 'Me' }, { name: 'Player 2' }, { name: 'Player 3' }];
   const dh = clueDefaultHand(cards, raw.length);
   const players = raw.map((p, i) => ({ name: String((p && p.name) || (i ? `Player ${i + 1}` : 'Me')), hand: p && 'hand' in p ? handOf(p.hand) : dh }));
-  return { set, cards, players, marks: c.marks && typeof c.marks === 'object' ? c.marks : {},
+  const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+  return { set, cards, players, marks: obj(c.marks),
+    notes: obj(c.notes),          // a note in a box: notes[card][player]
+    rowNotes: obj(c.rowNotes),    // a note beside a card: rowNotes[card]
     log: Array.isArray(c.log) ? c.log.filter((e) => e && typeof e === 'object') : [] };
 }
 
@@ -836,6 +841,10 @@ function clueSummary(n) {
   return {
     answer: CLUE_CATS.map(([cat, label]) => `${label}: ${d.solution[cat] ? clueName(d.solution[cat]) : '?'}`),
     log: c.log.map((e, i) => `${i + 1}. ${pn(e.by)}: ${e.who} · ${e.what} · ${e.where} → ${e.shown == null ? 'nobody could show a card' : `${pn(e.shown)} showed ${e.card || 'a card'}`}`),
+    notes: d.cards.flatMap((cd) => [
+      ...(c.rowNotes[cd.key] ? [`${cd.name}: ${c.rowNotes[cd.key]}`] : []),
+      ...Object.entries(c.notes[cd.key] || {}).filter(([, v]) => v).map(([p, v]) => `${cd.name}, ${pn(+p)}: ${v}`),
+    ]),
   };
 }
 
@@ -849,33 +858,47 @@ function renderClue() {
     return `<div class="cl-ans ${sol ? 'found' : ''}"><span class="cl-ans-k">${label}</span>` +
       (sol ? `<b>${esc(clueName(sol))}</b>` : `<b>${left.length} left</b>${left.length && left.length <= 4 ? `<i>${left.map(esc).join(' · ')}</i>` : ''}`) + '</div>';
   }).join('');
+  const notesMode = clueMode === 'notes', im = kbdOn() ? 'text' : 'none';
   const head = `<tr><th></th>${c.players.map((p, i) => {
     const known = d.cards.filter((cd) => d.K[cd.key][i] === 'v').length;
     return `<th class="${i ? '' : 'me'}">${esc(p.name)}<small>${known}${p.hand != null ? '/' + p.hand : ''}</small></th>`;
-  }).join('')}</tr>`;
+  }).join('')}<th class="cl-rn-h">Notes</th></tr>`;
   const SYM = { v: '✓', x: '✗', q: '?' }, SAY = { v: 'has it', x: "doesn't have it", q: 'maybe' };
-  const rows = CLUE_CATS.map(([cat, , plural]) => `<tr class="cl-cat"><th colspan="${P + 1}">${plural}</th></tr>` + c.cards[cat].map((nm) => {
+  const rows = CLUE_CATS.map(([cat, , plural]) => `<tr class="cl-cat"><th colspan="${P + 2}">${plural}</th></tr>` + c.cards[cat].map((nm) => {
     const key = clueKey(cat, nm), m = c.marks[key] || {};
     const cls = d.conflicts.has(key) ? 'cl-conflict' : d.solution[cat] === key ? 'cl-sol' : clueHolder(d, key, P) >= 0 ? 'cl-held' : '';
     const cells = c.players.map((pl, p) => {
       const user = m[p] || '', auto = d.K[key][p] || '';
       const show = user === 'v' || user === 'x' ? user : auto || user;
       const kind = show && show === user ? 'mine' : show ? 'auto' : '';
-      return `<td class="${p ? '' : 'me'}"><button type="button" class="cl-cell ${show} ${kind}" data-key="${esc(key)}" data-p="${p}" aria-label="${esc(nm)}, ${esc(pl.name)}: ${SAY[show] || 'unknown'}">${SYM[show] || ''}</button></td>`;
+      const note = (c.notes[key] || {})[p] || '';
+      if (notesMode) {
+        // write a note in the box (the mark shows faintly behind it)
+        return `<td class="${p ? '' : 'me'} cl-ncell"><span class="cl-bg ${show}" aria-hidden="true">${SYM[show] || ''}</span>` +
+          `<input class="cl-note-in" data-key="${esc(key)}" data-p="${p}" value="${esc(note)}" maxlength="24" autocomplete="off" autocapitalize="off" inputmode="${im}" aria-label="Note: ${esc(nm)}, ${esc(pl.name)}"></td>`;
+      }
+      return `<td class="${p ? '' : 'me'}"><button type="button" class="cl-cell ${show} ${kind} ${note ? 'has-note' : ''}" data-key="${esc(key)}" data-p="${p}" aria-label="${esc(nm)}, ${esc(pl.name)}: ${SAY[show] || 'unknown'}${note ? `, note: ${esc(note)}` : ''}">` +
+        `<span class="cl-sym">${SYM[show] || ''}</span>${note ? `<span class="cl-note">${esc(note)}</span>` : ''}</button></td>`;
     }).join('');
-    return `<tr class="${cls}"><th>${d.solution[cat] === key ? '★ ' : ''}${esc(nm)}</th>${cells}</tr>`;
+    const rn = c.rowNotes[key] || '';
+    return `<tr class="${cls}"><th>${d.solution[cat] === key ? '★ ' : ''}${esc(nm)}</th>${cells}` +
+      `<td class="cl-rn"><input class="cl-rownote" data-key="${esc(key)}" value="${esc(rn)}" maxlength="120" autocomplete="off" inputmode="${im}" aria-label="Notes on ${esc(nm)}"></td></tr>`;
   }).join('')).join('');
   const pn = (i) => esc((c.players[i] || {}).name || '?');
   const log = c.log.map((e, i) => `<li><span>${pn(e.by)}: ${esc(e.who)} · ${esc(e.what)} · ${esc(e.where)} → ${e.shown == null ? 'nobody could show a card' : `${pn(e.shown)} showed ${e.card ? esc(e.card) : 'a card'}`}</span>` +
     `<button type="button" class="chip-x" data-unlog="${esc(e.id || 'i' + i)}" aria-label="Delete suggestion ${i + 1}">×</button></li>`).join('');
   box.innerHTML = `<div class="cl-bar"><b>Detective notes</b>
+      <span class="cl-mode" role="group" aria-label="Tapping a box">
+        <button type="button" data-mode="marks" aria-pressed="${!notesMode}">✓ Marks</button><button type="button" data-mode="notes" aria-pressed="${notesMode}">✎ Notes</button></span>
       <button type="button" class="cl-log-btn">＋ Log a suggestion</button>
       <button type="button" class="cl-setup">Players &amp; cards</button>
       <button type="button" class="cl-new">New game</button></div>
     <div class="cl-answer">${answer}</div>
     ${d.conflicts.size ? '<p class="cl-warn">Some marks can’t all be true (the red rows). Check them, or undo the last change.</p>' : ''}
     <div class="cl-wrap"><table class="cl-grid"><thead>${head}</thead><tbody>${rows}</tbody></table></div>
-    <p class="cl-legend">Tap a box: ✗ doesn’t have it · ✓ has it · ? maybe. Faint marks are worked out for you, from your marks, the cards in each hand and the suggestions.</p>
+    <p class="cl-legend">${notesMode
+      ? 'Notes: write in any box, a turn number or initials, say. Enter moves down. Switch back to Marks to mark the boxes.'
+      : 'Tap a box: ✗ doesn’t have it · ✓ has it · ? maybe. Faint marks are worked out for you, from your marks, the cards in each hand and the suggestions. Switch to Notes to write in the boxes.'}</p>
     <div class="cl-log"><div class="ai-title"><b>Suggestions</b><span class="ai-count">${c.log.length || ''}</span></div>${log ? `<ol>${log}</ol>` : '<p class="ai-none">None logged yet.</p>'}</div>`;
   box.hidden = false;
 }
@@ -948,8 +971,16 @@ async function clueSetup(isNew) {
   }
   const log = c.log.filter((e) => e.by < count && (e.shown == null || e.shown < count) &&
     keys.has(clueKey('who', e.who)) && keys.has(clueKey('what', e.what)) && keys.has(clueKey('where', e.where)));
+  const notes = {}, rowNotes = {};
+  for (const [k, m] of Object.entries(c.notes)) {
+    if (!keys.has(k) || !m) continue;
+    const mm = {};
+    for (const [p, v] of Object.entries(m)) if (+p < count && v) mm[p] = v;
+    notes[k] = mm;
+  }
+  for (const [k, v] of Object.entries(c.rowNotes)) if (keys.has(k) && v) rowNotes[k] = v;
   pushUndo();
-  cur.clue = { set, cards, players, marks, log };
+  cur.clue = { set, cards, players, marks, notes, rowNotes, log };
   save();
   renderClue();
   renderList();
@@ -1012,7 +1043,7 @@ async function logSuggestion() {
 async function newClueGame() {
   const c = clueOf(cur);
   await createNote('clue', { title: `Clue game, ${new Date().toLocaleDateString([], { dateStyle: 'medium' })}`, project: cur.project || '', created: now() });
-  cur.clue = { set: c.set, cards: c.cards, players: c.players, marks: {}, log: [] };
+  cur.clue = { set: c.set, cards: c.cards, players: c.players, marks: {}, notes: {}, rowNotes: {}, log: [] };
   save();
   renderClue();
   renderList();
@@ -1020,8 +1051,39 @@ async function newClueGame() {
 }
 
 const clueEl = $('#note-clue');
+let clueMode = 'marks';          // what tapping a box does: mark it, or write a note in it
+/** The next note field down the same column (Enter in a note). */
+function clueNextField(t) {
+  const sel = t.classList.contains('cl-rownote') ? '.cl-rownote' : `.cl-note-in[data-p="${t.dataset.p}"]`;
+  const list = [...clueEl.querySelectorAll(sel)], next = list[list.indexOf(t) + 1];
+  if (next) next.focus({ preventScroll: false }); else t.blur();
+}
+clueEl.addEventListener('input', (e) => {
+  const t = e.target;
+  if (!cur || !t.matches || !t.matches('.cl-note-in, .cl-rownote')) return;
+  pushUndo(true);
+  cur.clue = clueOf(cur);
+  const key = t.dataset.key, v = t.value;
+  if (t.classList.contains('cl-rownote')) {
+    if (v.trim()) cur.clue.rowNotes[key] = v; else delete cur.clue.rowNotes[key];
+  } else {
+    const m = cur.clue.notes[key] || (cur.clue.notes[key] = {});
+    if (v.trim()) m[t.dataset.p] = v; else delete m[t.dataset.p];
+  }
+  save();
+});
+clueEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches && e.target.matches('.cl-note-in, .cl-rownote')) { e.preventDefault(); clueNextField(e.target); }
+});
 clueEl.addEventListener('click', (e) => {
   if (!cur) return;
+  const md = e.target.closest('[data-mode]');
+  if (md) {
+    clueMode = md.dataset.mode;
+    renderClue();
+    if (clueMode === 'notes') toast('Write a note in any box');
+    return;
+  }
   const cell = e.target.closest('.cl-cell');
   if (cell) {
     pushUndo();
@@ -1553,7 +1615,7 @@ const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
 function syncKbdKey() {
   $('#kbd-key').setAttribute('aria-pressed', String(kbdOn()));
-  for (const f of $$('#note-title, #search, .ai-text, .ai-owner-in')) setInputMode(f);
+  for (const f of $$('#note-title, #search, .ai-text, .ai-owner-in, .cl-note-in, .cl-rownote')) setInputMode(f);
 }
 
 function setKeyboard(on) {
@@ -1798,9 +1860,10 @@ const stopRepeat = () => { clearTimeout(repeatT); repeatT = null; };
 function runKey(k) {
   if (k === 'kbd') return setKeyboard(!kbdOn());
   const f = document.activeElement;
-  if (f && f.closest && f.closest('#note-actions') && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date') {
+  if (f && f.closest && f.closest('#note-actions, #note-clue') && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date' && f.type !== 'number') {
     lastKeyT = performance.now();
     if (k === 'enter' && f.classList.contains('ai-text')) addAction(f.closest('.ai-row').dataset.ai);
+    else if (k === 'enter' && f.closest('#note-clue')) clueNextField(f);
     else if (k === 'bksp') {
       const s = f.selectionStart, e = f.selectionEnd;
       if (s !== e) f.setRangeText('', s, e, 'end');
@@ -2157,6 +2220,7 @@ function noteText(n) {
     const s = clueSummary(n);
     out.push(...s.answer);
     if (s.log.length) out.push('Suggestions:', ...s.log);
+    if (s.notes.length) out.push('Notes:', ...s.notes);
   }
   out.push('');
   for (const b of n.blocks) {
@@ -2195,7 +2259,7 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 </style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
 ${parts.join('\n')}
 ${actionsHTML(n)}
-${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detective notes</h2><p>${s.answer.map(esc).join('<br>')}</p>${s.log.length ? `<ol>${s.log.map((l) => `<li>${esc(l.replace(/^\d+\. /, ''))}</li>`).join('')}</ol>` : ''}`; })() : ''}
+${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detective notes</h2><p>${s.answer.map(esc).join('<br>')}</p>${s.log.length ? `<ol>${s.log.map((l) => `<li>${esc(l.replace(/^\d+\. /, ''))}</li>`).join('')}</ol>` : ''}${s.notes.length ? `<h3>Notes</h3><ul>${s.notes.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`; })() : ''}
 </body></html>`;
   await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
 }
