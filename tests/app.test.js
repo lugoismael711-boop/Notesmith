@@ -661,9 +661,9 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.fill('.clue-dlg input[name="pname3"]', 'Cat');
   for (const [i, h] of [[0, 5], [1, 5], [2, 4], [3, 4]]) await page.fill(`.clue-dlg input[name="phand${i}"]`, String(h));
   await page.click('.dlg button[value="ok"]');
-  await page.waitForFunction(() => document.querySelectorAll('#note-clue thead th').length === 5);
+  await page.waitForFunction(() => document.querySelectorAll('#note-clue thead th').length === 6);   // a label, 4 players, Notes
   const sheet = await page.evaluate(() => [document.querySelectorAll('#note-clue tbody tr:not(.cl-cat)').length, document.querySelectorAll('#note-clue thead th').length]);
-  ok(sheet[0] === 21 && sheet[1] === 5, 'a sheet of 21 cards by 4 players: ' + sheet.join(' rows, ') + ' header cells');
+  ok(sheet[0] === 21 && sheet[1] === 6, 'a sheet of 21 cards by 4 players: ' + sheet.join(' rows, ') + ' header cells');
   const tap = async (card, p, times = 1) => { for (let i = 0; i < times; i++) await page.click(`#note-clue .cl-cell[data-key="${card}"][data-p="${p}"]`); };
   const cellText = (card, p) => page.textContent(`#note-clue .cl-cell[data-key="${card}"][data-p="${p}"]`);
   for (const card of ['who:Miss Scarlet', 'who:Mrs. White', 'what:Knife', 'where:Kitchen', 'where:Hall']) await tap(card, 0, 2);
@@ -750,6 +750,23 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForSelector('#clue-side:not([hidden])');
   ok((await page.textContent('#clue-side .cs-name')) === 'Miss Scarlet' && (await page.textContent('#clue-side .cs-sub')).startsWith('Me: has it') &&
     await page.locator('#note-clue .cl-sel').count() === 1, 'tap a box: its notes open on the side, and the box is outlined');
+  ok(await page.evaluate(() => { const s = document.querySelector('#clue-side'), i = s.querySelector('.cs-input');
+    return s.classList.contains('write') && document.activeElement === i && i.getAttribute('inputmode') === 'none' && i.getBoundingClientRect().height >= 130; }),
+    'writing by hand: a ruled pad at the bottom, ready to write in, no keyboard');
+  const ref = await page.textContent('#clue-side .cs-ref');
+  ok(ref.includes('T2') && ref.includes('Mrs. Peacock · Wrench · Ballroom') && ref.includes('Nobody but Bob has any of them'), 'the last suggestion is there for reference');
+  await page.waitForTimeout(700);
+  const scribbleSide = (t) => page.evaluate((t) => {
+    const i = document.querySelector('#clue-side .cs-input');
+    i.focus();
+    i.setSelectionRange(i.value.length, i.value.length);
+    document.execCommand('insertText', false, t);
+    return i.value;
+  }, t);
+  await scribbleSide('Ann asked');
+  ok((await scribbleSide('\ntwice')) === 'Ann asked twice', 'handwriting turns into text at the cursor, on the same line');
+  await page.click('#clue-side .cs-clear');
+  ok((await page.inputValue('#clue-side .cs-input')) === '' && !(await page.isVisible('#clue-side .cs-clear')), 'Clear empties the pad');
   await page.waitForFunction(() => document.querySelector('#clue-side').classList.contains('dock'));
   const sideBox = await page.locator('#clue-side').boundingBox(), pageBox = await page.locator('#note-scroll').boundingBox();
   ok(sideBox.width >= 280 && pageBox.x + pageBox.width <= sideBox.x + 1 && pageBox.width >= 640 && !(await page.isVisible('#list-pane')),
@@ -781,8 +798,18 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#clue-side [data-mark="v"]');
   n = await noteWhen((x) => (x.clue.marks['who:Mr. Green'] || {})[2] === 'v');
   ok(n.clue.marks['who:Mr. Green'][2] === 'v' && (await page.getAttribute('#clue-side [data-mark="v"]', 'aria-pressed')) === 'true', 'and marks the box from there');
+  ok((await page.textContent('#clue-side .cs-ref .hit')) === 'Bob', 'the last suggestion underlines this box’s player (Bob asked it)');
+  await page.click('#clue-side .cs-ref');
+  ok(await page.locator('#note-clue tr.cl-focus').count() === 3, 'tap it to see it on the grid');
+  await page.click('#note-clue .cl-focusbar [data-unfocus]');
+  await page.click('#kbd-key');
+  ok(!(await page.evaluate(() => document.querySelector('#clue-side').classList.contains('write'))) && (await page.getAttribute('#clue-side .cs-input', 'inputmode')) === 'text',
+    'with ⌨ on: a field to type in instead');
+  await page.click('#kbd-key');
+  ok(await page.evaluate(() => document.querySelector('#clue-side').classList.contains('write')), 'and back to the pad with ⌨ off');
   await page.click('#note-clue .cl-rownote[data-key="where:Ballroom"]');
-  ok((await page.textContent('#clue-side .cs-name')) === 'Ballroom' && !(await page.isVisible('#clue-side .cs-marks')), 'a card’s Notes open on the side too');
+  ok((await page.textContent('#clue-side .cs-name')) === 'Ballroom' && !(await page.isVisible('#clue-side .cs-marks')) && (await page.textContent('#clue-side .cs-ref .hit')) === 'Ballroom',
+    'a card’s Notes open on the side too (the last suggestion asked about it)');
   await page.fill('#clue-side .cs-input', 'Ann keeps asking');
   await page.click('#clue-side .cs-close');
   ok(!(await page.isVisible('#clue-side')) && await page.isVisible('#list-pane'), 'Done puts it away, and the notes list comes back');
