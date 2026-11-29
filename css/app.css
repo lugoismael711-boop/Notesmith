@@ -771,11 +771,14 @@ html.aged .cl-bar .cl-log-btn { background: var(--accent); color: #f6ead0; }
 .cl-grid .me { background: rgba(26, 86, 219, 0.05); }
 html.aged .cl-grid .me { background: rgba(138, 75, 31, 0.06); }
 .cl-cat th { padding: 14px 2px 4px !important; font: 700 11px/1 var(--font) !important; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.65; border-bottom: 1.5px solid var(--rule) !important; }
-.cl-cell { display: block; width: 100%; min-width: 46px; height: 42px; border-radius: 6px; font: 700 22px/42px var(--font); color: var(--note-ink); }
+.cl-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; min-width: 46px; height: 42px; padding: 0 2px; border-radius: 6px; font: 700 22px/1 var(--font); color: var(--note-ink); }
+.cl-cell .cl-sym { line-height: 1; }
+.cl-cell.has-note .cl-sym { font-size: 16px; }
+.cl-note { display: block; max-width: 100%; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 11px/1.15 var(--note-font); color: var(--note-ink); }
 .cl-cell:active { background: rgba(0, 0, 0, 0.08); }
 .cl-cell.v { color: #2e7d32; }
 .cl-cell.q { color: #b26a00; }
-.cl-cell.auto { opacity: 0.38; font-weight: 600; }
+.cl-cell.auto .cl-sym { opacity: 0.38; font-weight: 600; }
 tr.cl-held th { text-decoration: line-through; opacity: 0.45; }
 tr.cl-sol { background: rgba(218, 165, 32, 0.2); }
 tr.cl-sol th { font-weight: 800; color: #7a5200; }
@@ -807,3 +810,26 @@ html.aged .cl-seg button[aria-pressed="true"] { background: #fbf4e2; }
 .cl-lists label { display: block; min-width: 0; }
 .cl-list { height: auto; min-height: 220px; padding: 8px 10px; resize: vertical; line-height: 1.45; font-size: 15px; }
 @media (max-width: 599px) { .cl-lists { grid-template-columns: 1fr; } .cl-list { min-height: 160px; } }
+
+
+/* the Clue tracker: notes in the boxes and beside each card */
+.cl-bar .cl-mode { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: rgba(0, 0, 0, 0.07); }
+.cl-bar .cl-mode button { height: 36px; padding: 0 12px; border-radius: 7px; background: none; color: var(--note-ink); font-weight: 600; }
+.cl-bar .cl-mode button[aria-pressed="true"] { background: #fff; color: var(--accent); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+html.aged .cl-bar .cl-mode button { background: none; }
+html.aged .cl-bar .cl-mode button[aria-pressed="true"] { background: #fbf4e2; }
+.cl-ncell { position: relative; }
+.cl-bg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 26px/1 var(--font); color: var(--note-ink); opacity: 0.16; pointer-events: none; }
+.cl-bg.v { color: #2e7d32; opacity: 0.22; }
+.cl-note-in {
+  position: relative; display: block; width: 100%; min-width: 52px; height: 42px; margin: 0; padding: 0 3px; border: 0; outline: 0; border-radius: 6px;
+  background: rgba(255, 255, 255, 0.3); text-align: center; font: 600 14px/1 var(--note-font); color: var(--note-ink);
+}
+.cl-note-in:focus { background: rgba(255, 255, 255, 0.75); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cl-grid .cl-rn-h { min-width: 150px; text-align: left; padding-left: 8px; }
+.cl-grid td.cl-rn { min-width: 150px; padding: 2px 2px 2px 4px; text-align: left; }
+.cl-rownote { display: block; width: 100%; height: 42px; margin: 0; padding: 0 8px; border: 0; outline: 0; border-radius: 6px; background: transparent; font-family: var(--note-font); font-size: 15px; color: var(--note-ink); }
+.cl-rownote:focus { background: rgba(255, 255, 255, 0.6); box-shadow: inset 0 0 0 1px var(--rule); }
+html.aged .cl-note-in { background: rgba(255, 250, 235, 0.3); }
+html.aged .cl-note-in:focus, html.aged .cl-rownote:focus { background: rgba(255, 250, 235, 0.75); }
+@media (max-width: 599px) { .cl-grid .cl-rn-h, .cl-grid td.cl-rn { min-width: 120px; } }

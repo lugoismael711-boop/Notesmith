@@ -670,10 +670,28 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForSelector('.clue-dlg', { state: 'detached' });
   ok(await page.isVisible('#note-clue .cl-cell[data-key="who:Dr. Orchid"][data-p="0"]') && (await note()).clue.log.length === 1,
     'other editions (Dr. Orchid, the Dagger); suggestions that still fit are kept');
+  await page.click('#note-clue [data-mode="notes"]');
+  ok(await page.locator('#note-clue .cl-note-in').count() === 21 * 4 && await page.locator('#note-clue .cl-rownote').count() === 21,
+    'Notes: every box takes a note, and so does each card');
+  await page.fill('#note-clue .cl-note-in[data-key="who:Miss Scarlet"][data-p="0"]', 'mine');
+  await page.press('#note-clue .cl-note-in[data-key="who:Miss Scarlet"][data-p="0"]', 'Enter');
+  ok(await page.evaluate(() => document.activeElement.matches('.cl-note-in[data-key="who:Colonel Mustard"][data-p="0"]')), 'Enter moves to the box below');
+  await page.fill('#note-clue .cl-rownote[data-key="where:Ballroom"]', 'Ann keeps asking');
+  n = await noteWhen((x) => x.clue.notes['who:Miss Scarlet'] && x.clue.rowNotes['where:Ballroom']);
+  ok(n.clue.notes['who:Miss Scarlet'][0] === 'mine' && n.clue.rowNotes['where:Ballroom'] === 'Ann keeps asking', 'notes are saved, in a box and beside a card');
+  await page.click('#note-clue [data-mode="marks"]');
+  const scarlet = await page.textContent('#note-clue .cl-cell[data-key="who:Miss Scarlet"][data-p="0"]');
+  ok(scarlet.includes('✓') && scarlet.includes('mine') && (await page.inputValue('#note-clue .cl-rownote[data-key="where:Ballroom"]')) === 'Ann keeps asking',
+    'back in Marks, a box shows its mark and its note');
+  await page.fill('#search', 'keeps asking');
+  ok(await page.locator('.note-item').count() === 1, 'search finds the notes');
+  await page.fill('#search', '');
+  await page.click('#undo');
+  ok(!(await note()).clue.rowNotes['where:Ballroom'], 'undo takes back a note');
   await page.click('#note-clue .cl-new');
   await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.clue && Object.keys(window.__notesmith.current.clue.marks).length === 0);
   n = await note();
-  ok(n.type === 'clue' && n.clue.players[1].name === 'Ann' && n.clue.log.length === 0, 'New game: a fresh sheet, same players and cards');
+  ok(n.type === 'clue' && n.clue.players[1].name === 'Ann' && n.clue.log.length === 0 && !Object.keys(n.clue.notes).length, 'New game: a fresh sheet, same players and cards');
   if (OUT) await page.screenshot({ path: OUT + '/clue.png' });
 
   console.log('iPad held upright');

@@ -21,6 +21,7 @@ It's a free web app that you install to the Home Screen. There's no account, no 
   - The type, project and meeting details are saved with the document, for the Word / PDF export.
 - **Clue tracker** (＋ New › Games): a detective's sheet for the board game.
   - Every suspect, weapon and room against each player, in seating order. Tap a box to cycle ✗ / ✓ / ? / blank.
+  - **✓ Marks / ✎ Notes:** in Notes, write in any box (a turn number or initials, say). Enter moves down, and the mark shows faintly behind. In Marks, a box shows its mark with its note under it. A **Notes** column beside each card takes longer notes. Notes are saved, searchable and undoable.
   - It works out what it can, shown as faint marks:
     - your other cards, once yours are marked
     - a card someone has is nobody else's
