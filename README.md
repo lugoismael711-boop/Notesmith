@@ -93,6 +93,8 @@ It's a free web app that you install to the Home Screen. There's no account, no 
 
 GitHub Pages is free for public repositories.
 
+**A new icon** (or a fresh install) only shows on the Home Screen once Notesmith is added to it again, and taking the old icon off the Home Screen can delete the notes kept in it. So: ⋯ › *Back up all notes* to Files first, then remove the icon, open the address in Safari and **Add to Home Screen** again, open it, and ⋯ › *Restore from a backup*. Settings such as the notebook cover go back to their defaults.
+
 ## Updating
 
 When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new version downloads in the background and the app shows **A new version of Notesmith is ready · Update**. Tap Update, or just leave the app and it switches by itself. The version is shown at the bottom of the ⋯ menu.
