@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.16.0';
+export const VERSION = '1.17.0';
 
 // ---------- state ----------
 
@@ -324,17 +324,21 @@ function seedRosters() {
 // ---------- the model ----------
 
 function newNote(type = 'note') {
-  const t = now();
-  return { id: uid('n'), title: '', type, project: '', created: t, updated: t, style: defaultStyle(), blocks: [{ id: uid('b'), type: 'text', text: '' }] };
+  const t = now(), secs = templateFor(type);
+  return { id: uid('n'), title: '', type, project: '', created: t, updated: t, style: defaultStyle(),
+    blocks: secs && secs.length ? sectionBlocks(secs) : [{ id: uid('b'), type: 'text', text: '' }] };
 }
 
-/** Text blocks sit between every other block: text, X, text, Y, text. Neighbouring texts are merged. */
+/**
+ * Text blocks sit between every other block: text, X, text, Y, text. Neighbouring texts are merged,
+ * except where a section starts (a text block with a heading).
+ */
 function normalize(blocks) {
   const out = [];
   for (const b of blocks) {
     const last = out[out.length - 1];
     if (b.type === 'text') {
-      if (last && last.type === 'text') last.text = last.text && b.text ? last.text + '\n' + b.text : last.text || b.text;
+      if (last && last.type === 'text' && !b.head) last.text = last.text && b.text ? last.text + '\n' + b.text : last.text || b.text;
       else out.push(b);
     } else {
       if (!last || last.type !== 'text') out.push({ id: uid('b'), type: 'text', text: '' });
@@ -346,6 +350,34 @@ function normalize(blocks) {
 }
 
 const blockById = (id) => cur && cur.blocks.find((b) => b.id === id);
+
+// ---------- sections: headings to write under ----------
+// A document can be laid out in sections: a heading on a line of the page, with room to write below it.
+// Site visit notes and stand-ups start with their own. Any document can have sections added, and its
+// sections can become the ones every new document of its type starts with.
+
+const TEMPLATES = {
+  site: [['Weather', 'Conditions and temperature'], ['On site', 'Trades and head counts'], ['Work in place', 'What’s being built, and where'],
+    ['Issues', 'Problems, deficiencies, questions'], ['Safety', 'Hazards, and what was seen'], ['Follow-up', 'What happens next, and who does it']],
+  standup: [['Yesterday', 'What got done'], ['Today', 'What’s planned'], ['Blockers', 'What’s in the way, and who can help']],
+};
+function savedTemplates() { try { return JSON.parse(pref('templates', '{}')) || {}; } catch { return {}; } }
+/** The sections a new document of this type starts with: [[heading, hint]], or null. */
+function templateFor(type) { const t = savedTemplates(); return Array.isArray(t[type]) ? t[type] : TEMPLATES[type] || null; }
+function sectionBlocks(list) {
+  return list.filter((x) => x && String(x[0] || '').trim()).map(([head, hint]) => ({ id: uid('b'), type: 'text', text: '', head: String(head), ...(hint ? { hint: String(hint) } : {}) }));
+}
+/** The sections: each starts at a text block with a heading and runs up to the next one ([start, end) in blocks). */
+function sectionsOf(blocks) {
+  const out = [];
+  blocks.forEach((b, i) => { if (b.type === 'text' && b.head) out.push({ b, start: i, end: blocks.length }); });
+  out.forEach((s, k) => { if (k + 1 < out.length) s.end = out[k + 1].start; });
+  return out;
+}
+/** The sections nothing has been written in (left out of the export and the copy). */
+function emptySections(blocks) {
+  return new Set(sectionsOf(blocks).filter((s) => blocks.slice(s.start, s.end).every((x) => x.type === 'text' && !x.text.trim())).map((s) => s.b.id));
+}
 
 /** The first line of a document's text, if it has any. */
 function autoTitle(n) {
@@ -369,6 +401,7 @@ function snippet(n) {
     if (b.type === 'text' && b.text.trim()) {
       let lines = b.text.split('\n').map(plainLine).filter(Boolean);
       if (skip) { lines = lines.slice(1); skip = false; }
+      if (b.head && lines.length) lines[0] = `${b.head}: ${lines[0]}`;
       parts.push(...lines);
     } else if (b.type === 'photo' && b.desc) parts.push('📷 ' + b.desc);
     else if (b.type === 'ink') parts.push('✍︎ ' + (b.recognized || 'Handwriting'));
@@ -1881,10 +1914,12 @@ $('#note-title').addEventListener('keydown', (e) => {
 
 function textBlockEl(b, i) {
   const only = cur.blocks.length === 1;
-  return el(`<div class="blk blk-text" data-id="${esc(b.id)}">
+  const ph = b.head ? b.hint || '' : only ? 'Write here with Apple Pencil, or type' : '';
+  return el(`<div class="blk blk-text${b.head ? ' has-head' : ''}" data-id="${esc(b.id)}">
+    ${b.head ? `<div class="tb-head"><button type="button" class="tb-head-btn" aria-label="Section: ${esc(b.head)}. Section options">${esc(b.head)}</button></div>` : ''}
     <div class="tb">
       <textarea class="tb-ta" rows="1" autocapitalize="sentences" autocomplete="off" spellcheck="true"
-        aria-label="Text" ${only ? 'placeholder="Write here with Apple Pencil, or type"' : ''}>${esc(b.text)}</textarea>
+        aria-label="${b.head ? esc(b.head) : 'Text'}" ${ph ? `placeholder="${esc(ph)}"` : ''}>${esc(b.text)}</textarea>
       <div class="caret" aria-hidden="true" hidden></div>
     </div>
   </div>`);
@@ -1902,14 +1937,14 @@ function inkBlockEl(b) {
 /** How wide a photo is on the page: the size it was given (a share of the page), or as wide as fits, at most 60% of the screen tall. */
 const photoWidth = (b) => (b.pct ? b.pct + '%' : `min(100%, calc(60vh / ${(b.h && b.w) ? b.h / b.w : 0.75}))`);
 const gripLabel = (b) => `Photo size: ${b.pct ? b.pct + '%' : 'auto'}. Drag to resize, or tap for sizes`;
-function photoBlockEl(b) {
+function photoBlockEl(b, k = 0) {
   const e = el(`<figure class="blk blk-photo" data-id="${esc(b.id)}">
     <div class="ph-frame" style="width:${photoWidth(b)}">
       <button type="button" class="ph-open" aria-label="Open photo"><img alt="${esc(b.desc || 'Photo')}" style="aspect-ratio:${b.w || 4} / ${b.h || 3}"></button>
       <button type="button" class="blk-more" aria-label="Photo options">⋯</button>
       <button type="button" class="ph-grip" aria-label="${esc(gripLabel(b))}"></button>
     </div>
-    <figcaption><button type="button" class="ph-desc ${b.desc ? '' : 'empty'}">${esc(b.desc || 'Add a description')}</button></figcaption>
+    <figcaption>${k ? `<b class="ph-num">Photo ${k}</b>` : ''}<button type="button" class="ph-desc ${b.desc ? '' : 'empty'}">${esc(b.desc || 'Add a description')}</button></figcaption>
   </figure>`);
   const img = e.querySelector('img');
   img.addEventListener('load', () => snapBlock(e));
@@ -1922,8 +1957,9 @@ function renderBlocks() {
   const active = document.activeElement && document.activeElement.closest && document.activeElement.closest('.blk-text');
   const keep = active && { id: active.dataset.id, s: document.activeElement.selectionStart, e: document.activeElement.selectionEnd };
   box.innerHTML = '';
+  let pk = 0;
   cur.blocks.forEach((b, i) => {
-    box.append(b.type === 'text' ? textBlockEl(b, i) : b.type === 'ink' ? inkBlockEl(b) : photoBlockEl(b));
+    box.append(b.type === 'text' ? textBlockEl(b, i) : b.type === 'ink' ? inkBlockEl(b) : photoBlockEl(b, ++pk));
   });
   measureLines();
   for (const ta of $$('.tb-ta', box)) { setInputMode(ta); autosize(ta); }
@@ -1998,6 +2034,94 @@ function removeBlock(b) {
   save();
 }
 
+/** A name for a section (a form: the keyboard comes up). */
+async function askSectionName(title, value = '') {
+  const r = await dialog({
+    title, cls: 'info-dlg',
+    body: `<input name="name" class="info-input" value="${esc(value)}" placeholder="Section name" maxlength="60" autocomplete="off" autocapitalize="words" inputmode="text" aria-label="Section name">`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const i = d.querySelector('input');
+      i.focus();
+      i.select();
+      i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); } });
+    },
+  });
+  const name = r.value === 'ok' ? r.form.elements.name.value.replace(/\s+/g, ' ').trim() : '';
+  return name || null;
+}
+/** Add a section at `at` in the blocks (at the end, by default), ready to write in. */
+function addSection(name, at = cur.blocks.length) {
+  pushUndo();
+  const nb = { id: uid('b'), type: 'text', text: '', head: name };
+  cur.blocks.splice(at, 0, nb);
+  cur.blocks = normalize(cur.blocks);
+  renderBlocks();
+  save();
+  focusText(nb.id, 0);
+  const node = $(`.blk[data-id="${CSS.escape(nb.id)}"]`);
+  if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function moveSection(k, d) {
+  const secs = sectionsOf(cur.blocks), a = secs[Math.min(k, k + d)], b = secs[Math.max(k, k + d)];
+  if (!a || !b || a === b) return;
+  pushUndo();
+  const bl = cur.blocks;
+  cur.blocks = normalize([...bl.slice(0, a.start), ...bl.slice(b.start, b.end), ...bl.slice(a.start, a.end), ...bl.slice(b.end)]);
+  renderBlocks();
+  save();
+  const node = $(`.blk[data-id="${CSS.escape(secs[k].b.id)}"]`);
+  if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+async function deleteSection(k) {
+  const s = sectionsOf(cur.blocks)[k];
+  if (!s) return;
+  const part = cur.blocks.slice(s.start, s.end), photos = part.filter((x) => x.type === 'photo').length;
+  if (part.some((x) => x.type !== 'text' || x.text.trim()) &&
+    !(await confirmBox(`Delete the section “${s.b.head}”, and what’s written in it${photos ? ` (and ${photos} photo${photos > 1 ? 's' : ''})` : ''}? Undo brings it back.`))) return;
+  pushUndo();
+  cur.blocks = normalize([...cur.blocks.slice(0, s.start), ...cur.blocks.slice(s.end)]);
+  renderBlocks();
+  save();
+  toast('Section deleted', 'Undo', undo);
+}
+/** Tap a heading: rename, add another below, move, or remove the section. */
+async function sectionMenu(b, anchor) {
+  const secs = sectionsOf(cur.blocks), k = secs.findIndex((s) => s.b === b);
+  if (k < 0) return;
+  const v = await menu(anchor, [
+    { note: b.head },
+    { label: '✎ Rename…', value: 'rename' },
+    { label: '＋ Add a section below…', value: 'add' },
+    '-',
+    { label: '↑ Move up', value: 'up', disabled: k === 0 },
+    { label: '↓ Move down', value: 'down', disabled: k === secs.length - 1 },
+    '-',
+    { label: 'Remove the heading (keep the writing)', value: 'unhead' },
+    { label: '🗑 Delete the section', value: 'delete', danger: true },
+  ]);
+  if (v === 'rename') {
+    const name = await askSectionName('Rename the section', b.head);
+    if (!name || name === b.head) return;
+    pushUndo();
+    b.head = name;
+    delete b.hint;
+    renderBlocks();
+    save();
+  } else if (v === 'add') {
+    const name = await askSectionName('Add a section');
+    if (name) addSection(name, secs[k].end);
+  } else if (v === 'up' || v === 'down') moveSection(k, v === 'up' ? -1 : 1);
+  else if (v === 'unhead') {
+    pushUndo();
+    delete b.head;
+    delete b.hint;
+    cur.blocks = normalize(cur.blocks);
+    renderBlocks();
+    save();
+  } else if (v === 'delete') deleteSection(k);
+}
+
 function moveBlock(b, d) {
   pushUndo();
   const others = cur.blocks.filter((x) => x.type !== 'text');
@@ -2068,6 +2192,9 @@ function autosize(ta) {
     const toPageEnd = Math.ceil((sc.clientHeight * 1.25 - top) / lt) * lt;    // down past the bottom of the screen
     const below = Math.ceil((sc.clientHeight * 0.6) / lt) * lt;              // and always room under the writing
     h = Math.max(h + below, toPageEnd, lt * 4);
+  } else {
+    const next = ta.closest('.blk') && ta.closest('.blk').nextElementSibling;
+    if (next && next.classList.contains('has-head')) h += lineHeight();     // a line free before the next section
   }
   ta.style.height = h + 'px';
   if (sc.scrollTop !== keepTop) sc.scrollTop = keepTop;
@@ -2575,6 +2702,8 @@ blocksEl.addEventListener('click', async (e) => {
   }
   const b = blockById(blk.dataset.id);
   if (!b) return;
+  const head = e.target.closest('.tb-head-btn');
+  if (head) return sectionMenu(b, head);
   if (e.target.closest('.ink-view')) return editInk(b);
   if (e.target.closest('.ph-open')) return viewPhoto(b);
   if (e.target.closest('.ph-desc')) return describe(b);
@@ -2810,24 +2939,33 @@ function noteText(n) {
     if (s.notes.length) out.push('Notes:', ...s.notes);
   }
   out.push('');
+  const empty = emptySections(n.blocks);
+  let pk = 0;
   for (const b of n.blocks) {
-    if (b.type === 'text') { if (b.text.trim()) out.push(b.text.replace(/ /g, ' ')); }
-    else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
-    else out.push(`[Photo${b.desc ? ': ' + b.desc : ''}]`);
+    if (b.type === 'text') {
+      if (b.head && !empty.has(b.id)) out.push('', b.head.toUpperCase());
+      if (b.text.trim()) out.push(b.text.replace(/ /g, ' '));
+    } else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
+    else out.push(`[Photo ${++pk}${b.desc ? ': ' + b.desc : ''}]`);
   }
   return out.join('\n').trim() + '\n';
 }
 
 async function exportHTML(n) {
-  const parts = [];
+  const parts = [], empty = emptySections(n.blocks), photos = [];
   for (const b of n.blocks) {
-    if (b.type === 'text') { if (b.text.trim()) parts.push(`<p class="t">${esc(b.text)}</p>`); }
+    if (b.type === 'text') {
+      if (b.head && !empty.has(b.id)) parts.push(`<h2 class="sec">${esc(b.head)}</h2>`);
+      if (b.text.trim()) parts.push(`<p class="t">${esc(b.text)}</p>`);
+    }
     else if (b.type === 'ink') {
       parts.push(`<figure class="ink">${inkSVG(b, 30 * (SIZES[b.size] || 1.4))}${b.recognized ? `<figcaption>${esc(b.recognized)}</figcaption>` : ''}</figure>`);
     } else {
       const rec = await media.load(b.media);
       const src = rec ? await blobToDataURL(rec.blob) : '';
-      parts.push(`<figure class="ph"><img src="${src}" alt="${esc(b.desc || b.name || 'Photo')}"${b.pct ? ` style="width:${b.pct}%"` : ''}>${b.desc ? `<figcaption>${esc(b.desc)}</figcaption>` : ''}</figure>`);
+      photos.push(b);
+      parts.push(`<figure class="ph"><img src="${src}" alt="${esc(b.desc || b.name || 'Photo')}"${b.pct ? ` style="width:${b.pct}%"` : ''}>` +
+        `<figcaption><b>Photo ${photos.length}</b>${b.desc ? ' — ' + esc(b.desc) : ''}</figcaption></figure>`);
     }
   }
   const title = noteTitle(n);
@@ -2841,11 +2979,12 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}h2{font-size:20px;margin:28px 0 4px}
 .m{border-collapse:collapse;margin:0 0 24px;font-size:16px}.m th{text-align:left;vertical-align:top;padding:4px 18px 4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;white-space:nowrap}.m td{padding:4px 0}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
-.ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}
+.ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
 </style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
 ${parts.join('\n')}
 ${actionsHTML(n)}
+${photos.length ? `<h2>Photo log</h2><ul class="pl">${photos.map((b, i) => `<li><b>Photo ${i + 1}</b>${b.desc ? ' — ' + esc(b.desc) : ''}${b.taken ? ` <span>· ${esc(fmtCreated(b.taken))}</span>` : ''}</li>`).join('')}</ul>` : ''}
 ${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detective notes</h2><p>${s.answer.map(esc).join('<br>')}</p>${s.log.length ? `<ol>${s.log.map((l) => `<li>${esc(l.replace(/^T\d+\. /, ''))}</li>`).join('')}</ol>` : ''}${s.notes.length ? `<h3>Notes</h3><ul>${s.notes.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`; })() : ''}
 </body></html>`;
   await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
@@ -2863,12 +3002,53 @@ async function backupAll() {
     list.push({ id: r.id, name: r.name, type: r.type, w: r.w, h: r.h, added: r.added, taken: r.taken,
       data: await blobToDataURL(r.blob), thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
-  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), projectPeople: loadRosters() || {}, media: list };
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), projectPeople: loadRosters() || {}, templates: savedTemplates(), media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
   const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
   $('#toast').hidden = true;
-  await shareFile(file);
+  if (await shareFile(file)) {
+    setPref('lastBackup', now());
+    setPref('backupSnooze', '');
+    syncBackupNag();
+    toast('Backed up');
+  }
 }
+
+// ---------- a reminder to back up ----------
+// Notes are kept only on this device. When something has changed and the last backup is a week old
+// (or there's never been one, once there's a day's notes), a note on the list says so.
+const WEEK = 7 * 864e5;
+const DEVICE = /iPhone|iPod/.test(navigator.userAgent) ? 'iPhone'
+  : /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'iPad' : 'device';
+const lastBackupAt = () => Date.parse(pref('lastBackup', '')) || 0;
+/** "today", "yesterday", "9 days ago", "3 weeks ago", a date; or "never". */
+function sinceText(t) {
+  if (!t) return 'never';
+  const day = (x) => { const d = new Date(x); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const days = Math.round((day(Date.now()) - day(t)) / 864e5);
+  return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 14 ? `${days} days ago` : days < 60 ? `${Math.floor(days / 7)} weeks ago`
+    : new Date(t).toLocaleDateString([], { dateStyle: 'medium' });
+}
+function backupDue() {
+  if (pref('backupRemind', 'on') !== 'on' || !all.length) return false;
+  if (Date.now() < (Date.parse(pref('backupSnooze', '')) || 0)) return false;
+  const last = lastBackupAt();
+  if (!all.some((n) => (Date.parse(n.updated || n.created) || 0) > last)) return false;     // nothing new since
+  if (last) return Date.now() - last >= WEEK;
+  return Date.now() - Math.min(...all.map((n) => Date.parse(n.created) || Date.now())) >= 864e5;
+}
+function syncBackupNag() {
+  const box = $('#backup-nag'), due = backupDue();
+  box.hidden = !due;
+  if (!due) return;
+  $('.bn-when', box).textContent = lastBackupAt() ? `Last backup: ${sinceText(lastBackupAt())}.` : 'No backup yet.';
+  $('.bn-where', box).textContent = `Your notes are only on this ${DEVICE}: save a copy to Files.`;
+}
+$('#backup-nag').addEventListener('click', (e) => {
+  if (e.target.closest('.bn-go')) backupAll();
+  else if (e.target.closest('.bn-later')) { setPref('backupSnooze', new Date(Date.now() + 864e5).toISOString()); syncBackupNag(); }   // tomorrow
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncBackupNag(); });
 
 async function restoreFrom(file) {
   let data;
@@ -2880,6 +3060,11 @@ async function restoreFrom(file) {
   }
   if (Array.isArray(data.projects)) setSavedProjects([...savedProjects(), ...data.projects.filter((x) => typeof x === 'string' && x.trim())]);
   if (Array.isArray(data.types)) setSavedTypes([...savedTypes(), ...data.types.filter((x) => typeof x === 'string' && x.trim())]);
+  if (data.templates && typeof data.templates === 'object') {     // sections for new documents, unless you've made your own here
+    const t = savedTemplates();
+    for (const [k, v] of Object.entries(data.templates)) if (Array.isArray(v) && !(k in t)) t[k] = v;
+    setPref('templates', JSON.stringify(t));
+  }
   for (const m of data.media || []) {
     if (await media.load(m.id)) continue;
     const blob = await (await fetch(m.data)).blob();
@@ -2907,6 +3092,8 @@ $('#app-menu').addEventListener('click', async (e) => {
   const v = await menu(e.currentTarget, [
     { label: '⇪ Back up all notes', value: 'backup' },
     { label: '⤓ Restore from a backup…', value: 'restore' },
+    { note: `Last backup: ${sinceText(lastBackupAt())}` },
+    { label: 'Remind me to back up each week', value: 'remind', checked: pref('backupRemind', 'on') === 'on' },
     '-',
     { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
     '-',
@@ -2926,6 +3113,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   ]);
   if (v === 'backup') backupAll();
   else if (v === 'restore') $('#restore-input').click();
+  else if (v === 'remind') { setPref('backupRemind', pref('backupRemind', 'on') === 'on' ? 'off' : 'on'); syncBackupNag(); }
   else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');
   else if (v && v.startsWith('f-')) setFingersMode(v.slice(2));
   else if (v && v.startsWith('c-')) { setPref('cover', v.slice(2)); applyCover(); }
@@ -2934,8 +3122,14 @@ $('#app-menu').addEventListener('click', async (e) => {
 
 $('#note-menu').addEventListener('click', async (e) => {
   if (!cur) return;
+  const secs = sectionsOf(cur.blocks), tl = typeOf(cur).label, tpl = templateFor(cur.type), own = Array.isArray(savedTemplates()[cur.type]);
   const v = await menu(e.currentTarget, [
     { label: 'ⓘ Document info…', value: 'info' },
+    '-',
+    { label: '＋ Add a section…', value: 'sec-add' },
+    ...(tpl && tpl.length && !secs.length ? [{ label: `＋ Add the ${tl} sections`, value: 'sec-tpl' }] : []),
+    ...(secs.length ? [{ label: `Start new “${tl}” with these sections`, value: 'sec-save' }] : []),
+    ...(own ? [{ label: TEMPLATES[cur.type] ? `Start new “${tl}” with the usual sections` : `Start new “${tl}” with no sections`, value: 'sec-reset' }] : []),
     '-',
     { label: '⇪ Export as a web page', value: 'html' },
     { label: '⧉ Copy as text', value: 'copy' },
@@ -2943,6 +3137,23 @@ $('#note-menu').addEventListener('click', async (e) => {
     { label: '🗑 Delete note', value: 'delete', danger: true },
   ]);
   if (v === 'info') editInfo();
+  else if (v === 'sec-add') { const name = await askSectionName('Add a section'); if (name) addSection(name); }
+  else if (v === 'sec-tpl') {
+    pushUndo();
+    cur.blocks = normalize([...cur.blocks, ...sectionBlocks(tpl)]);
+    renderBlocks();
+    save();
+  } else if (v === 'sec-save') {
+    const t = savedTemplates();
+    t[cur.type] = secs.map((s) => [s.b.head, s.b.hint || '']);
+    setPref('templates', JSON.stringify(t));
+    toast(`New “${tl}” documents start with these sections`);
+  } else if (v === 'sec-reset') {
+    const t = savedTemplates();
+    delete t[cur.type];
+    setPref('templates', JSON.stringify(t));
+    toast(TEMPLATES[cur.type] ? `New “${tl}” documents start with the usual sections` : `New “${tl}” documents start with no sections`);
+  }
   else if (v === 'html') exportHTML(cur);
   else if (v === 'copy') {
     try { await navigator.clipboard.writeText(noteText(cur)); toast('Copied'); } catch { toast('Could not copy'); }
@@ -3002,6 +3213,7 @@ async function start() {
   }
   seedRosters();
   route();
+  syncBackupNag();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (cur) renderBlocks(); });
   // photos no note refers to any more (kept 3 days so Undo can bring them back)
   const refs = new Set();
