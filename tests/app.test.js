@@ -672,7 +672,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   const sheet = await page.evaluate(() => [document.querySelectorAll('#note-clue tbody tr:not(.cl-cat)').length, document.querySelectorAll('#note-clue thead th').length]);
   ok(sheet[0] === 21 && sheet[1] === 6, 'a sheet of 21 cards by 4 players: ' + sheet.join(' rows, ') + ' header cells');
   const tap = async (card, p, times = 1) => { for (let i = 0; i < times; i++) await page.click(`#note-clue .cl-cell[data-key="${card}"][data-p="${p}"]`); };
-  const cellText = (card, p) => page.textContent(`#note-clue .cl-cell[data-key="${card}"][data-p="${p}"]`);
+  const cellText = (card, p) => page.textContent(`#note-clue .cl-cell[data-key="${card}"][data-p="${p}"] .cl-sym`);   // the mark (a box can also show turns and notes)
   for (const card of ['who:Miss Scarlet', 'who:Mrs. White', 'what:Knife', 'where:Kitchen', 'where:Hall']) await tap(card, 0, 2);
   const myColumn = await page.$$eval('#note-clue .cl-cell[data-p="0"]', (bs) => bs.map((b) => b.textContent));
   ok(myColumn.filter((t) => t === '✓').length === 5 && myColumn.filter((t) => t === '✗').length === 16, 'mark your 5 cards: the other 16 are crossed off for you');
@@ -683,7 +683,11 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('.clue-dlg .type-chip:has(input[name="who"][value="Professor Plum"])');
   await page.click('.clue-dlg .type-chip:has(input[name="what"][value="Rope"])');
   await page.click('.clue-dlg .type-chip:has(input[name="where"][value="Library"])');
-  await page.click('.clue-dlg .cl-shown .type-chip:has(input[value="3"])');
+  await page.click('.dlg button[value="ok"]');
+  ok(await page.isVisible('.clue-dlg [data-err="shown"]'), 'it asks who showed a card (nobody is never assumed)');
+  await page.click('.clue-dlg .cl-arow[data-p="3"] [data-ans="v"]');
+  ok((await page.getAttribute('.clue-dlg .cl-arow[data-p="2"] [data-ans="x"]', 'aria-pressed')) === 'true' && await page.isVisible('.clue-dlg .cl-arow[data-p="0"].skip'),
+    'asked in turn: Cat showed, so Bob, asked before, couldn’t, and you weren’t asked');
   await page.click('.dlg button[value="ok"]');
   await page.waitForSelector('.clue-dlg', { state: 'detached' });
   ok((await cellText('who:Professor Plum', 2)) === '✗' && (await cellText('what:Rope', 2)) === '✗' && (await cellText('where:Library', 2)) === '✗',
@@ -709,7 +713,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('.clue-dlg .type-chip:has(input[name="who"][value="Mrs. Peacock"])');
   await page.click('.clue-dlg .type-chip:has(input[name="what"][value="Wrench"])');
   await page.click('.clue-dlg .type-chip:has(input[name="where"][value="Ballroom"])');
-  await page.click('.clue-dlg .cl-shown .type-chip:has(input[value="1"])');
+  await page.click('.clue-dlg .cl-arow[data-p="1"] [data-ans="v"]');
   await page.click('.dlg button[value="ok"]');
   await page.waitForSelector('.clue-dlg', { state: 'detached' });
   const t2 = '#note-clue .cl-entry >> nth=1';
@@ -717,13 +721,22 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     (await page.textContent(t2 + ' >> .cl-res')).includes('Ann has Mrs. Peacock, the Wrench or the Ballroom'), 'T2: Cat and you passed, Ann has one of the three');
   ok((await page.textContent('#toast')).includes('T2 logged: Ann has'), 'logging it says what it tells you');
   ok((await page.textContent('#note-clue [data-logview="open"]')).includes('1'), 'one unresolved');
+  const tagsOf = (card, p) => page.textContent(`#note-clue .cl-cell[data-key="${card}"][data-p="${p}"] .cl-tags`).catch(() => '');
+  ok((await tagsOf('where:Library', 3)) === 'T1' && await page.locator('#note-clue .cl-cell[data-key="where:Library"][data-p="3"] .cl-tags i.got').count() === 1 &&
+    (await tagsOf('what:Wrench', 1)) === 'T2' && await page.locator('#note-clue .cl-tags i.open').count() === 3,
+    'on the grid: T2 in each of Ann’s three boxes (she showed one of them), and T1, green, where Cat’s card was worked out');
+  await page.click('#note-clue [data-logview="players"]');
+  const byPlayer = (p) => page.textContent(`#note-clue .cl-pblock[data-p="${p}"]`);
+  ok((await byPlayer(1)).includes('showed Bob Mrs. Peacock, the Wrench or the Ballroom') && (await byPlayer(3)).includes('showed Ann the Library (worked out)') &&
+    (await byPlayer(2)).includes('Couldn’t show a card on T1'), 'By player: what each one showed, to whom, and when they couldn’t');
+  await page.click('#note-clue [data-logview="all"]');
   await page.click('#note-clue [data-logview="open"]');
   ok(await page.locator('#note-clue .cl-entry').count() === 1 && (await page.textContent('#note-clue .cl-entry .cl-turn')) === 'T2', 'Unresolved lists only T2');
   await page.click('#note-clue .cl-entry [data-edit]');
   await page.waitForSelector('.clue-dlg');
-  ok(await checked('.clue-dlg input[name="by"][value="2"]') && await checked('.clue-dlg input[name="what"][value="Wrench"]') && await checked('.clue-dlg .cl-shown input[value="1"]'),
-    '✎ opens it, filled in');
-  await page.click('.clue-dlg .cl-shown .type-chip:has(input[value="none"])');
+  ok(await checked('.clue-dlg input[name="by"][value="2"]') && await checked('.clue-dlg input[name="what"][value="Wrench"]') &&
+    (await page.getAttribute('.clue-dlg .cl-arow[data-p="1"] [data-ans="v"]', 'aria-pressed')) === 'true', '✎ opens it, filled in');
+  await page.click('.clue-dlg .cl-nobody');
   await page.click('.dlg button[value="ok"]');
   await page.waitForSelector('.clue-dlg', { state: 'detached' });
   ok((await page.textContent('#note-clue .cl-log')).includes('Nothing unresolved'), 'changed to nobody could show: nothing unresolved');
@@ -833,6 +846,32 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.fill('#search', '');
   await page.click('#undo');
   ok(!(await note()).clue.rowNotes['where:Ballroom'], 'undo takes back a note');
+  // you were asked, and showed a card: which one, and who has seen it
+  const logAsk = async () => {
+    await page.click('#note-clue .cl-log-btn2');
+    await page.waitForSelector('.clue-dlg');
+    await page.click('.clue-dlg .type-chip:has(input[name="by"][value="3"])');
+    await page.click('.clue-dlg .type-chip:has(input[name="who"][value="Miss Scarlet"])');
+    await page.click('.clue-dlg .type-chip:has(input[name="what"][value="Candlestick"])');
+    await page.click('.clue-dlg .type-chip:has(input[name="where"][value="Kitchen"])');
+    await page.click('.clue-dlg .cl-arow[data-p="0"] [data-ans="v"]');
+  };
+  await logAsk();
+  ok((await page.textContent('.clue-dlg .cl-seen-lbl')) === 'Which card did you show Cat?' && await page.isDisabled('.clue-dlg .cl-seen input[value="Candlestick"]'),
+    'you showed a card: which one? (only yours can be picked)');
+  await page.click('.clue-dlg .cl-seen .type-chip:has(input[value="Kitchen"])');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.clue-dlg', { state: 'detached' });
+  ok((await page.textContent('#note-clue .cl-entry >> nth=2 >> .cl-res')).includes('You showed Cat the Kitchen') && (await tagsOf('where:Kitchen', 0)) === 'C',
+    'logged: you showed Cat the Kitchen, and your Kitchen box says Cat has seen it');
+  await logAsk();
+  ok((await page.textContent('.clue-dlg .cl-seen')).includes('Kitchen · Cat has seen it'), 'next time Cat asks, it says which of yours Cat has seen');
+  await page.click('.dlg button[value="cancel"]');
+  await page.waitForSelector('.clue-dlg', { state: 'detached' });
+  await page.click('#note-clue [data-logview="players"]');
+  ok((await byPlayer(0)).includes('showed Cat the Kitchen') && (await page.textContent('#note-clue .cl-pblock[data-p="0"] .cl-yours')).includes('Kitchen Cat'),
+    'By player: what you showed, and who has seen each of your cards');
+  await page.click('#note-clue [data-logview="all"]');
   await page.click('#note-clue .cl-new');
   await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.clue && Object.keys(window.__notesmith.current.clue.marks).length === 0);
   n = await note();
