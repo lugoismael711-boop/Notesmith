@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.17.0';
+export const VERSION = '1.18.0';
 
 // ---------- state ----------
 
@@ -3081,6 +3081,9 @@ async function restoreFrom(file) {
   }
   renderList();
   if (cur) openNote(cur.id);
+  // the backup restored from is a backup: the reminder counts from when it was made
+  const made = Date.parse(data.exported) || 0;
+  if (made > lastBackupAt()) { setPref('lastBackup', new Date(made).toISOString()); syncBackupNag(); }
   toast(`Restored: ${added} new note${added === 1 ? '' : 's'}${updated ? `, ${updated} updated` : ''}.`);
 }
 $('#restore-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreFrom(f); });

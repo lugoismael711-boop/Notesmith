@@ -970,13 +970,18 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForSelector('#backup-nag:not([hidden])');
   const dlb = page.waitForEvent('download');
   await page.click('#backup-nag .bn-go');
-  const backup = JSON.parse(fs.readFileSync(await (await dlb).path(), 'utf8'));
+  const backupPath = await (await dlb).path(), backup = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
   await page.waitForFunction(() => document.querySelector('#backup-nag').hidden);
   ok(backup.app === 'Notesmith' && backup.notes.length > 5 && (await page.evaluate(() => Date.now() - Date.parse(localStorage.getItem('lastBackup')))) < 60000,
     'Back up now saves a backup of every note, and the reminder goes');
   await page.click('#app-menu');
   ok((await page.textContent('.menu')).includes('Last backup: today'), 'the ⋯ menu says when the last backup was');
   await page.click('.menu-scrim', { position: { x: 5, y: 5 } });
+  await page.evaluate(() => localStorage.removeItem('lastBackup'));
+  await page.setInputFiles('#restore-input', backupPath);
+  await page.waitForFunction(() => !!localStorage.getItem('lastBackup'));
+  ok((await page.evaluate(() => localStorage.getItem('lastBackup'))) === new Date(Date.parse(backup.exported)).toISOString(),
+    'restoring a backup counts as a backup, from when it was made (a fresh install doesn’t ask straight away)');
 
   console.log('iPad held upright');
   const tall = await browser.newContext({ ...devices['iPad Pro 11'], serviceWorkers: 'block' });
