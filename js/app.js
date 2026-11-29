@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.12.0';
+export const VERSION = '1.13.0';
 
 // ---------- state ----------
 
@@ -381,7 +381,7 @@ function searchText(n) {
   const m = meetingOf(n);
   return [n.title, typeOf(n).label, n.project || '', m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
-    ...(n.clue ? [...Object.values(n.clue.rowNotes || {}), ...Object.values(n.clue.notes || {}).flatMap((x) => Object.values(x || {}))].map(String) : []),
+    ...(n.clue ? clueTexts(n.clue) : []),
     ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
@@ -743,10 +743,22 @@ function clueOf(n) {
   const dh = clueDefaultHand(cards, raw.length);
   const players = raw.map((p, i) => ({ name: String((p && p.name) || (i ? `Player ${i + 1}` : 'Me')), hand: p && 'hand' in p ? handOf(p.hand) : dh }));
   const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+  const lists = (o) => Object.fromEntries(Object.entries(obj(o)).map(([k, v]) => [k, clueThoughts(v)]).filter(([, l]) => l.length));
   return { set, cards, players, marks: obj(c.marks),
-    notes: obj(c.notes),          // a note in a box: notes[card][player]
-    rowNotes: obj(c.rowNotes),    // a note beside a card: rowNotes[card]
+    notes: Object.fromEntries(Object.entries(obj(c.notes)).map(([k, m]) => [k, lists(m)]).filter(([, m]) => Object.keys(m).length)),  // a box's: notes[card][player]
+    rowNotes: lists(c.rowNotes),  // a card's own: rowNotes[card]
     log: Array.isArray(c.log) ? c.log.filter((e) => e && typeof e === 'object') : [] };
+}
+/** A note is a list of thoughts, in the order added: [{ id, text, at, turn }]. (It used to be one line of text.) */
+function clueThoughts(v) {
+  return (Array.isArray(v) ? v : typeof v === 'string' ? [{ text: v }] : [])
+    .filter((t) => t && typeof t.text === 'string' && t.text.trim())
+    .map((t, i) => ({ id: String(t.id || 't' + i), text: t.text, at: typeof t.at === 'string' ? t.at : '', turn: Number.isFinite(t.turn) ? t.turn : null }));
+}
+/** Every note's text, for search. */
+function clueTexts(cl) {
+  return [...Object.values(cl.rowNotes || {}), ...Object.values(cl.notes || {}).flatMap((x) => Object.values(x || {}))]
+    .flatMap((v) => (Array.isArray(v) ? v.map((t) => (t && t.text) || '') : [String(v)]));
 }
 
 /**
@@ -888,17 +900,18 @@ function clueSummary(n) {
     log: clueRead(c, d).map((x) => `T${x.n}. ${pn(x.by)}: ${x.e.who} · ${x.e.what} · ${x.e.where} → ` +
       `${x.kind === 'none' ? 'nobody could show a card' : x.chain.map(([p, v]) => `${pn(p)} ${v === 'v' ? '✓' : '✗'}`).join(', ')}. ${clueResult(c, x)}.`),
     notes: d.cards.flatMap((cd) => [
-      ...(c.rowNotes[cd.key] ? [`${cd.name}: ${c.rowNotes[cd.key]}`] : []),
-      ...Object.entries(c.notes[cd.key] || {}).filter(([, v]) => v).map(([p, v]) => `${cd.name}, ${pn(+p)}: ${v}`),
+      ...(c.rowNotes[cd.key] || []).map((t) => `${cd.name}: ${t.text}`),
+      ...Object.entries(c.notes[cd.key] || {}).flatMap(([p, l]) => l.map((t) => `${cd.name}, ${pn(+p)}: ${t.text}`)),
     ]),
   };
 }
 
 function renderClue() {
   const box = $('#note-clue');
-  if (!cur || typeOf(cur).id !== 'clue') { box.hidden = true; box.innerHTML = ''; return; }
+  if (!cur || typeOf(cur).id !== 'clue') { box.hidden = true; box.innerHTML = ''; hideSide(); return; }
   const c = clueOf(cur), d = deduce(c), P = c.players.length;
   if (clueFocusNote !== cur.id) { clueFocus = null; clueOpenOnly = false; clueFocusNote = cur.id; }
+  if (side && side.note !== cur.id) hideSide();
   const R = clueRead(c, d);
   clueView = R.map((x) => ({ id: x.id, open: clueUnresolved(x) }));
   const F = (clueFocus && R.find((x) => x.id === clueFocus)) || null;      // the suggestion lit up on the grid
@@ -911,7 +924,7 @@ function renderClue() {
     return `<div class="cl-ans ${sol ? 'found' : ''}"><span class="cl-ans-k">${label}</span>` +
       (sol ? `<b>${esc(clueName(sol))}</b>` : `<b>${left.length} left</b>${left.length && left.length <= 4 ? `<i>${left.map(esc).join(' · ')}</i>` : ''}`) + '</div>';
   }).join('');
-  const notesMode = clueMode === 'notes', im = kbdOn() ? 'text' : 'none';
+  const notesMode = clueMode === 'notes';
   const head = `<tr><th></th>${c.players.map((p, i) => {
     const known = d.cards.filter((cd) => d.K[cd.key][i] === 'v').length;
     return `<th class="${i ? '' : 'me'}">${esc(p.name)}<small>${known}${p.hand != null ? '/' + p.hand : ''}</small></th>`;
@@ -924,19 +937,24 @@ function renderClue() {
       const user = m[p] || '', auto = d.K[key][p] || '';
       const show = user === 'v' || user === 'x' ? user : auto || user;
       const kind = show && show === user ? 'mine' : show ? 'auto' : '';
-      const note = (c.notes[key] || {})[p] || '';
+      const th = (c.notes[key] || {})[p] || [], last = th.length ? th[th.length - 1].text : '';     // its thoughts: the latest shows
+      const more = th.length > 1 ? `<span class="cl-count" aria-hidden="true">${th.length}</span>` : '';
+      const said = th.length ? `, ${th.length} note${th.length > 1 ? 's' : ''}: ${last}` : '';
+      const sel = side && side.key === key && side.p === p ? ' cl-sel' : '';                         // open on the side
       const tdc = (p ? '' : 'me') + (F && F.shown === p && fkeys.has(key) ? ' cl-fshow' : '');     // who showed, outlined
       if (notesMode) {
-        // write a note in the box (the mark shows faintly behind it)
-        return `<td class="${tdc} cl-ncell"><span class="cl-bg ${show}" aria-hidden="true">${SYM[show] || ''}</span>` +
-          `<input class="cl-note-in" data-key="${esc(key)}" data-p="${p}" value="${esc(note)}" maxlength="24" autocomplete="off" autocapitalize="off" inputmode="${im}" aria-label="Note: ${esc(nm)}, ${esc(pl.name)}"></td>`;
+        // tap to open the box's notes on the side (its mark shows faintly behind)
+        return `<td class="${tdc} cl-ncell"><button type="button" class="cl-nbox${sel}" data-key="${esc(key)}" data-p="${p}" aria-label="Notes: ${esc(nm)}, ${esc(pl.name)}${esc(said)}">` +
+          `<span class="cl-bg ${show}" aria-hidden="true">${SYM[show] || ''}</span>${last ? `<span class="cl-note">${esc(last)}</span>` : ''}${more}</button></td>`;
       }
-      return `<td class="${tdc}"><button type="button" class="cl-cell ${show} ${kind} ${note ? 'has-note' : ''}" data-key="${esc(key)}" data-p="${p}" aria-label="${esc(nm)}, ${esc(pl.name)}: ${SAY[show] || 'unknown'}${note ? `, note: ${esc(note)}` : ''}">` +
-        `<span class="cl-sym">${SYM[show] || ''}</span>${note ? `<span class="cl-note">${esc(note)}</span>` : ''}</button></td>`;
+      return `<td class="${tdc}"><button type="button" class="cl-cell ${show} ${kind} ${th.length ? 'has-note' : ''}${sel}" data-key="${esc(key)}" data-p="${p}" aria-label="${esc(nm)}, ${esc(pl.name)}: ${SAY[show] || 'unknown'}${esc(said)}">` +
+        `<span class="cl-sym">${SYM[show] || ''}</span>${last ? `<span class="cl-note">${esc(last)}</span>` : ''}${more}</button></td>`;
     }).join('');
-    const rn = c.rowNotes[key] || '';
+    const rn = c.rowNotes[key] || [], rsel = side && side.key === key && side.p == null ? ' cl-sel' : '';
     return `<tr class="${cls}"><th>${d.solution[cat] === key ? '★ ' : ''}${esc(nm)}</th>${cells}` +
-      `<td class="cl-rn"><input class="cl-rownote" data-key="${esc(key)}" value="${esc(rn)}" maxlength="120" autocomplete="off" inputmode="${im}" aria-label="Notes on ${esc(nm)}"></td></tr>`;
+      `<td class="cl-rn"><button type="button" class="cl-rownote${rsel}" data-key="${esc(key)}" aria-label="Notes on ${esc(nm)}${rn.length ? `: ${rn.length}` : ''}">` +
+      (rn.length ? `<span class="cl-rn-text">${esc(rn[rn.length - 1].text)}</span>${rn.length > 1 ? `<span class="cl-count" aria-hidden="true">${rn.length}</span>` : ''}`
+        : '<span class="cl-rn-add" aria-hidden="true">＋</span>') + '</button></td></tr>';
   }).join('')).join('');
   // the suggestions: each turn, who was asked, and what it tells you now
   const nOpen = R.filter(clueUnresolved).length;
@@ -965,8 +983,8 @@ function renderClue() {
     ${d.conflicts.size ? '<p class="cl-warn">Some marks can’t all be true (the red rows). Check them, or undo the last change.</p>' : ''}
     ${fbar}<div class="cl-wrap"><table class="cl-grid"><thead>${head}</thead><tbody>${rows}</tbody></table></div>
     <p class="cl-legend">${notesMode
-      ? 'Notes: write in any box, a turn number or initials, say. Enter moves down. Switch back to Marks to mark the boxes.'
-      : 'Tap a box: ✗ doesn’t have it · ✓ has it · ? maybe. Faint marks are worked out for you, from your marks, the cards in each hand and the suggestions. Switch to Notes to write in the boxes.'}</p>
+      ? 'Notes: tap a box to open its notes on the side. Write a thought and tap Add, as many as you like. Each card’s Notes open the same way. Switch back to Marks to mark the boxes.'
+      : 'Tap a box: ✗ doesn’t have it · ✓ has it · ? maybe. Faint marks are worked out for you, from your marks, the cards in each hand and the suggestions. Switch to Notes to write about a box; a card’s Notes open on the side.'}</p>
     <div class="cl-log"><div class="cl-log-head"><div class="ai-title"><b>Suggestions</b><span class="ai-count">${R.length || ''}</span></div>
       ${R.length ? `<span class="cl-logview" role="group" aria-label="Which suggestions"><button type="button" data-logview="all" aria-pressed="${!clueOpenOnly}">All</button>` +
         `<button type="button" data-logview="open" aria-pressed="${clueOpenOnly}">Unresolved${nOpen ? ` <span class="cl-n">${nOpen}</span>` : ''}</button></span>` : ''}
@@ -974,6 +992,7 @@ function renderClue() {
       ${log ? `<ol class="cl-entries">${log}</ol>` : `<p class="ai-none">${R.length ? 'Nothing unresolved: every suggestion is worked out.' : 'None logged yet. After each suggestion, tap ＋ Log.'}</p>`}
       ${R.length ? '<p class="cl-legend">Tap one to see it on the grid. Unresolved: someone showed a card, and which one isn’t known yet.</p>' : ''}</div>`;
   box.hidden = false;
+  renderSide();
 }
 
 /** Players (seating order, cards in hand) and the cards of the edition you play. */
@@ -1048,10 +1067,10 @@ async function clueSetup(isNew) {
   for (const [k, m] of Object.entries(c.notes)) {
     if (!keys.has(k) || !m) continue;
     const mm = {};
-    for (const [p, v] of Object.entries(m)) if (+p < count && v) mm[p] = v;
-    notes[k] = mm;
+    for (const [p, v] of Object.entries(m)) if (+p < count && v.length) mm[p] = v;
+    if (Object.keys(mm).length) notes[k] = mm;
   }
-  for (const [k, v] of Object.entries(c.rowNotes)) if (keys.has(k) && v) rowNotes[k] = v;
+  for (const [k, v] of Object.entries(c.rowNotes)) if (keys.has(k) && v.length) rowNotes[k] = v;
   pushUndo();
   cur.clue = { set, cards, players, marks, notes, rowNotes, log };
   save();
@@ -1162,38 +1181,237 @@ function clueShowFocus() {
   stopGlide();
   sc.scrollTo({ top: Math.max(0, sc.scrollTop + top - barH - off), behavior: 'smooth' });
 }
-/** The next note field down the same column (Enter in a note). */
-function clueNextField(t) {
-  const sel = t.classList.contains('cl-rownote') ? '.cl-rownote' : `.cl-note-in[data-p="${t.dataset.p}"]`;
-  const list = [...clueEl.querySelectorAll(sel)], next = list[list.indexOf(t) + 1];
-  if (next) next.focus({ preventScroll: false }); else t.blur();
+
+// ---------- the Clue tracker: a box's notes, on the side ----------
+// A box (a card and a player), or a card's own Notes, opens here: its thoughts in the order added, and Add for
+// another. Beside the page on iPad; from the bottom on iPhone, and on an iPad page too narrow to share.
+
+const sideEl = $('#clue-side'), sideIn = $('.cs-input', sideEl), sideList = $('.cs-list', sideEl);
+let side = null;            // what's open: { note, key, p } (p null: the card's own notes)
+let sideEditing = null;     // the thought being changed (its id)
+let sideLast = null;        // what the side last showed (to start a new one at its newest thought)
+const sideOf = (c, s = side) => (s.p == null ? c.rowNotes[s.key] || [] : (c.notes[s.key] || {})[s.p] || []);
+
+/**
+ * Beside the page on an iPad held sideways, otherwise from the bottom. Beside a page that would be left too
+ * narrow, the notes list steps aside while it's open (and comes back with Done).
+ */
+function sideLayout() {
+  if (sideEl.hidden) return;
+  const dock = innerWidth >= 1000, was = sideEl.classList.contains('dock'), body = document.body;
+  if (!dock) body.classList.remove('side-list-away');
+  const width = (w) => Math.round(Math.max(280, Math.min(360, w * 0.36)));
+  let w = $('#note-pane').clientWidth;
+  if (dock && !body.classList.contains('list-hidden') && !body.classList.contains('side-list-away') && w - width(w) < 640) {
+    body.classList.add('side-list-away');          // the page gets the whole width
+    w = innerWidth;
+  }
+  const sw = width(w);
+  sideEl.classList.toggle('dock', dock);
+  sideEl.classList.toggle('sheet', !dock);
+  sideEl.style.width = dock ? sw + 'px' : '';
+  $('#side-room').style.height = dock ? '' : sideEl.offsetHeight + 'px';      // room to scroll the grid clear of the sheet
+  if (dock !== was) requestAnimationFrame(() => { if (cur) renderBlocks(); });  // the page changed width
 }
-clueEl.addEventListener('input', (e) => {
-  const t = e.target;
-  if (!cur || !t.matches || !t.matches('.cl-note-in, .cl-rownote')) return;
-  pushUndo(true);
-  cur.clue = clueOf(cur);
-  const key = t.dataset.key, v = t.value;
-  if (t.classList.contains('cl-rownote')) {
-    if (v.trim()) cur.clue.rowNotes[key] = v; else delete cur.clue.rowNotes[key];
+new ResizeObserver(() => sideLayout()).observe($('#note-pane'));
+
+function openSide(key, p) {
+  if (!cur) return;
+  if (side && (side.key !== key || side.p !== p)) sideCommit();      // what was written goes where it was written
+  side = { note: cur.id, key, p };
+  sideEl.hidden = false;
+  sideLayout();
+  renderClue();                                                      // the box is outlined, and the side drawn
+  if (!kbdOn() || !sideOf(clueOf(cur)).length) sideIn.focus({ preventScroll: true });
+  requestAnimationFrame(sideShowBox);
+}
+/** Put the side away. */
+function hideSide() {
+  if (sideEl.hidden && !side) return;
+  const dock = !sideEl.hidden && sideEl.classList.contains('dock');
+  side = null;
+  sideEditing = null;
+  sideLast = null;
+  if (sideEl.contains(document.activeElement)) document.activeElement.blur();
+  sideEl.hidden = true;
+  sideEl.classList.remove('dock', 'sheet');
+  document.body.classList.remove('side-list-away');   // the notes list comes back
+  $('#side-room').style.height = '';
+  if (dock) requestAnimationFrame(() => { if (cur) renderBlocks(); });
+}
+/** Keep what's being written on the side: a changed thought is saved, and one not added yet is added. */
+function sideCommit() {
+  if (!side || !cur || cur.id !== side.note) return;
+  const ed = sideEditing && $('.cs-edit', sideEl);
+  if (ed) saveThought(sideEditing, ed.value);
+  if (sideIn.value.trim()) addThought();
+}
+function closeSide() {
+  sideCommit();
+  hideSide();
+  renderClue();
+}
+
+function renderSide() {
+  if (!side) return;
+  if (!cur || cur.id !== side.note || typeOf(cur).id !== 'clue') return hideSide();
+  const c = clueOf(cur), d = deduce(c), P = c.players.length, isBox = side.p != null;
+  if (!d.K[side.key] || (isBox && side.p >= P)) return hideSide();      // that card or player has gone
+  const nm = clueName(side.key), pl = isBox ? c.players[side.p].name : '';
+  let state;
+  if (isBox) {
+    const m = (c.marks[side.key] || {})[side.p] || '', auto = d.K[side.key][side.p] || '';
+    const k = m === 'v' || m === 'x' ? m : auto;
+    state = k ? `${k === 'v' ? 'has it' : 'doesn’t have it'}${k !== m ? ' (worked out)' : ''}` : m === 'q' ? 'maybe' : 'not known yet';
+    $('.cs-marks', sideEl).innerHTML = [['x', '✗', 'Doesn’t have it'], ['v', '✓', 'Has it'], ['q', '?', 'Maybe']].map(([v, s, say]) =>
+      `<button type="button" data-mark="${v}" aria-pressed="${m === v}" class="${!m && auto === v ? 'auto' : ''}" aria-label="${say}">${s}</button>`).join('');
   } else {
-    const m = cur.clue.notes[key] || (cur.clue.notes[key] = {});
-    if (v.trim()) m[t.dataset.p] = v; else delete m[t.dataset.p];
+    const h = clueHolder(d, side.key, P), cat = side.key.slice(0, side.key.indexOf(':'));
+    state = d.solution[cat] === side.key ? 'in the envelope' : h >= 0 ? `${c.players[h].name} has it` : 'nobody is known to have it yet';
+  }
+  $('.cs-marks', sideEl).hidden = !isBox;
+  $('.cs-name', sideEl).textContent = nm;
+  $('.cs-sub', sideEl).textContent = isBox ? `${pl}: ${state}` : `The card: ${state}`;
+  sideEl.setAttribute('aria-label', `Notes: ${nm}${isBox ? ', ' + pl : ''}`);
+  // the thoughts, oldest first (one being changed keeps what's typed in it)
+  const list = sideOf(c), at = side.key + '|' + side.p, fresh = at !== sideLast;
+  sideLast = at;
+  if (sideEditing && !list.some((t) => t.id === sideEditing)) sideEditing = null;
+  const ed0 = sideEditing && $('.cs-edit', sideEl), draft = ed0 ? ed0.value : null, hadFocus = !!ed0 && document.activeElement === ed0;
+  const top = sideList.scrollTop;
+  sideList.innerHTML = list.length ? list.map((t) => t.id === sideEditing
+    ? `<li class="cs-item editing" data-t="${esc(t.id)}"><textarea class="cs-edit" rows="3" aria-label="Change this note" autocomplete="off" autocapitalize="sentences" enterkeyhint="done">${esc(draft ?? t.text)}</textarea>` +
+      `<div class="cs-meta"><span></span><button type="button" class="cs-btn" data-tcancel>Cancel</button><button type="button" class="cs-btn cs-save" data-tsave="${esc(t.id)}">Save</button></div></li>`
+    : `<li class="cs-item" data-t="${esc(t.id)}"><div class="cs-text">${esc(t.text)}</div>` +
+      `<div class="cs-meta"><span>${esc(thoughtWhen(t))}</span><button type="button" class="cs-icon" data-tedit="${esc(t.id)}" aria-label="Change this note">✎</button>` +
+      `<button type="button" class="cs-icon" data-tdel="${esc(t.id)}" aria-label="Delete this note">×</button></div></li>`).join('')
+    : '<li class="cs-none">Nothing yet. Write a thought below and tap Add, then keep adding.</li>';
+  sideList.scrollTop = fresh ? sideList.scrollHeight : top;
+  const ed = $('.cs-edit', sideEl);
+  if (ed) { setInputMode(ed); if (hadFocus) ed.focus({ preventScroll: true }); }
+  sideIn.placeholder = list.length ? 'Another thought…' : 'Add a thought…';
+  setInputMode(sideIn);
+}
+/** When a thought was added: the time (the date too, another day), and after which suggestion. */
+function thoughtWhen(t) {
+  const d = t.at ? new Date(t.at) : null;
+  const when = !d || isNaN(d) ? '' : d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return [when, t.turn ? `after T${t.turn}` : ''].filter(Boolean).join(' · ');
+}
+
+function addThought() {
+  if (!side || !cur) return;
+  const text = sideIn.value.trim();
+  if (!text) return;
+  pushUndo();
+  cur.clue = clueOf(cur);
+  const c = cur.clue, t = { id: uid('t'), text, at: now(), turn: c.log.length };
+  if (side.p == null) (c.rowNotes[side.key] || (c.rowNotes[side.key] = [])).push(t);
+  else { const m = c.notes[side.key] || (c.notes[side.key] = {}); (m[side.p] || (m[side.p] = [])).push(t); }
+  sideIn.value = '';
+  sizeSideIn();
+  save();
+  renderClue();
+  sideList.scrollTop = sideList.scrollHeight;          // the newest, just above the field
+}
+/** Change the open list's thought `id` with fn(list, index). */
+function changeThought(id, fn) {
+  if (!sideOf(clueOf(cur)).some((t) => t.id === id)) return false;
+  pushUndo();
+  cur.clue = clueOf(cur);
+  const list = sideOf(cur.clue);
+  fn(list, list.findIndex((t) => t.id === id));
+  if (!list.length) {                                  // no empty lists left behind
+    if (side.p == null) delete cur.clue.rowNotes[side.key];
+    else { const m = cur.clue.notes[side.key]; delete m[side.p]; if (!Object.keys(m).length) delete cur.clue.notes[side.key]; }
   }
   save();
+  renderClue();
+  return true;
+}
+function delThought(id) {
+  if (sideEditing === id) sideEditing = null;
+  if (changeThought(id, (l, i) => l.splice(i, 1))) toast('Note deleted', 'Undo', undo);
+}
+function saveThought(id, text) {
+  const t0 = sideOf(clueOf(cur)).find((t) => t.id === id);
+  sideEditing = null;
+  text = String(text || '').trim();
+  if (!t0 || t0.text === text) return renderSide();
+  if (!text) return delThought(id);
+  changeThought(id, (l, i) => { l[i] = { ...l[i], text }; });
+}
+function sideMark(v) {
+  pushUndo();
+  cur.clue = clueOf(cur);
+  const marks = cur.clue.marks, m = marks[side.key] || (marks[side.key] = {});
+  if (m[side.p] === v) delete m[side.p]; else m[side.p] = v;
+  save();
+  renderClue();
+  renderList();
+}
+/** Keep the open box in sight: clear of the sheet, and sideways in a grid wider than the page. */
+function sideShowBox() {
+  const b = clueEl.querySelector('.cl-sel');
+  if (!b || !side) return;
+  const sc = $('#note-scroll'), s = sc.getBoundingClientRect(), r = b.getBoundingClientRect();
+  const bottom = sideEl.classList.contains('sheet') ? Math.min(s.bottom, sideEl.getBoundingClientRect().top) : s.bottom;
+  stopGlide();
+  if (r.bottom > bottom - 10) sc.scrollTop += r.bottom - bottom + 24;
+  else if (r.top < s.top + 10) sc.scrollTop -= s.top + 10 - r.top + 24;
+  const wrap = b.closest('.cl-wrap'), w = wrap && wrap.getBoundingClientRect();
+  if (w && r.right > w.right) wrap.scrollLeft += r.right - w.right + 8;
+  else if (w && r.left < w.left) wrap.scrollLeft -= w.left - r.left + 8;
+}
+function sizeSideIn() { sideIn.style.height = 'auto'; sideIn.style.height = Math.min(150, sideIn.scrollHeight + 2) + 'px'; }
+
+sideEl.addEventListener('click', (e) => {
+  if (!side || !cur) return;
+  if (e.target.closest('.cs-close')) return closeSide();
+  const mk = e.target.closest('[data-mark]');
+  if (mk) return sideMark(mk.dataset.mark);
+  const ed = e.target.closest('[data-tedit]');
+  if (ed) {
+    sideEditing = ed.dataset.tedit;
+    renderSide();
+    const ta = $('.cs-edit', sideEl);
+    if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    return;
+  }
+  if (e.target.closest('[data-tcancel]')) { sideEditing = null; renderSide(); return; }
+  const sv = e.target.closest('[data-tsave]');
+  if (sv) return saveThought(sv.dataset.tsave, ($('.cs-edit', sideEl) || {}).value);
+  const del = e.target.closest('[data-tdel]');
+  if (del) return delThought(del.dataset.tdel);
 });
-clueEl.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.matches && e.target.matches('.cl-note-in, .cl-rownote')) { e.preventDefault(); clueNextField(e.target); }
+// Add keeps the field, and the keyboard, ready for the next thought
+const sideAdd = $('.cs-add-btn', sideEl);
+sideAdd.addEventListener('pointerdown', (e) => { e.preventDefault(); addThought(); });
+sideAdd.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+sideAdd.addEventListener('click', (e) => { if (e.detail === 0) addThought(); });     // a keyboard or VoiceOver
+sideIn.addEventListener('input', sizeSideIn);
+sideEl.addEventListener('keydown', (e) => {
+  const t = e.target, cl = t.classList || { contains: () => false };
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    if (cl.contains('cs-input')) { e.preventDefault(); addThought(); return; }
+    if (cl.contains('cs-edit')) { e.preventDefault(); saveThought(sideEditing, t.value); return; }
+  }
+  if (e.key === 'Escape') { if (cl.contains('cs-edit')) { sideEditing = null; renderSide(); } else closeSide(); }
 });
+
 clueEl.addEventListener('click', (e) => {
   if (!cur) return;
   const md = e.target.closest('[data-mode]');
   if (md) {
     clueMode = md.dataset.mode;
     renderClue();
-    if (clueMode === 'notes') toast('Write a note in any box');
+    if (clueMode === 'notes') toast('Tap a box to open its notes');
     return;
   }
+  const nb = e.target.closest('.cl-nbox, .cl-rownote');      // a box (in Notes) or a card's Notes: open on the side
+  if (nb) { openSide(nb.dataset.key, nb.classList.contains('cl-rownote') ? null : +nb.dataset.p); return; }
   const cell = e.target.closest('.cl-cell');
   if (cell) {
     pushUndo();
@@ -1463,6 +1681,8 @@ $('#note-info').addEventListener('click', editInfo);
 // ---------- opening a note ----------
 
 function openNote(id) {
+  sideCommit();
+  hideSide();
   if (cur && saveT) flush();
   pad.close();
   const n = all.find((x) => x.id === id);
@@ -1526,15 +1746,19 @@ function inkBlockEl(b) {
   </div>`);
 }
 
+/** How wide a photo is on the page: the size it was given (a share of the page), or as wide as fits, at most 60% of the screen tall. */
+const photoWidth = (b) => (b.pct ? b.pct + '%' : `min(100%, calc(60vh / ${(b.h && b.w) ? b.h / b.w : 0.75}))`);
+const gripLabel = (b) => `Photo size: ${b.pct ? b.pct + '%' : 'auto'}. Drag to resize, or tap for sizes`;
 function photoBlockEl(b) {
-  const r = (b.h && b.w) ? b.h / b.w : 0.75;
   const e = el(`<figure class="blk blk-photo" data-id="${esc(b.id)}">
-    <button type="button" class="ph-open" aria-label="Open photo"><img alt="${esc(b.desc || 'Photo')}" style="aspect-ratio:${b.w || 4} / ${b.h || 3}"></button>
+    <div class="ph-frame" style="width:${photoWidth(b)}">
+      <button type="button" class="ph-open" aria-label="Open photo"><img alt="${esc(b.desc || 'Photo')}" style="aspect-ratio:${b.w || 4} / ${b.h || 3}"></button>
+      <button type="button" class="blk-more" aria-label="Photo options">⋯</button>
+      <button type="button" class="ph-grip" aria-label="${esc(gripLabel(b))}"></button>
+    </div>
     <figcaption><button type="button" class="ph-desc ${b.desc ? '' : 'empty'}">${esc(b.desc || 'Add a description')}</button></figcaption>
-    <button type="button" class="blk-more" aria-label="Photo options">⋯</button>
   </figure>`);
   const img = e.querySelector('img');
-  img.style.maxWidth = `min(100%, calc(60vh / ${r}))`;
   img.addEventListener('load', () => snapBlock(e));
   media.load(b.media).then(() => { img.src = media.url(b.media) || ''; });
   return e;
@@ -1744,7 +1968,7 @@ const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
 function syncKbdKey() {
   $('#kbd-key').setAttribute('aria-pressed', String(kbdOn()));
-  for (const f of $$('#note-title, #search, .ai-text, .ai-owner-in, .cl-note-in, .cl-rownote')) setInputMode(f);
+  for (const f of $$('#note-title, #search, .ai-text, .ai-owner-in, .cs-input, .cs-edit')) setInputMode(f);
 }
 
 function setKeyboard(on) {
@@ -1753,7 +1977,7 @@ function setKeyboard(on) {
   const active = document.activeElement;
   for (const ta of $$('.tb-ta')) setInputMode(ta);
   // iOS reads inputmode only when a field gets the focus
-  if (active && active.matches && active.matches('#note-title, #search')) { active.blur(); active.focus({ preventScroll: true }); return; }
+  if (active && active.matches && active.matches('#note-title, #search, .cs-input, .cs-edit')) { active.blur(); active.focus({ preventScroll: true }); return; }
   let ta = active && active.classList && active.classList.contains('tb-ta') ? active : null;
   if (!ta && lastFocus) ta = $(`.blk-text[data-id="${CSS.escape(lastFocus.id)}"] .tb-ta`);
   if (!ta) ta = $$('.tb-ta').pop();
@@ -1989,10 +2213,11 @@ const stopRepeat = () => { clearTimeout(repeatT); repeatT = null; };
 function runKey(k) {
   if (k === 'kbd') return setKeyboard(!kbdOn());
   const f = document.activeElement;
-  if (f && f.closest && f.closest('#note-actions, #note-clue') && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date' && f.type !== 'number') {
+  if (f && f.closest && f.closest('#note-actions, #clue-side') && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date' && f.type !== 'number') {
     lastKeyT = performance.now();
     if (k === 'enter' && f.classList.contains('ai-text')) addAction(f.closest('.ai-row').dataset.ai);
-    else if (k === 'enter' && f.closest('#note-clue')) clueNextField(f);
+    else if (k === 'enter' && f.classList.contains('cs-input')) addThought();
+    else if (k === 'enter' && f.classList.contains('cs-edit')) saveThought(sideEditing, f.value);
     else if (k === 'bksp') {
       const s = f.selectionStart, e = f.selectionEnd;
       if (s !== e) f.setRangeText('', s, e, 'end');
@@ -2192,18 +2417,21 @@ blocksEl.addEventListener('click', async (e) => {
   if (e.target.closest('.ink-view')) return editInk(b);
   if (e.target.closest('.ph-open')) return viewPhoto(b);
   if (e.target.closest('.ph-desc')) return describe(b);
+  const grip = e.target.closest('.ph-grip');
+  if (grip) { if (performance.now() - gripT > 250) pickSize(b, await menu(grip, photoSizeItems(b))); return; }
   const more = e.target.closest('.blk-more');
   if (!more) return;
   const others = cur.blocks.filter((x) => x.type !== 'text');
   const k = others.indexOf(b);
   const items = b.type === 'ink'
     ? [{ label: '✎ Edit handwriting', value: 'edit' }, { label: 'Aa Convert to text…', value: 'convert' }]
-    : [{ label: '⤢ Open', value: 'open' }, { label: '✎ Description…', value: 'desc' }, { label: '✏︎ Markup', value: 'markup' }];
+    : [{ label: '⤢ Open', value: 'open' }, { label: '✎ Description…', value: 'desc' }, { label: '✏︎ Markup', value: 'markup' }, '-', ...photoSizeItems(b)];
   items.push('-',
     { label: '↑ Move up', value: 'up', disabled: k === 0 && cur.blocks.indexOf(b) <= 1 },
     { label: '↓ Move down', value: 'down', disabled: k === others.length - 1 && cur.blocks.indexOf(b) >= cur.blocks.length - 2 },
     '-', { label: '🗑 Delete', value: 'delete', danger: true });
   const v = await menu(more, items);
+  pickSize(b, v);
   if (v === 'edit') editInk(b);
   else if (v === 'convert') convertInk(b);
   else if (v === 'open') viewPhoto(b);
@@ -2215,6 +2443,74 @@ blocksEl.addEventListener('click', async (e) => {
     if (b.type === 'photo') deletePhoto(b);
     else { pushUndo(); removeBlock(b); toast('Handwriting deleted', 'Undo', undo); }
   }
+});
+
+
+// ---------- photo sizes ----------
+
+/** Give a photo a size: a share of the page's width (20 to 100%), or null: as wide as fits. */
+function setPhotoSize(b, pct) {
+  pct = pct ? Math.max(20, Math.min(100, Math.round(pct))) : null;
+  if ((b.pct || null) !== pct) {
+    pushUndo();
+    if (pct) b.pct = pct; else delete b.pct;
+    save();
+  }
+  const fig = $(`.blk-photo[data-id="${CSS.escape(b.id)}"]`);
+  if (!fig) return;
+  fig.querySelector('.ph-frame').style.width = photoWidth(b);
+  fig.querySelector('.ph-grip').setAttribute('aria-label', gripLabel(b));
+  snapBlock(fig);
+}
+const PHOTO_SIZES = [['Small (⅓ of the page)', 33], ['Medium (½)', 50], ['Large (¾)', 75], ['Full width', 100]];
+function photoSizeItems(b) {
+  const own = b.pct && !PHOTO_SIZES.some(([, p]) => p === b.pct);
+  return [{ note: 'Size (or drag the ⤡ corner)' },
+    ...PHOTO_SIZES.map(([label, p]) => ({ label, value: 'sz:' + p, checked: b.pct === p })),
+    ...(own ? [{ label: `${b.pct}%, as you sized it`, value: 'sz:' + b.pct, checked: true }] : []),
+    { label: 'Auto (fits on the screen)', value: 'sz:auto', checked: !b.pct }];
+}
+function pickSize(b, v) { if (typeof v === 'string' && v.startsWith('sz:')) setPhotoSize(b, v === 'sz:auto' ? null : +v.slice(3)); }
+
+// drag a photo's ⤡ corner to resize it, with a finger or the Pencil (a tap offers the sizes)
+let gripT = -Infinity;      // when a drag last ended: the click that comes with it isn't a tap
+blocksEl.addEventListener('pointerdown', (e) => {
+  const grip = e.target.closest('.ph-grip');
+  if (!grip || !cur) return;
+  e.stopPropagation();                                   // a resize, not a scroll
+  if (e.pointerType === 'mouse') e.preventDefault();
+  const fig = grip.closest('.blk-photo'), frame = grip.parentElement, b = blockById(fig.dataset.id);
+  if (!b) return;
+  const colW = fig.clientWidth || 1, w0 = frame.getBoundingClientRect().width, ar = (b.w || 4) / (b.h || 3);
+  const x0 = e.clientX, y0 = e.clientY, id = e.pointerId;
+  let pct = null;
+  try { grip.setPointerCapture(id); } catch {}
+  const tip = el('<span class="ph-tip" aria-hidden="true"></span>');
+  const move = (ev) => {
+    if (ev.pointerId !== id) return;
+    const dx = ev.clientX - x0, dy = (ev.clientY - y0) * ar;           // down the photo counts as across it
+    if (pct == null && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;   // a tap, so far
+    if (pct == null) { frame.append(tip); fig.classList.add('resizing'); }
+    pct = Math.max(20, Math.min(100, Math.round((w0 + (Math.abs(dx) >= Math.abs(dy) ? dx : dy)) / colW * 100)));
+    for (const s of [25, 33, 50, 67, 75, 100]) if (Math.abs(pct - s) <= 2) pct = s;    // the usual sizes hold on a little
+    frame.style.width = pct + '%';
+    tip.textContent = pct + '%';
+    snapBlock(fig);
+  };
+  const end = (ev) => {
+    if (ev.pointerId !== id) return;
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', end);
+    grip.removeEventListener('pointercancel', end);
+    tip.remove();
+    fig.classList.remove('resizing');
+    if (pct == null) return;                             // a tap: the sizes come with the click
+    gripT = performance.now();
+    setPhotoSize(b, pct);
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
 });
 
 $('#undo').addEventListener('click', undo);
@@ -2304,6 +2600,7 @@ function applyListHidden() {
   b.title = b.getAttribute('aria-label');
 }
 $('#side-btn').addEventListener('click', () => {
+  if (document.body.classList.contains('side-list-away')) { closeSide(); return; }   // the list stepped aside for the notes
   setPref('listHidden', pref('listHidden', 'false') === 'true' ? 'false' : 'true');
   applyListHidden();
   requestAnimationFrame(() => { if (cur) renderBlocks(); });   // the page changed width
@@ -2369,7 +2666,7 @@ async function exportHTML(n) {
     } else {
       const rec = await media.load(b.media);
       const src = rec ? await blobToDataURL(rec.blob) : '';
-      parts.push(`<figure class="ph"><img src="${src}" alt="${esc(b.desc || b.name || 'Photo')}">${b.desc ? `<figcaption>${esc(b.desc)}</figcaption>` : ''}</figure>`);
+      parts.push(`<figure class="ph"><img src="${src}" alt="${esc(b.desc || b.name || 'Photo')}"${b.pct ? ` style="width:${b.pct}%"` : ''}>${b.desc ? `<figcaption>${esc(b.desc)}</figcaption>` : ''}</figure>`);
     }
   }
   const title = noteTitle(n);

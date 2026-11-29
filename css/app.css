@@ -169,7 +169,8 @@ body.show-note #note-pane { display: flex; }
 
 .note-bar { background: var(--paper); border-bottom: 1px solid rgba(0, 0, 0, 0.08); }
 /* the browser never scrolls the page by touch (so the Pencil can't move it); fingers scroll it in app.js */
-#note-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; background: var(--paper); touch-action: none; }
+#note-body { flex: 1; min-height: 0; display: flex; position: relative; }      /* the page, and the Clue notes beside it */
+#note-scroll { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--paper); touch-action: none; }
 #note-page {
   position: relative; min-height: 100%;
   padding: 18px max(var(--pr), env(safe-area-inset-right)) 0 calc(var(--pl) + env(safe-area-inset-left));
@@ -306,14 +307,15 @@ body.show-note #note-pane { display: flex; }
 
 /* photos are taped in */
 .blk-photo { margin: 0; padding-top: 16px; }
-.ph-open { position: relative; display: block; max-width: 100%; }
+.ph-frame { position: relative; max-width: 100%; }
+.ph-open { position: relative; display: block; width: 100%; }
 .ph-open img {
   display: block; width: 100%; height: auto; background: #f0ece0;
   border: 8px solid #fff; border-bottom-width: 10px; border-radius: 2px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 .ph-open::before, .ph-open::after {
-  content: ""; position: absolute; top: -12px; width: 76px; height: 24px; z-index: 1;
+  content: ""; position: absolute; top: -12px; width: min(76px, 30%); height: 24px; z-index: 1;
   background: rgba(255, 246, 196, 0.78); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   border-left: 1px dashed rgba(0, 0, 0, 0.06); border-right: 1px dashed rgba(0, 0, 0, 0.06);
 }
@@ -327,7 +329,20 @@ body.show-note #note-pane { display: flex; }
   position: absolute; top: 6px; right: 0; width: 36px; height: 36px; border-radius: 18px; z-index: 2;
   background: rgba(255, 255, 255, 0.92); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); font-size: 18px; line-height: 36px; color: var(--ink);
 }
-.blk-photo .blk-more { top: 26px; right: 8px; }
+.ph-frame .blk-more { top: 10px; right: 10px; }
+/* drag the corner to resize a photo (tap it for sizes) */
+.ph-grip { position: absolute; right: -10px; bottom: -10px; z-index: 2; width: 44px; height: 44px; border-radius: 22px; touch-action: none; }
+.ph-grip::before {
+  content: "⤡"; position: absolute; inset: 8px; border-radius: 14px; background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); font: 700 16px/28px var(--font); color: var(--accent); text-align: center;
+}
+.ph-grip:active::before, .blk-photo.resizing .ph-grip::before { background: var(--accent); color: var(--accent-ink); }
+.blk-photo.resizing .ph-open img { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.ph-tip {
+  position: absolute; left: 50%; top: 50%; z-index: 3; transform: translate(-50%, -50%); padding: 5px 12px; border-radius: 14px;
+  background: rgba(0, 0, 0, 0.7); color: #fff; font: 600 16px/1.2 var(--font); pointer-events: none;
+}
+html.aged .ph-grip::before { background: rgba(251, 244, 226, 0.95); }
 
 /* ---------- the bottom bar ---------- */
 
@@ -771,10 +786,15 @@ html.aged .cl-bar .cl-log-btn { background: var(--accent); color: #f6ead0; }
 .cl-grid .me { background: rgba(26, 86, 219, 0.05); }
 html.aged .cl-grid .me { background: rgba(138, 75, 31, 0.06); }
 .cl-cat th { padding: 14px 2px 4px !important; font: 700 11px/1 var(--font) !important; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.65; border-bottom: 1.5px solid var(--rule) !important; }
-.cl-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; min-width: 46px; height: 42px; padding: 0 2px; border-radius: 6px; font: 700 22px/1 var(--font); color: var(--note-ink); }
+.cl-cell { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; min-width: 46px; min-height: 42px; padding: 3px 2px; border-radius: 6px; font: 700 22px/1 var(--font); color: var(--note-ink); }
 .cl-cell .cl-sym { line-height: 1; }
 .cl-cell.has-note .cl-sym { font-size: 16px; }
-.cl-note { display: block; max-width: 100%; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 11px/1.15 var(--note-font); color: var(--note-ink); }
+.cl-note {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; margin-top: 2px; overflow: hidden;
+  overflow-wrap: anywhere; text-align: center; font: 600 11px/1.2 var(--note-font); color: var(--note-ink);
+}
+.cl-cell .cl-note, .cl-nbox .cl-note { max-width: 92px; }       /* a long note doesn't widen its column */
+@media (max-width: 599px) { .cl-cell .cl-note, .cl-nbox .cl-note { max-width: 70px; } }
 .cl-cell:active { background: rgba(0, 0, 0, 0.08); }
 .cl-cell.v { color: #2e7d32; }
 .cl-cell.q { color: #b26a00; }
@@ -817,17 +837,31 @@ html.aged .cl-bar .cl-mode button[aria-pressed="true"] { background: #fbf4e2; }
 .cl-ncell { position: relative; }
 .cl-bg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 26px/1 var(--font); color: var(--note-ink); opacity: 0.16; pointer-events: none; }
 .cl-bg.v { color: #2e7d32; opacity: 0.22; }
-.cl-note-in {
-  position: relative; display: block; width: 100%; min-width: 52px; height: 42px; margin: 0; padding: 0 3px; border: 0; outline: 0; border-radius: 6px;
-  background: rgba(255, 255, 255, 0.3); text-align: center; font: 600 14px/1 var(--note-font); color: var(--note-ink);
+.cl-nbox {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; min-width: 52px; min-height: 42px;
+  padding: 3px 2px; border-radius: 6px; background: rgba(255, 255, 255, 0.3); color: var(--note-ink);
 }
-.cl-note-in:focus { background: rgba(255, 255, 255, 0.75); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cl-nbox:active { background: rgba(255, 255, 255, 0.7); }
+.cl-nbox .cl-note { position: relative; margin: 0; font-size: 12px; }
+.cl-count {
+  position: absolute; top: 1px; right: 1px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
+  background: var(--accent); color: var(--accent-ink); font: 700 10px/15px var(--font); text-align: center;
+}
 .cl-grid .cl-rn-h { min-width: 150px; text-align: left; padding-left: 8px; }
 .cl-grid td.cl-rn { min-width: 150px; padding: 2px 2px 2px 4px; text-align: left; }
-.cl-rownote { display: block; width: 100%; height: 42px; margin: 0; padding: 0 8px; border: 0; outline: 0; border-radius: 6px; background: transparent; font-family: var(--note-font); font-size: 15px; color: var(--note-ink); }
-.cl-rownote:focus { background: rgba(255, 255, 255, 0.6); box-shadow: inset 0 0 0 1px var(--rule); }
-html.aged .cl-note-in { background: rgba(255, 250, 235, 0.3); }
-html.aged .cl-note-in:focus, html.aged .cl-rownote:focus { background: rgba(255, 250, 235, 0.75); }
+.cl-rownote {
+  position: relative; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 42px; padding: 3px 8px; border-radius: 6px;
+  text-align: left; font-family: var(--note-font); font-size: 15px; line-height: 1.25; color: var(--note-ink);
+}
+.cl-rownote:active { background: rgba(255, 255, 255, 0.6); }
+.cl-rn-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.cl-rn-add { opacity: 0.3; font-size: 18px; }
+.cl-rownote .cl-count { position: static; flex: none; }
+/* the box, or the card, whose notes are open on the side */
+.cl-grid .cl-sel { background: rgba(26, 86, 219, 0.14); box-shadow: inset 0 0 0 2px var(--accent); }
+html.aged .cl-nbox { background: rgba(255, 250, 235, 0.3); }
+html.aged .cl-grid .cl-sel { background: rgba(138, 75, 31, 0.16); }
+html.aged .cl-count { color: #f6ead0; }
 @media (max-width: 599px) { .cl-grid .cl-rn-h, .cl-grid td.cl-rn { min-width: 120px; } }
 
 
@@ -884,3 +918,52 @@ html.aged .cl-entry.on .cl-ent-main { background: rgba(138, 75, 31, 0.12); }
 html.aged .cl-focusbar { background: #ecdcb6; }
 html.aged .cl-grid tr.cl-focus > th { background: rgba(138, 75, 31, 0.16); }
 html.aged .cl-grid tr.cl-focus > td { background-color: rgba(138, 75, 31, 0.08); }
+
+
+/* ---------- the Clue tracker: a box's notes, on the side ---------- */
+
+#clue-side { display: flex; flex-direction: column; min-height: 0; z-index: 4; background: #fffdf6; color: var(--ink); }
+#clue-side.dock { flex: none; position: relative; border-left: 1px solid var(--line); box-shadow: -4px 0 12px rgba(0, 0, 0, 0.12); }
+#clue-side.sheet {
+  position: absolute; left: 0; right: 0; bottom: 0; height: min(56%, 520px);
+  border-radius: 14px 14px 0 0; box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25);
+}
+html.kbd-up #clue-side.sheet { top: 0; height: auto; border-radius: 0; }       /* with the keyboard up: all the room there is */
+html.kbd-up #clue-side.sheet .cs-marks { display: none; }                   /* and the room goes to the notes */
+.cs-head { display: flex; align-items: center; gap: 8px; padding: 10px 8px 8px 14px; border-bottom: 1px solid var(--line); }
+.cs-title { flex: 1; min-width: 0; }
+.cs-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 19px/1.25 var(--note-font); color: var(--note-ink); }
+.cs-sub { display: block; margin-top: 1px; font-size: 13px; color: var(--muted); }
+.cs-close { flex: none; height: 38px; padding: 0 12px; border-radius: 8px; color: var(--accent); font-size: 16px; font-weight: 600; }
+.cs-close:active { background: rgba(0, 0, 0, 0.06); }
+.cs-marks { display: flex; gap: 6px; padding: 8px 14px 2px; }
+.cs-marks button { flex: 1; height: 36px; border-radius: 8px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); font: 700 20px/1 var(--font); color: var(--note-ink); }
+.cs-marks button.auto { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
+.cs-marks button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+.cs-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 4px 14px; list-style: none; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.cs-item { padding: 9px 0 2px; border-bottom: 1px solid var(--line); }
+.cs-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--note-font); font-size: 17px; line-height: 1.4; color: var(--note-ink); }
+.cs-meta { display: flex; align-items: center; gap: 2px; min-height: 32px; font-size: 12px; color: var(--muted); }
+.cs-meta span { flex: 1; min-width: 0; }
+.cs-icon { width: 36px; height: 32px; border-radius: 16px; font-size: 16px; color: var(--muted); }
+.cs-btn { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--accent); }
+.cs-btn.cs-save { margin-left: 4px; background: var(--accent); color: var(--accent-ink); }
+.cs-icon:active, .cs-btn:active { background: rgba(0, 0, 0, 0.08); }
+.cs-none { padding: 14px 0; color: var(--muted); font-style: italic; font-size: 15px; }
+.cs-edit, .cs-input {
+  display: block; width: 100%; margin: 0; padding: 9px 10px; border: 0; outline: 0; border-radius: 8px; resize: none;
+  background: #fff; box-shadow: inset 0 0 0 1px var(--line); font-family: var(--note-font); font-size: 17px; line-height: 1.35; color: var(--note-ink);
+}
+.cs-edit:focus, .cs-input:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cs-add { display: flex; align-items: flex-end; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+.cs-input { flex: 1; min-width: 0; min-height: 44px; max-height: 150px; }
+.cs-add-btn { flex: none; height: 44px; padding: 0 16px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-size: 16px; font-weight: 600; }
+html.aged #clue-side { background-color: #f3e8cb; background-image: var(--paper-grain, none); color: #2f2216; }
+html.aged .cs-input, html.aged .cs-edit, html.aged .cs-marks button { background-color: #fbf4e2; }
+html.aged .cs-marks button[aria-pressed="true"] { background-color: var(--accent); color: #f6ead0; }
+html.aged .cs-add-btn, html.aged .cs-btn.cs-save { color: #f6ead0; }
+/* on an iPad held sideways, the notes list steps aside for a box's notes */
+@media (min-width: 700px) {
+  body.side-list-away:not(.no-note) #app { grid-template-columns: 1fr; }
+  body.side-list-away:not(.no-note) #list-pane { display: none !important; }
+}

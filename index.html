@@ -51,6 +51,7 @@
         <button type="button" id="redo" class="icon" aria-label="Redo" disabled>↷</button>
         <button type="button" id="note-menu" class="icon" aria-label="Note options">⋯</button>
       </header>
+      <div id="note-body">
       <div id="note-scroll">
         <div id="note-page">
           <div class="note-head">
@@ -62,6 +63,21 @@
           <section id="note-clue" aria-label="Clue tracker" hidden></section>
           <div id="blocks"></div>
         </div>
+        <div id="side-room" aria-hidden="true"></div>
+      </div>
+      <!-- the Clue tracker: a box's notes, beside the page (iPad) or from the bottom (iPhone) -->
+      <aside id="clue-side" aria-label="Notes" hidden>
+        <div class="cs-head">
+          <div class="cs-title"><b class="cs-name"></b><span class="cs-sub"></span></div>
+          <button type="button" class="cs-close">Done</button>
+        </div>
+        <div class="cs-marks" role="group" aria-label="Mark this box"></div>
+        <ol class="cs-list" aria-label="Notes, oldest first"></ol>
+        <div class="cs-add">
+          <textarea class="cs-input" rows="1" placeholder="Add a thought…" aria-label="Add a thought" autocomplete="off" autocapitalize="sentences" enterkeyhint="done"></textarea>
+          <button type="button" class="cs-add-btn">＋ Add</button>
+        </div>
+      </aside>
       </div>
 
       <!-- the handwriting pad -->
