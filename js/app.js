@@ -6,7 +6,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
 
-export const VERSION = '1.14.0';
+export const VERSION = '1.15.0';
 
 // ---------- state ----------
 
@@ -2247,6 +2247,7 @@ const KEYS = {
   tab: (ta) => L.listShift(ta, +1) || L.tab(ta),
   outdent: (ta) => L.listShift(ta, -1) || L.outdent(ta),
   enter: (ta) => L.listEnter(ta) || L.enter(ta),
+  space: (ta) => L.space(ta),
   bullets: (ta) => L.listToggle(ta, 'bullet'),
   numbers: (ta) => L.listToggle(ta, 'number'),
 };
@@ -2267,12 +2268,18 @@ const stopRepeat = () => { clearTimeout(repeatT); repeatT = null; };
 function runKey(k) {
   if (k === 'kbd') return setKeyboard(!kbdOn());
   const f = document.activeElement;
-  if (f && f.closest && f.closest('#note-actions, #clue-side') && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date' && f.type !== 'number') {
+  // a field of its own (an action item, the Clue notes, the title): the key works there
+  const inField = f && f.closest && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date' && f.type !== 'number' &&
+    (f.closest('#note-actions, #clue-side') || (f.id === 'note-title' && (k === 'space' || k === 'bksp')));
+  if (inField) {
     lastKeyT = performance.now();
     if (k === 'enter' && f.classList.contains('ai-text')) addAction(f.closest('.ai-row').dataset.ai);
     else if (k === 'enter' && f.classList.contains('cs-input')) addThought();
     else if (k === 'enter' && f.classList.contains('cs-edit')) saveThought(sideEditing, f.value);
-    else if (k === 'bksp') {
+    else if (k === 'space') {
+      f.setRangeText(' ', f.selectionStart, f.selectionEnd, 'end');
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (k === 'bksp') {
       const s = f.selectionStart, e = f.selectionEnd;
       if (s !== e) f.setRangeText('', s, e, 'end');
       else if (s > 0) f.setRangeText('', s - 1, s, 'end');

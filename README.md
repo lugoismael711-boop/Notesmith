@@ -56,6 +56,7 @@ It's a free web app that you install to the Home Screen. There's no account, no 
 - **Forms use the keyboard.** In Document info and New document, tapping a field brings up the keyboard (you can still write in it with the Pencil).
 - **Pencil first.** On iPad the on-screen keyboard never comes up by itself; write with Apple Pencil, or tap **⌨** when you want the keyboard. (iPhone has no Pencil, so it keeps its keyboard.)
 - **Writing goes where the cursor is.** Handwriting turned into text lands at the blinking cursor, on the same line, wherever on the page you write it. Only Enter starts a new line. Tap to move the cursor.
+- **A long space bar** on the key bar, beside Enter, puts a space at the cursor: in the page, the Clue notes pad, an action item or the title. The writing you add next carries on after it.
 - **Finger taps:** tap with **two fingers to undo**, **three fingers to redo**, in a note and on the handwriting pad.
 - **Hide the notes list** on iPad with the sidebar button at the top left of a note, so the page fills the screen.
 - **Type, or write with Apple Pencil.** The text area works with iPad **Scribble**, so writing with the Pencil becomes typed text as you go. Turn it on in **Settings › Apple Pencil › Scribble**. The on-screen keyboard stays down once a Pencil has been used; **⌨** brings it up.

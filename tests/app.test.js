@@ -509,6 +509,13 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.keyboard.press('Enter');
   await page.keyboard.type('Next');
   ok((await note()).blocks[0].text === 'Walk quickly slowly with the engineer Done.\nNext', 'Enter still starts a new line');
+  const sk = await page.locator('#keybar [data-key="space"]').boundingBox(), ek = await page.locator('#keybar [data-key="enter"]').boundingBox();
+  const fits = await page.evaluate(() => { const b = document.querySelector('#bottombar'); return b.scrollWidth <= b.clientWidth + 1; });
+  ok(sk.width >= 150 && sk.width > ek.width && fits, `a long space bar (${Math.round(sk.width)} px, Enter ${Math.round(ek.width)}), and every key still fits on the bar`);
+  await page.click('#keybar [data-key="space"]');
+  ok((await note()).blocks[0].text === 'Walk quickly slowly with the engineer Done.\nNext ', 'the space bar puts a space at the cursor');
+  await page.waitForTimeout(700);
+  ok((await scribble('\nsteps')) === 'Walk quickly slowly with the engineer Done.\nNext steps', 'and writing carries on after it, on the same line');
 
   console.log('Meeting minutes: attendees and details');
   await page.click('#new-note');
@@ -765,6 +772,8 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   }, t);
   await scribbleSide('Ann asked');
   ok((await scribbleSide('\ntwice')) === 'Ann asked twice', 'handwriting turns into text at the cursor, on the same line');
+  await page.click('#keybar [data-key="space"]');
+  ok((await page.inputValue('#clue-side .cs-input')) === 'Ann asked twice ', 'the space bar works in the pad too');
   await page.click('#clue-side .cs-clear');
   ok((await page.inputValue('#clue-side .cs-input')) === '' && !(await page.isVisible('#clue-side .cs-clear')), 'Clear empties the pad');
   await page.waitForFunction(() => document.querySelector('#clue-side').classList.contains('dock'));

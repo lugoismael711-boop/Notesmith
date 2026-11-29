@@ -103,6 +103,7 @@ export const outdent = (ta) => edit(ta, (v, s) => {
   return v.startsWith(INDENT, ls) ? ['', ls, ls + INDENT.length, 'preserve'] : null;
 });
 export const enter = (ta) => edit(ta, (v, s, e) => ['\n', s, e]);
+export const space = (ta) => edit(ta, (v, s, e) => [' ', s, e]);
 
 /** The selected lines: [first, last] line index, and the lines. */
 function selLines(ta) {
