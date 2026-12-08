@@ -4,9 +4,10 @@ import { notes as noteStore, media, askPersist, cleanMedia } from './db.js';
 import * as L from './lists.js';
 import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode } from './ink.js';
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
-import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile } from './ui.js';
+import * as F from './files.js';
+import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.18.0';
+export const VERSION = '1.19.0';
 
 // ---------- state ----------
 
@@ -163,6 +164,7 @@ function setStyle(patch) {
 
 export const TYPES = [
   { id: 'scratch', label: 'Scratch pad' },
+  { id: 'agenda', label: 'Meeting agenda' },
   { id: 'meeting', label: 'Meeting minutes' },
   { id: 'standup', label: 'Daily stand-up' },
   { id: 'site', label: 'Site visit notes' },
@@ -232,12 +234,14 @@ function forgetProject(p) { setSavedProjects(savedProjects().filter((x) => x !==
 
 // ---------- meeting minutes: attendees and details ----------
 
-const emptyMeeting = () => ({ location: '', purpose: '', next: '', attendees: [], actions: [] });
-/** A note's meeting details, tidied: { location, purpose, next, attendees: [{ name, company }] }. */
+const emptyMeeting = () => ({ location: '', purpose: '', when: '', next: '', attendees: [], actions: [] });
+/** Meeting minutes and agendas both have a meeting's details: who, why, where and when, and action items. */
+const isMeeting = (n) => { const t = typeOf(n).id; return t === 'meeting' || t === 'agenda'; };
+/** A note's meeting details, tidied: { location, purpose, when, next, attendees: [{ name, company }] }. */
 function meetingOf(n) {
   const m = (n && n.meeting) || {};
   return {
-    location: String(m.location || ''), purpose: String(m.purpose || ''), next: String(m.next || ''),
+    location: String(m.location || ''), purpose: String(m.purpose || ''), when: String(m.when || ''), next: String(m.next || ''),
     attendees: (Array.isArray(m.attendees) ? m.attendees : []).filter((a) => a && a.name)
       .map((a) => ({ name: String(a.name), company: String(a.company || '') })),
     // action items: { id, text, owner, due: 'YYYY-MM-DD' or '', done }
@@ -249,9 +253,9 @@ function meetingOf(n) {
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const isOverdue = (a) => !a.done && !!a.due && a.due < todayISO();
 const fmtDue = (d) => (d ? new Date(d + 'T12:00').toLocaleDateString([], { dateStyle: 'medium' }) : '');
-const openActions = (n) => (typeOf(n).id === 'meeting' ? meetingOf(n).actions.filter((a) => !a.done && a.text.trim()).length : 0);
+const openActions = (n) => (isMeeting(n) ? meetingOf(n).actions.filter((a) => !a.done && a.text.trim()).length : 0);
 function actionsHTML(n) {
-  const acts = typeOf(n).id === 'meeting' ? meetingOf(n).actions.filter((a) => a.text.trim()) : [];
+  const acts = isMeeting(n) ? meetingOf(n).actions.filter((a) => a.text.trim()) : [];
   if (!acts.length) return '';
   return `<h2>Action items</h2><table class="ai"><tr><th>#</th><th>Action item</th><th>Owner</th><th>Due</th><th>Status</th></tr>` +
     acts.map((a, i) => `<tr><td>${i + 1}</td><td>${esc(a.text)}</td><td>${esc(a.owner)}</td><td>${esc(fmtDue(a.due))}</td><td>${a.done ? 'Done' : 'Open'}</td></tr>`).join('') + '</table>';
@@ -269,12 +273,22 @@ function knownPeople(except = []) {
 /** The last meeting with attendees, of this project if there is one: for "same people as last time". */
 function lastMeeting(project, exceptId) {
   const ms = [...all].sort((a, b) => (b.created > a.created ? 1 : -1))
-    .filter((n) => n.id !== exceptId && typeOf(n).id === 'meeting' && meetingOf(n).attendees.length);
+    .filter((n) => n.id !== exceptId && isMeeting(n) && meetingOf(n).attendees.length);
   return (project && ms.find((n) => (n.project || '').toLowerCase() === project.toLowerCase())) || ms[0] || null;
 }
+/** The next meeting the project's last meeting set, if it's still to come: when its agenda's meeting is, to start with. */
+function nextMeetingOf(project, exceptId) {
+  const p = String(project || '').toLowerCase();
+  if (!p) return '';
+  const n = [...all].sort((a, b) => (b.created > a.created ? 1 : -1))
+    .find((x) => x.id !== exceptId && isMeeting(x) && (x.project || '').toLowerCase() === p && meetingOf(x).next);
+  const nx = n ? meetingOf(n).next : '';
+  return nx && Date.parse(nx) > Date.now() ? nx : '';
+}
 function meetingHTML(n) {
-  if (typeOf(n).id !== 'meeting') return '';
+  if (!isMeeting(n)) return '';
   const m = meetingOf(n), rows = [];
+  if (m.when) rows.push(['When', esc(fmtCreated(m.when))]);
   if (m.purpose) rows.push(['Purpose', esc(m.purpose)]);
   if (m.location) rows.push(['Location', esc(m.location)]);
   if (m.attendees.length) rows.push(['Attendees', m.attendees.map((a) => esc(personLabel(a))).join('<br>')]);
@@ -314,7 +328,7 @@ function seedRosters() {
   if (loadRosters()) return;
   const r = {};
   for (const n of [...all].sort((a, b) => (a.created > b.created ? -1 : 1))) {
-    if (typeOf(n).id !== 'meeting' || !rosterKey(n.project)) continue;
+    if (!isMeeting(n) || !rosterKey(n.project)) continue;
     const e = r[rosterKey(n.project)] || (r[rosterKey(n.project)] = { name: n.project, people: [] });
     for (const a of meetingOf(n).attendees) if (!e.people.some((b) => personKey(b) === personKey(a))) e.people.push(a);
   }
@@ -360,6 +374,9 @@ const TEMPLATES = {
   site: [['Weather', 'Conditions and temperature'], ['On site', 'Trades and head counts'], ['Work in place', 'What’s being built, and where'],
     ['Issues', 'Problems, deficiencies, questions'], ['Safety', 'Hazards, and what was seen'], ['Follow-up', 'What happens next, and who does it']],
   standup: [['Yesterday', 'What got done'], ['Today', 'What’s planned'], ['Blockers', 'What’s in the way, and who can help']],
+  agenda: [['Safety', 'Incidents, observations, what’s coming up'], ['Schedule', 'Progress, the look-ahead, milestones'],
+    ['RFIs', 'Open questions, answers due'], ['Submittals', 'What’s out for review, what’s late'], ['Change orders', 'Pending and approved'],
+    ['Open items', 'From the last meeting'], ['New business', 'Anything else']],
 };
 function savedTemplates() { try { return JSON.parse(pref('templates', '{}')) || {}; } catch { return {}; } }
 /** The sections a new document of this type starts with: [[heading, hint]], or null. */
@@ -390,6 +407,7 @@ function noteTitle(n) {
   if (t) return t;
   if (n.blocks.some((b) => b.type === 'ink')) return 'Handwritten note';
   if (n.blocks.some((b) => b.type === 'photo')) return 'Photo note';
+  if (n.blocks.some((b) => b.type === 'file')) return 'Files';
   return typeOf(n).id === 'note' ? 'New note' : typeOf(n).label;   // an empty scratch pad is "Scratch pad"
 }
 const plainLine = (s) => s.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
@@ -404,6 +422,7 @@ function snippet(n) {
       if (b.head && lines.length) lines[0] = `${b.head}: ${lines[0]}`;
       parts.push(...lines);
     } else if (b.type === 'photo' && b.desc) parts.push('📷 ' + b.desc);
+    else if (b.type === 'file') parts.push('📎 ' + b.name);
     else if (b.type === 'ink') parts.push('✍︎ ' + (b.recognized || 'Handwriting'));
     if (parts.join(' ').length > 160) break;
   }
@@ -492,7 +511,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 // ---------- the list ----------
 
 const attendeeCount = (n) => {
-  const k = typeOf(n).id === 'meeting' ? meetingOf(n).attendees.length : 0, o = openActions(n);
+  const k = isMeeting(n) ? meetingOf(n).attendees.length : 0, o = openActions(n);
   return (k ? ` · ${k} attendee${k > 1 ? 's' : ''}` : '') + (o ? ` · ${o} open action item${o > 1 ? 's' : ''}` : '');
 };
 const fmtCreated = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -533,14 +552,14 @@ function renderList() {
     let head = '';
     if (group && group(n) !== lastGroup) { lastGroup = group(n); head = `<li class="group-head">${esc(lastGroup)}</li>`; }
     const p = n.blocks.find((b) => b.type === 'photo');
-    const photos = n.blocks.filter((b) => b.type === 'photo').length;
+    const photos = n.blocks.filter((b) => b.type === 'photo').length, files = n.blocks.filter((b) => b.type === 'file').length;
     const st = noteStyle(n), pp = PAPERS[st.paper];
     return head + `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"
       style="--card:${agedColor(pp.bg, 'paper')};--card-rule:${agedColor(pp.rule, 'rule')};--card-margin:${agedColor(pp.margin, 'margin')}">
       <span class="ni-text"><span class="ni-top">${typePill(n)}</span>
       <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(agedColor(st.color, 'ink'))}">${esc(noteTitle(n))}</b>
       ${n.project ? `<span class="ni-project">${esc(n.project)}</span>` : ''}
-      <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}${attendeeCount(n)}${clueMeta(n)}</span>
+      <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}${files ? ` · ${files} file${files > 1 ? 's' : ''}` : ''}${attendeeCount(n)}${clueMeta(n)}</span>
       <span class="ni-snip">${esc(snippet(n))}</span></span>
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
     </button></li>`;
@@ -618,6 +637,7 @@ function renderInfo() {
   pr.textContent = cur.project || '';
   pr.hidden = !cur.project;
   $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
+  $('#note-pane').dataset.type = t.id;             // an agenda numbers its items
   renderMeeting();
   renderClue();
 }
@@ -625,10 +645,11 @@ function renderInfo() {
 /** Meeting minutes: attendees and details in a box at the top of the page (tap it to edit them). */
 function renderMeeting() {
   const box = $('#note-meeting');
-  if (!cur || typeOf(cur).id !== 'meeting') { box.hidden = true; renderActions(); return; }
+  if (!cur || !isMeeting(cur)) { box.hidden = true; renderActions(); return; }
   const m = meetingOf(cur);
   const row = (k, v) => `<div class="mt-row"><span class="mt-k">${k}</span><span class="mt-v">${v}</span></div>`;
   box.innerHTML = [
+    m.when ? row('When', esc(fmtCreated(m.when))) : '',
     row('Attendees', m.attendees.length
       ? m.attendees.map((a) => `<span class="mt-person">${esc(a.name)}${a.company ? ` <i>(${esc(a.company)})</i>` : ''}</span>`).join('')
       : '<span class="mt-empty">Tap to add attendees</span>'),
@@ -652,7 +673,7 @@ function fitCell(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight +
 
 function renderActions() {
   const box = $('#note-actions');
-  if (!cur || typeOf(cur).id !== 'meeting') { box.hidden = true; box.innerHTML = ''; return; }
+  if (!cur || !isMeeting(cur)) { box.hidden = true; box.innerHTML = ''; return; }
   const acts = noteActions(), im = kbdOn() ? 'text' : 'none';
   const open = acts.filter((a) => !a.done && a.text.trim()).length;
   box.innerHTML = `<div class="ai-title"><b>Action items</b><span class="ai-count">${acts.length ? `${open} open` : ''}</span></div>
@@ -1687,8 +1708,10 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       <label class="lbl" for="info-created">Date created <span class="req">Required</span></label>
       <input id="info-created" name="created" type="datetime-local" class="info-input" value="${localInput(created)}">
       <p class="field-err" data-err="created" hidden>Pick the date the document was created.</p>
-      <section class="meeting-sec" ${type === 'meeting' ? '' : 'hidden'}>
+      <section class="meeting-sec" ${type === 'meeting' || type === 'agenda' ? '' : 'hidden'}>
         <div class="sec-title">Meeting</div>
+        <label class="lbl" for="info-when">Meeting date and time <span class="opt">Optional</span></label>
+        <input id="info-when" name="when" type="datetime-local" class="info-input" value="${mt.when ? localInput(mt.when) : ''}">
         <div class="lbl">Attendees <span class="opt">Optional</span></div>
         <ul class="att-list"></ul>
         <div class="att-add">
@@ -1806,7 +1829,19 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       });
       copy.addEventListener('click', () => { const last = lastMeeting(proj.value.trim(), id); if (last) meetingOf(last).attendees.forEach(addAtt); drawAtt(); });
       allBtn.addEventListener('click', () => { projectPeople(proj.value).forEach(addAtt); drawAtt(); });
-      tbox.addEventListener('change', () => { sec.hidden = picked() !== 'meeting'; });
+      // an agenda's meeting: the one its project's last meeting set, until you pick a date
+      const whenIn = el('when');
+      let whenSet = !!mt.when;
+      whenIn.addEventListener('input', () => { whenSet = true; });
+      const suggestWhen = () => {
+        if (whenSet || picked() !== 'agenda') return;
+        const nx = nextMeetingOf(proj.value.replace(/\s+/g, ' ').trim(), id);
+        whenIn.value = nx ? localInput(nx) : '';
+      };
+      proj.addEventListener('input', suggestWhen);
+      pbox.addEventListener('click', suggestWhen);
+      tbox.addEventListener('change', () => { sec.hidden = picked() !== 'meeting' && picked() !== 'agenda'; suggestWhen(); });
+      suggestWhen();
       drawAtt();
       if (focus === 'meeting' && !sec.hidden) { sec.scrollIntoView({ block: 'start' }); nameIn.focus({ preventScroll: true }); }
       else if (isNew) el('doctitle').focus();
@@ -1825,10 +1860,11 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       // a name written but not added yet still counts
       const nm = el('attname').value.replace(/\s+/g, ' ').trim(), co = el('attco').value.replace(/\s+/g, ' ').trim();
       if (nm && !att.some((x) => personKey(x) === personKey({ name: nm, company: co }))) att.push({ name: nm, company: co });
-      const nv = el('next').value;
+      const nv = el('next').value, wv = el('when').value;
       return {
         location: el('location').value.replace(/\s+/g, ' ').trim(),
         purpose: el('purpose').value.replace(/\s+/g, ' ').trim(),
+        when: !wv || isNaN(new Date(wv)) ? '' : mt.when && wv === localInput(mt.when) ? mt.when : new Date(wv).toISOString(),
         next: !nv || isNaN(new Date(nv)) ? '' : mt.next && nv === localInput(mt.next) ? mt.next : new Date(nv).toISOString(),
         attendees: att,
         actions: mt.actions || [],
@@ -1836,7 +1872,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
     })(),
   };
   // the attendees are saved to the project, for its next meetings
-  if (result.type === 'meeting' && result.project) rememberProjectPeople(result.project, result.meeting.attendees);
+  if ((result.type === 'meeting' || result.type === 'agenda') && result.project) rememberProjectPeople(result.project, result.meeting.attendees);
   return result;
 }
 
@@ -1867,6 +1903,7 @@ $('#note-info').addEventListener('click', editInfo);
 // ---------- opening a note ----------
 
 function openNote(id) {
+  closeBig();
   sideCommit();
   hideSide();
   if (cur && saveT) flush();
@@ -1914,7 +1951,7 @@ $('#note-title').addEventListener('keydown', (e) => {
 
 function textBlockEl(b, i) {
   const only = cur.blocks.length === 1;
-  const ph = b.head ? b.hint || '' : only ? 'Write here with Apple Pencil, or type' : '';
+  const ph = b.head ? b.hint || '' : only ? (IS_DESKTOP ? 'Type here, or drop files on the page' : 'Write here with Apple Pencil, or type') : '';
   return el(`<div class="blk blk-text${b.head ? ' has-head' : ''}" data-id="${esc(b.id)}">
     ${b.head ? `<div class="tb-head"><button type="button" class="tb-head-btn" aria-label="Section: ${esc(b.head)}. Section options">${esc(b.head)}</button></div>` : ''}
     <div class="tb">
@@ -1956,14 +1993,21 @@ function renderBlocks() {
   const box = $('#blocks');
   const active = document.activeElement && document.activeElement.closest && document.activeElement.closest('.blk-text');
   const keep = active && { id: active.dataset.id, s: document.activeElement.selectionStart, e: document.activeElement.selectionEnd };
-  box.innerHTML = '';
-  let pk = 0;
+  // Files already on the page stay put while they're in the same order: moved, a PDF would load again.
+  const old = new Map($$(':scope > .blk-file', box).map((n) => [n.dataset.id, n]));
+  const wanted = cur.blocks.filter((b) => b.type === 'file' && old.has(b.id)).map((b) => b.id);
+  const stay = new Set([...old.keys()].filter((id) => wanted.includes(id)).join('\n') === wanted.join('\n') ? wanted : []);
+  for (const n of [...box.children]) if (!stay.has(n.dataset.id)) n.remove();
+  let at = box.firstElementChild, pk = 0;
   cur.blocks.forEach((b, i) => {
-    box.append(b.type === 'text' ? textBlockEl(b, i) : b.type === 'ink' ? inkBlockEl(b) : photoBlockEl(b, ++pk));
+    if (stay.has(b.id)) { const n = old.get(b.id); n.dataset.view = fileView(b); at = n.nextElementSibling; return; }
+    box.insertBefore(b.type === 'text' ? textBlockEl(b, i) : b.type === 'ink' ? inkBlockEl(b) : b.type === 'file' ? fileBlockEl(b) : photoBlockEl(b, ++pk), at);
   });
+  forgetFiles();
   measureLines();
   for (const ta of $$('.tb-ta', box)) { setInputMode(ta); autosize(ta); }
   lineUpBlocks();
+  showFiles();
   if (keep) focusText(keep.id, keep.s, keep.e);
 }
 
@@ -1978,7 +2022,7 @@ function lineUpBlocks() {
     const lp = parseFloat(v.dataset.lp) || lt;
     v.style.marginTop = (((rule - 0.78 * lp) % lt) + lt) % lt + 'px';
   }
-  for (const b of $$('.blk-ink, .blk-photo', box)) snapBlock(b);
+  for (const b of $$('.blk-ink, .blk-photo, .blk-file', box)) snapBlock(b);
 }
 function snapBlock(node) {
   const lt = lineHeight();
@@ -2076,9 +2120,10 @@ function moveSection(k, d) {
 async function deleteSection(k) {
   const s = sectionsOf(cur.blocks)[k];
   if (!s) return;
-  const part = cur.blocks.slice(s.start, s.end), photos = part.filter((x) => x.type === 'photo').length;
+  const part = cur.blocks.slice(s.start, s.end), photos = part.filter((x) => x.type === 'photo').length, files = part.filter((x) => x.type === 'file').length;
+  const more = [photos && `${photos} photo${photos > 1 ? 's' : ''}`, files && `${files} file${files > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
   if (part.some((x) => x.type !== 'text' || x.text.trim()) &&
-    !(await confirmBox(`Delete the section “${s.b.head}”, and what’s written in it${photos ? ` (and ${photos} photo${photos > 1 ? 's' : ''})` : ''}? Undo brings it back.`))) return;
+    !(await confirmBox(`Delete the section “${s.b.head}”, and what’s written in it${more ? ` (and ${more})` : ''}? Undo brings it back.`))) return;
   pushUndo();
   cur.blocks = normalize([...cur.blocks.slice(0, s.start), ...cur.blocks.slice(s.end)]);
   renderBlocks();
@@ -2243,7 +2288,10 @@ const typingWithKeys = () => kbdOn() || performance.now() - lastKeyT < 600;
 // Pencil first: on iPad the on-screen keyboard never comes up by itself, only with ⌨.
 // Write into any text field with Apple Pencil (Scribble). An iPhone has no Pencil, so it keeps its keyboard.
 const IS_PHONE = /iPhone|iPod/.test(navigator.userAgent) || matchMedia('(max-width: 599px) and (pointer: coarse)').matches;
-const kbdOn = () => kbdPref ?? IS_PHONE;
+// a computer (Windows, a Mac, a Chromebook), touch screen or not: its keyboard is always there
+const IS_DESKTOP = IS_COMPUTER;
+document.documentElement.classList.toggle('desktop', IS_DESKTOP);
+const kbdOn = () => kbdPref ?? (IS_PHONE || IS_DESKTOP);
 const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
 function syncKbdKey() {
@@ -2377,11 +2425,18 @@ for (const t of ['pointerdown', 'pointermove']) {
 
 const scroller = $('#note-scroll');
 let drag = null, glide = 0;
+function inScrollingFile(t) {
+  for (let n = t && t.closest ? t.closest('.xl-holder, .fl-view') : null; n; n = n.parentElement && n.parentElement.closest('.xl-holder, .fl-view')) {
+    if (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1) return true;
+  }
+  return false;
+}
 function stopGlide() { cancelAnimationFrame(glide); glide = 0; }
 scroller.addEventListener('pointerdown', (e) => {
   stopGlide();                                     // any touch, Pencil too, stops a glide
   if (e.pointerType !== 'touch') return;          // the Pencil writes, never scrolls
   if (!e.isPrimary) { drag = null; return; }       // a second finger: a tap gesture, not a scroll
+  if (inScrollingFile(e.target)) { drag = null; return; }   // a file on the page that scrolls: it scrolls itself
   drag = { id: e.pointerId, y: e.clientY, top: scroller.scrollTop, moving: false, v: 0, lastY: e.clientY, lastT: e.timeStamp };
 }, { passive: true });
 scroller.addEventListener('pointermove', (e) => {
@@ -2419,7 +2474,7 @@ scroller.addEventListener('wheel', stopGlide, { passive: true });
 
 const tap = { on: false };
 function gestureBlocked() {
-  return !cur || !!document.querySelector('.viewer, .photo-editor, dialog[open], .style-panel, .menu');
+  return !cur || !!document.querySelector('.viewer, .photo-editor, .file-viewer, dialog[open], .style-panel, .menu');
 }
 function showGesture(text) { toast(text, null, null, 900); }
 // Only fingertips that land together and lift quickly count. A pen, a palm (a large touch), or a finger
@@ -2709,19 +2764,27 @@ blocksEl.addEventListener('click', async (e) => {
   if (e.target.closest('.ph-desc')) return describe(b);
   const grip = e.target.closest('.ph-grip');
   if (grip) { if (performance.now() - gripT > 250) pickSize(b, await menu(grip, photoSizeItems(b))); return; }
+  if (b.type === 'file') {
+    if (e.target.closest('.fl-name, .fl-big')) return openBig(b);
+    if (e.target.closest('.fl-allow')) return allowFile(b);
+    if (e.target.closest('.fl-find')) return relinkFile(b);
+    if (e.target.closest('.fl-shield')) { blk.classList.add('fl-on'); return; }    // a PDF: now it scrolls and zooms
+  }
   const more = e.target.closest('.blk-more');
   if (!more) return;
   const others = cur.blocks.filter((x) => x.type !== 'text');
   const k = others.indexOf(b);
   const items = b.type === 'ink'
     ? [{ label: '✎ Edit handwriting', value: 'edit' }, { label: 'Aa Convert to text…', value: 'convert' }]
+    : b.type === 'file' ? await fileItems(b)
     : [{ label: '⤢ Open', value: 'open' }, { label: '✎ Description…', value: 'desc' }, { label: '✏︎ Markup', value: 'markup' }, '-', ...photoSizeItems(b)];
   items.push('-',
     { label: '↑ Move up', value: 'up', disabled: k === 0 && cur.blocks.indexOf(b) <= 1 },
     { label: '↓ Move down', value: 'down', disabled: k === others.length - 1 && cur.blocks.indexOf(b) >= cur.blocks.length - 2 },
-    '-', { label: '🗑 Delete', value: 'delete', danger: true });
+    '-', { label: b.type === 'file' ? '🗑 Take it off the page' : '🗑 Delete', value: 'delete', danger: true });
   const v = await menu(more, items);
   pickSize(b, v);
+  pickFileItem(b, v);
   if (v === 'edit') editInk(b);
   else if (v === 'convert') convertInk(b);
   else if (v === 'open') viewPhoto(b);
@@ -2731,10 +2794,398 @@ blocksEl.addEventListener('click', async (e) => {
   else if (v === 'down') moveBlock(b, 1);
   else if (v === 'delete') {
     if (b.type === 'photo') deletePhoto(b);
+    else if (b.type === 'file') { pushUndo(); removeBlock(b); toast('Taken off the page (the file itself isn’t touched)', 'Undo', undo); }
     else { pushUndo(); removeBlock(b); toast('Handwriting deleted', 'Undo', undo); }
   }
 });
 
+// ---------- files: dropped in from the computer, shown on the page, kept up to date ----------
+// A file shows on the page where it was dropped: in an agenda, under its item. In Edge or Chrome it's linked:
+// each time the file is saved (in Excel, Word, Bluebeam…), the page shows the new version within seconds.
+
+const FILE_VIEWS = [['Small', 's'], ['Medium', 'm'], ['Large', 'l'], ['Just its name', 'name']];
+const fileView = (b) => (FILE_VIEWS.some((v) => v[1] === b.view) ? b.view : 'm');
+const filePvs = new Map();      // what each file's box shows: node → { key, viewKey, free, state, busy, pending, flash }
+let bigFile = null;             // the file open big: { b, el }
+
+function fileBlockEl(b) {
+  const e = el(`<div class="blk blk-file" data-id="${esc(b.id)}" data-view="${fileView(b)}" data-kind="${F.kindOf(b.name)}">
+    <div class="fl-card">
+      <div class="fl-bar">
+        <span class="fl-badge" aria-hidden="true">${esc(F.badge(b.name))}</span>
+        <button type="button" class="fl-name" title="Open it big">${esc(b.name)}</button>
+        <span class="fl-meta"></span>
+        <button type="button" class="fl-big" aria-label="Open ${esc(b.name)} big" title="Open it big">⤢</button>
+        <button type="button" class="blk-more" aria-label="File options">⋯</button>
+      </div>
+      <div class="fl-ask" hidden></div>
+      <div class="fl-view"></div>
+    </div>
+  </div>`);
+  e.addEventListener('pointerleave', () => e.classList.remove('fl-on'));   // a PDF: the wheel scrolls the page again
+  return e;
+}
+
+/** When a file was saved: just the time, if it was today. */
+function fileWhen(t) {
+  const d = new Date(t);
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** Show a file in its box (on the page, or open big) as it is now. Drawn again only if it changed. */
+function showFile(b, node, force = false) {
+  let pv = filePvs.get(node);
+  if (!pv) filePvs.set(node, (pv = { key: null, viewKey: null, free: null, state: {}, busy: Promise.resolve(), pending: false, flash: 0 }));
+  if (pv.pending && !force) return pv.busy;          // still at it: the next look comes soon enough
+  pv.pending = true;
+  pv.busy = pv.busy.then(() => drawFile(b, node, pv, force)).catch((e) => console.warn('file', e)).finally(() => { pv.pending = false; });
+  return pv.busy;
+}
+async function drawFile(b, node, pv, force) {
+  if (!node.isConnected) return;
+  const rec = await media.load(b.media), r = await F.latest(rec), big = node.classList.contains('file-viewer');
+  // gone for a moment (Excel and Word write a file anew when saving it): what's shown stays, unless it's still gone in a few seconds
+  if (rec && rec.handle && (r.why === 'missing' || r.why === 'busy') && pv.key && !force) {
+    pv.goneT ||= Date.now();
+    if (Date.now() - pv.goneT < 4000) return;
+  } else pv.goneT = 0;
+  // the version shown: the file itself, or the copy kept of it (the same version, the same key)
+  const key = r.file ? `${r.file.size}|${r.live ? r.file.lastModified : rec.modified}` : '';
+  if (r.live && pv.key && key !== pv.key) pv.flash = Date.now() + 6000;          // just saved: say so for a moment
+  if (r.live && (rec.modified !== r.file.lastModified || rec.size !== r.file.size || (!rec.blob && r.file.size <= F.CACHE_MAX))) await F.remember(rec, r.file);
+  fileSays(node, rec, r, pv);
+  const viewKey = big || fileView(b) !== 'name' ? key : '-';
+  pv.key = key;
+  if (!force && pv.viewKey === viewKey) return;
+  pv.viewKey = viewKey;
+  const view = node.querySelector('.fl-view');
+  if (viewKey === '-' || !r.file) {
+    if (pv.free) pv.free();
+    pv.free = null;
+    view.replaceChildren();
+  } else {
+    const was = fileScroller(view), top = was.scrollTop, left = was.scrollLeft;
+    const free = await F.drawPreview(view, r.file, b.name, pv.state);
+    if (free.retry) pv.viewKey = null;              // it couldn't be read just now: again at the next look
+    if (free.kept) return;                          // and the last version stays up meanwhile
+    if (pv.free) pv.free();
+    pv.free = free;
+    if (!node.isConnected) { free(); return; }
+    // a PDF on the page: the wheel scrolls the page until you click into it (and files dropped on it come to the page)
+    if (!big && view.querySelector('iframe')) view.append(el('<button type="button" class="fl-shield" aria-label="Scroll and zoom the PDF"><span>Click to scroll and zoom</span></button>'));
+    const now = fileScroller(view);                // a new version: still where you were in it
+    now.scrollTop = top;
+    now.scrollLeft = left;
+    if (!big) for (const m of view.querySelectorAll('img, video')) m.addEventListener(m.tagName === 'IMG' ? 'load' : 'loadedmetadata', () => snapBlock(node), { once: true });
+  }
+  if (!big) snapBlock(node);
+}
+
+/** What scrolls in a file's box: the box, or a workbook's sheet (its tabs stay put). */
+const fileScroller = (view) => view.querySelector('.xl-holder') || view;
+
+/** The line beside a file's name, and what it needs from you: to let Notesmith open it, or to find where it went. */
+function fileSays(node, rec, r, pv) {
+  const meta = node.querySelector('.fl-meta'), ask = node.querySelector('.fl-ask');
+  const size = r.file ? F.fmtSize(r.file.size) : '', fresh = r.live && Date.now() < pv.flash;
+  let m = '', say = '', btn = '';
+  const find = '<button type="button" class="fl-find">Find it…</button>';
+  if (!rec) { say = 'This file isn’t on this device.'; btn = find; }
+  else if (r.live) m = `${fresh ? 'Updated' : 'Live · saved'} ${fileWhen(r.file.lastModified)} · ${size}`;
+  else if (r.why === 'copy') {
+    m = r.file ? `${rec.linked ? 'A copy, from another computer' : 'A copy'} · ${size}` : '';
+    if (!r.file) { say = rec.linked ? 'This file is linked on another computer. It was too big to come with the backup.' : 'This file is missing.'; btn = find; }
+  } else if (r.why === 'ask' || r.why === 'denied') {
+    m = r.file ? `The copy from ${fileWhen(rec.modified)}` : '';
+    say = r.why === 'ask' ? 'To show this file as it is now, let Notesmith open it.' : 'Notesmith isn’t allowed to open this file.';
+    btn = `<button type="button" class="fl-allow">${r.why === 'ask' ? 'Allow' : 'Try again'}</button>`;
+  } else if (r.why === 'missing') {
+    m = r.file ? `The copy from ${fileWhen(rec.modified)}` : '';
+    say = 'Can’t find this file: it was moved, renamed or deleted.';
+    btn = find;
+  } else m = r.file ? `Can’t read it right now · the copy from ${fileWhen(rec.modified)}` : 'Can’t read it right now';
+  if (meta.textContent !== m) meta.textContent = m;
+  meta.classList.toggle('fl-new', fresh);
+  const html = say ? `<span>${esc(say)}</span>${btn}` : '';
+  if (ask.dataset.html !== html) { ask.dataset.html = html; ask.innerHTML = html; }
+  ask.hidden = !say;
+}
+
+/** Show the files on the page, and the one open big, as they are now. */
+function showFiles(force = false) {
+  if (!cur) return;
+  for (const node of $$(':scope > .blk-file', blocksEl)) { const b = blockById(node.dataset.id); if (b) showFile(b, node, force); }
+  if (bigFile) showFile(bigFile.b, bigFile.el, force);
+}
+/** Free what was shown of files that are off the page now. */
+function forgetFiles() {
+  for (const [node, pv] of filePvs) if (!node.isConnected) { if (pv.free) pv.free(); filePvs.delete(node); }
+}
+// Has a file been saved since? A look every second and a half, and as soon as you come back to Notesmith.
+setInterval(() => { if (!document.hidden && cur && (bigFile || cur.blocks.some((b) => b.type === 'file'))) showFiles(); }, 1500);
+addEventListener('focus', () => showFiles());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) showFiles(); });
+
+/** Add picked or dropped files to the note: where they were dropped (`t`), or at the cursor. */
+async function addFiles(items, t = null) {
+  if (!cur || !items || !items.length) return [];
+  const n = cur, blocks = [];
+  let copies = 0, folders = items.filter((x) => x.folder).length;
+  for (const it of items) {
+    if (it.folder) continue;
+    try {
+      const h = it.handle ? await it.handle : null;
+      if (h && h.kind === 'directory') { folders++; continue; }
+      const rec = await F.newRecord(h ? { handle: h } : { file: it.file });
+      if (!rec.handle) copies++;
+      blocks.push({ id: uid('b'), type: 'file', media: rec.id, name: rec.name });
+    } catch (e) {
+      toast(`${(it.file && it.file.name) || 'A file'}: ${(e && e.message) || e}`);
+    }
+  }
+  if (folders) toast('A folder can’t go on the page: drop the files in it instead.');
+  if (!blocks.length || cur !== n) return [];
+  askPersist();
+  if (t && t.split) splitInsert(t.split, blocks);
+  else if (t && t.index != null) insertAt(blocks, t.index);
+  else insertBlocks(blocks);
+  if (copies && IS_DESKTOP && !F.CAN_LINK && pref('copyTold', '') !== 'yes') {
+    setPref('copyTold', 'yes');
+    toast('This browser keeps a copy of each file. In Edge or Chrome, files stay linked and show each change by themselves.', null, null, 9000);
+  }
+  return blocks;
+}
+/** Put blocks at a place in the note, with a line to write on after them. */
+function insertAt(newBlocks, index) {
+  pushUndo();
+  cur.blocks.splice(Math.max(0, Math.min(index, cur.blocks.length)), 0, ...newBlocks, { id: uid('b'), type: 'text', text: '' });
+  cur.blocks = normalize(cur.blocks);
+  afterInsert(newBlocks);
+}
+/** Put blocks in a text, between two of its paragraphs (`at`: where the second one starts). */
+function splitInsert({ id, at }, newBlocks) {
+  const tb = blockById(id);
+  if (!tb || tb.type !== 'text') { insertBlocks(newBlocks); return; }
+  pushUndo();
+  const v = tb.text, k = Math.max(0, Math.min(at, v.length));
+  tb.text = v.slice(0, k).replace(/\n$/, '');
+  cur.blocks.splice(cur.blocks.indexOf(tb) + 1, 0, ...newBlocks, { id: uid('b'), type: 'text', text: v.slice(k) });
+  cur.blocks = normalize(cur.blocks);
+  afterInsert(newBlocks);
+}
+function afterInsert(newBlocks) {
+  renderBlocks();
+  save();
+  const last = newBlocks[newBlocks.length - 1], next = cur.blocks[cur.blocks.indexOf(last) + 1];
+  if (next && next.type === 'text') lastFocus = { id: next.id, s: 0, e: 0 };
+  const node = $(`.blk[data-id="${CSS.escape(newBlocks[0].id)}"]`);
+  if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+async function allowFile(b) {
+  const rec = await media.load(b.media);
+  if (!rec || !rec.handle) return;
+  if (await F.askAccess(rec)) showFiles();
+  else toast('Notesmith can only show the copy it kept.');
+}
+/** Link the box to another file (or, for a copy, put in a newer one). It stays where it is on the page. */
+async function relinkFile(b) {
+  const [it] = await F.pickFiles(false);
+  if (!it || !cur) return;
+  try {
+    const rec = (await media.load(b.media)) || { id: b.media, kind: 'file' };
+    await F.relink(rec, it);
+    b.name = rec.name;
+    for (const n of $$(`.blk-file[data-id="${CSS.escape(b.id)}"]`)) n.remove();    // drawn again from scratch
+    renderBlocks();
+    save();
+    if (bigFile && bigFile.b === b) openBig(b);
+  } catch (e) {
+    toast('That file couldn’t be opened: ' + ((e && e.message) || e));
+  }
+}
+async function saveFileCopy(b) {
+  const r = await F.latest(await media.load(b.media));
+  if (!r.file) { toast('There’s no copy of this file here to save.'); return; }
+  await shareFile(new File([r.file], b.name, { type: r.file.type || 'application/octet-stream' }));
+}
+async function fileItems(b) {
+  const rec = await media.load(b.media), v = fileView(b);
+  return [{ label: '⤢ Open big', value: 'f-open' },
+    '-', { note: 'On the page' }, ...FILE_VIEWS.map(([label, x]) => ({ label, value: 'fv:' + x, checked: v === x })),
+    '-', rec && rec.handle ? { label: '🔗 Link to a different file…', value: 'f-relink' } : { label: '⟳ Replace with a newer version…', value: 'f-relink' },
+    { label: '⇪ Save a copy…', value: 'f-save' }];
+}
+function pickFileItem(b, v) {
+  if (typeof v !== 'string') return;
+  if (v.startsWith('fv:')) setFileView(b, v.slice(3));
+  else if (v === 'f-open') openBig(b);
+  else if (v === 'f-relink') relinkFile(b);
+  else if (v === 'f-save') saveFileCopy(b);
+}
+function setFileView(b, v) {
+  if (fileView(b) === v) return;
+  pushUndo();
+  if (v === 'm') delete b.view; else b.view = v;
+  renderBlocks();
+  save();
+}
+
+/** A file open big, over the whole window (Esc closes it). It keeps up with the file too. */
+function openBig(b) {
+  closeBig();
+  const v = el(`<div class="file-viewer" role="dialog" aria-label="${esc(b.name)}" data-kind="${F.kindOf(b.name)}">
+    <div class="fv-top">
+      <span class="fl-badge" aria-hidden="true">${esc(F.badge(b.name))}</span>
+      <b class="fv-name">${esc(b.name)}</b>
+      <span class="fl-meta"></span>
+      <button type="button" class="fv-close" aria-label="Close">✕ Close</button>
+    </div>
+    <div class="fl-ask" hidden></div>
+    <div class="fl-view"></div>
+  </div>`);
+  document.body.append(v);
+  bigFile = { b, el: v };
+  v.addEventListener('click', (e) => {
+    if (e.target.closest('.fv-close')) closeBig();
+    else if (e.target.closest('.fl-allow')) allowFile(b);
+    else if (e.target.closest('.fl-find')) relinkFile(b);
+  });
+  v.querySelector('.fv-close').focus({ preventScroll: true });
+  showFile(b, v, true);
+}
+function closeBig() {
+  if (!bigFile) return;
+  const pv = filePvs.get(bigFile.el);
+  if (pv && pv.free) pv.free();
+  filePvs.delete(bigFile.el);
+  bigFile.el.remove();
+  bigFile = null;
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bigFile) { e.preventDefault(); closeBig(); } });
+
+$('#add-file').addEventListener('click', async () => { if (cur) addFiles(await F.pickFiles()); });
+
+// ---------- dropping files on the page ----------
+// Drag files from the computer onto the page: a line shows where they'll go (between paragraphs, or
+// before or after a photo or file), and which section or agenda item they'll be in.
+
+const dropLine = el('<div class="drop-line" hidden><span></span></div>'), dropSec = el('<div class="drop-sec" hidden></div>');
+$('#note-page').append(dropSec, dropLine);
+let dropAt = null, dropStops = new Map(), dropT = 0, dragDepth = 0, innerDrag = false;
+const draggingFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+// a drag that starts on the page (a picture, say: the browser offers it as a file) is never a file dropped in
+document.addEventListener('dragstart', () => { innerDrag = true; }, true);
+document.addEventListener('dragend', () => { innerDrag = false; }, true);
+const dropOK = (e) => !!cur && !!e.target && !!e.target.closest && !!e.target.closest('#note-pane') && !gestureBlocked();
+
+/** Where in a text files can go: before its first line, between its paragraphs, after its last line (y from its top). */
+function textStops(ta) {
+  const c = dropStops.get(ta);
+  if (c && c.v === ta.value) return c.stops;
+  const v = ta.value, lt = lineHeight(), base = caretPos(ta, '').y, stops = [{ at: 0, y: v ? 0 : lt }];   // empty: it keeps its line
+  for (let i = v.indexOf('\n'); i >= 0; i = v.indexOf('\n', i + 1)) stops.push({ at: i + 1, y: caretPos(ta, v.slice(0, i)).y - base + lt });
+  if (v && !v.endsWith('\n')) stops.push({ at: v.length, y: caretPos(ta, v).y - base + lt });
+  dropStops.set(ta, { v, stops });
+  return stops;
+}
+function dropTarget(e) {
+  const nodes = $$(':scope > .blk', blocksEl);
+  if (!nodes.length) return null;
+  const y = e.clientY, hit = document.elementFromPoint(e.clientX, y);
+  let node = hit && hit.closest ? hit.closest('#blocks > .blk') : null;
+  if (!node) node = nodes.filter((n) => n.getBoundingClientRect().top <= y).pop() || nodes[0];
+  const b = blockById(node.dataset.id);
+  if (!b) return null;
+  const i = cur.blocks.indexOf(b), sec = sectionsOf(cur.blocks).find((s) => i >= s.start && i < s.end) || null;
+  if (b.type === 'text') {
+    const ta = node.querySelector('.tb-ta'), top = ta.getBoundingClientRect().top;
+    let best = null;
+    for (const s of textStops(ta)) if (!best || Math.abs(top + s.y - y) < Math.abs(top + best.y - y)) best = s;
+    return { split: { id: b.id, at: best.at }, y: top + best.y, sec };
+  }
+  const r = node.getBoundingClientRect(), before = y < r.top + r.height / 2;
+  return { index: before ? i : i + 1, y: before ? r.top : r.bottom, sec };
+}
+function showDrop(t) {
+  dropAt = t;
+  if (!t) { dropLine.hidden = true; dropSec.hidden = true; return; }
+  const pr = $('#note-page').getBoundingClientRect();
+  dropLine.style.top = Math.round(t.y - pr.top) + 'px';
+  dropLine.firstElementChild.textContent = t.sec ? `Add to “${t.sec.b.head}”` : 'Add here';
+  dropLine.hidden = false;
+  const nodeOf = (k) => cur.blocks[k] && $(`#blocks > .blk[data-id="${CSS.escape(cur.blocks[k].id)}"]`);
+  const a = t.sec && nodeOf(t.sec.start), z = t.sec && nodeOf(t.sec.end - 1);
+  dropSec.hidden = !(a && z);
+  if (a && z) {
+    const top = a.getBoundingClientRect().top - pr.top;
+    dropSec.style.top = Math.round(top) + 'px';
+    dropSec.style.height = Math.round(z.getBoundingClientRect().bottom - pr.top - top) + 'px';
+  }
+}
+function endDrop() {
+  clearTimeout(dropT);
+  dragDepth = 0;
+  showDrop(null);
+  dropStops = new Map();
+  document.body.classList.remove('dragging-files');
+}
+document.addEventListener('dragenter', (e) => {
+  if (!draggingFiles(e) || innerDrag) return;
+  dragDepth++;
+  document.body.classList.add('dragging-files');
+  for (const n of $$('.blk-file.fl-on')) n.classList.remove('fl-on');    // a PDF's cover comes back: drops land on the page
+});
+document.addEventListener('dragover', (e) => {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();                  // a file dropped anywhere in Notesmith must never open in its place
+  const ok = !innerDrag && dropOK(e);
+  e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
+  showDrop(ok ? dropTarget(e) : null);
+  clearTimeout(dropT);
+  dropT = setTimeout(endDrop, 1500);   // in case the window never hears it was dragged away
+});
+// dragged away, out of the window (or Esc): every element entered has been left
+document.addEventListener('dragleave', (e) => {
+  if (!draggingFiles(e) || innerDrag) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) endDrop();
+});
+document.addEventListener('drop', (e) => {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  const t = dropAt, ok = dropOK(e);
+  endDrop();
+  if (innerDrag) return;               // a picture on the page, dragged: it stays where it was
+  if (!ok) { toast(cur ? 'Drop files on the page' : 'Open a note, then drop files on its page'); return; }
+  addFiles(F.droppedItems(e.dataTransfer), t);     // read now: what was dropped is only there during the event
+});
+
+// ---------- installing on a computer (Edge, Chrome) ----------
+
+let installPrompt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+addEventListener('appinstalled', () => { installPrompt = null; });
+async function installApp() {
+  const p = installPrompt;
+  if (!p) return;
+  installPrompt = null;
+  p.prompt();
+  const r = await p.userChoice.catch(() => null);
+  if (r && r.outcome === 'accepted') toast('Installed: Notesmith opens in its own window, like any app on the computer');
+}
+
+/** An agenda, after the meeting: the same document becomes the minutes (its items, notes, files and people stay). */
+function toMinutes() {
+  if (!cur || typeOf(cur).id !== 'agenda') return;
+  pushUndo();
+  cur.type = 'meeting';
+  renderInfo();
+  save();
+  renderList();
+  toast('Now meeting minutes', 'Undo', undo);
+}
 
 // ---------- photo sizes ----------
 
@@ -2920,8 +3371,9 @@ const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'Note';
 
 function noteText(n) {
   const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · ')];
-  if (typeOf(n).id === 'meeting') {
+  if (isMeeting(n)) {
     const m = meetingOf(n);
+    if (m.when) out.push('When: ' + fmtCreated(m.when));
     if (m.purpose) out.push('Purpose: ' + m.purpose);
     if (m.location) out.push('Location: ' + m.location);
     if (m.attendees.length) out.push('Attendees: ' + m.attendees.map(personLabel).join(', '));
@@ -2939,30 +3391,34 @@ function noteText(n) {
     if (s.notes.length) out.push('Notes:', ...s.notes);
   }
   out.push('');
-  const empty = emptySections(n.blocks);
-  let pk = 0;
+  const empty = emptySections(n.blocks), agenda = typeOf(n).id === 'agenda';
+  let pk = 0, item = 0;
   for (const b of n.blocks) {
     if (b.type === 'text') {
-      if (b.head && !empty.has(b.id)) out.push('', b.head.toUpperCase());
+      if (b.head && (agenda || !empty.has(b.id))) out.push('', agenda ? `${++item}. ${b.head}` : b.head.toUpperCase());
       if (b.text.trim()) out.push(b.text.replace(/ /g, ' '));
     } else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
+    else if (b.type === 'file') out.push(`[File: ${b.name}]`);
     else out.push(`[Photo ${++pk}${b.desc ? ': ' + b.desc : ''}]`);
   }
   return out.join('\n').trim() + '\n';
 }
 
 async function exportHTML(n) {
-  const parts = [], empty = emptySections(n.blocks), photos = [];
+  const parts = [], empty = emptySections(n.blocks), photos = [], agenda = typeOf(n).id === 'agenda';
+  let item = 0;
   for (const b of n.blocks) {
     if (b.type === 'text') {
-      if (b.head && !empty.has(b.id)) parts.push(`<h2 class="sec">${esc(b.head)}</h2>`);
+      if (b.head && (agenda || !empty.has(b.id))) parts.push(`<h2 class="sec">${agenda ? `${++item}. ` : ''}${esc(b.head)}</h2>`);
       if (b.text.trim()) parts.push(`<p class="t">${esc(b.text)}</p>`);
     }
     else if (b.type === 'ink') {
       parts.push(`<figure class="ink">${inkSVG(b, 30 * (SIZES[b.size] || 1.4))}${b.recognized ? `<figcaption>${esc(b.recognized)}</figcaption>` : ''}</figure>`);
+    } else if (b.type === 'file') {
+      parts.push(`<p class="att">📎 ${esc(b.name)}</p>`);
     } else {
       const rec = await media.load(b.media);
-      const src = rec ? await blobToDataURL(rec.blob) : '';
+      const src = rec && rec.blob ? await blobToDataURL(rec.blob) : '';
       photos.push(b);
       parts.push(`<figure class="ph"><img src="${src}" alt="${esc(b.desc || b.name || 'Photo')}"${b.pct ? ` style="width:${b.pct}%"` : ''}>` +
         `<figcaption><b>Photo ${photos.length}</b>${b.desc ? ' — ' + esc(b.desc) : ''}</figcaption></figure>`);
@@ -2979,7 +3435,7 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}h2{font-size:20px;margin:28px 0 4px}
 .m{border-collapse:collapse;margin:0 0 24px;font-size:16px}.m th{text-align:left;vertical-align:top;padding:4px 18px 4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;white-space:nowrap}.m td{padding:4px 0}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
-.ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
+.ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
 </style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
 ${parts.join('\n')}
@@ -3000,7 +3456,8 @@ async function backupAll() {
     const r = await media.load(id);
     if (!r) continue;
     list.push({ id: r.id, name: r.name, type: r.type, w: r.w, h: r.h, added: r.added, taken: r.taken,
-      data: await blobToDataURL(r.blob), thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
+      ...(r.kind === 'file' ? { kind: 'file', size: r.size, modified: r.modified, linked: !!(r.handle || r.linked) } : {}),
+      data: r.blob ? await blobToDataURL(r.blob) : null, thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
   const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), projectPeople: loadRosters() || {}, templates: savedTemplates(), media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
@@ -3018,7 +3475,7 @@ async function backupAll() {
 // Notes are kept only on this device. When something has changed and the last backup is a week old
 // (or there's never been one, once there's a day's notes), a note on the list says so.
 const WEEK = 7 * 864e5;
-const DEVICE = /iPhone|iPod/.test(navigator.userAgent) ? 'iPhone'
+const DEVICE = IS_DESKTOP ? 'computer' : /iPhone|iPod/.test(navigator.userAgent) ? 'iPhone'
   : /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'iPad' : 'device';
 const lastBackupAt = () => Date.parse(pref('lastBackup', '')) || 0;
 /** "today", "yesterday", "9 days ago", "3 weeks ago", a date; or "never". */
@@ -3042,7 +3499,7 @@ function syncBackupNag() {
   box.hidden = !due;
   if (!due) return;
   $('.bn-when', box).textContent = lastBackupAt() ? `Last backup: ${sinceText(lastBackupAt())}.` : 'No backup yet.';
-  $('.bn-where', box).textContent = `Your notes are only on this ${DEVICE}: save a copy to Files.`;
+  $('.bn-where', box).textContent = `Your notes are only on this ${DEVICE}: ${IS_DESKTOP ? 'save a copy somewhere safe' : 'save a copy to Files'}.`;
 }
 $('#backup-nag').addEventListener('click', (e) => {
   if (e.target.closest('.bn-go')) backupAll();
@@ -3066,10 +3523,12 @@ async function restoreFrom(file) {
     setPref('templates', JSON.stringify(t));
   }
   for (const m of data.media || []) {
-    if (await media.load(m.id)) continue;
-    const blob = await (await fetch(m.data)).blob();
+    if (!m || !m.id || await media.load(m.id)) continue;
+    const blob = m.data ? await (await fetch(m.data)).blob() : null;
+    if (!blob && m.kind !== 'file') continue;
     const thumb = m.thumb ? await (await fetch(m.thumb)).blob() : null;
-    await media.put({ id: m.id, blob, thumb, name: m.name, type: m.type || 'image/jpeg', w: m.w, h: m.h, added: m.added, taken: m.taken, size: blob.size });
+    await media.put({ id: m.id, blob, thumb, name: m.name, type: m.type || 'image/jpeg', w: m.w, h: m.h, added: m.added, taken: m.taken,
+      size: blob ? blob.size : m.size || 0, ...(m.kind === 'file' ? { kind: 'file', modified: m.modified || 0, linked: !!m.linked } : {}) });
   }
   let added = 0, updated = 0;
   for (const n of data.notes) {
@@ -3093,6 +3552,7 @@ $('#restore-input').addEventListener('change', (e) => { const f = e.target.files
 $('#app-menu').addEventListener('click', async (e) => {
   const fm = fingersMode();
   const v = await menu(e.currentTarget, [
+    ...(installPrompt ? [{ label: '🖥 Install Notesmith on this computer', value: 'install' }, '-'] : []),
     { label: '⇪ Back up all notes', value: 'backup' },
     { label: '⤓ Restore from a backup…', value: 'restore' },
     { note: `Last backup: ${sinceText(lastBackupAt())}` },
@@ -3114,7 +3574,8 @@ $('#app-menu').addEventListener('click', async (e) => {
     '-',
     { note: `Notesmith ${VERSION} · notes stay on this device` },
   ]);
-  if (v === 'backup') backupAll();
+  if (v === 'install') installApp();
+  else if (v === 'backup') backupAll();
   else if (v === 'restore') $('#restore-input').click();
   else if (v === 'remind') { setPref('backupRemind', pref('backupRemind', 'on') === 'on' ? 'off' : 'on'); syncBackupNag(); }
   else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');
@@ -3128,8 +3589,10 @@ $('#note-menu').addEventListener('click', async (e) => {
   const secs = sectionsOf(cur.blocks), tl = typeOf(cur).label, tpl = templateFor(cur.type), own = Array.isArray(savedTemplates()[cur.type]);
   const v = await menu(e.currentTarget, [
     { label: 'ⓘ Document info…', value: 'info' },
+    ...(typeOf(cur).id === 'agenda' ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
     '-',
-    { label: '＋ Add a section…', value: 'sec-add' },
+    { label: '📎 Add a file…', value: 'file-add' },
+    { label: typeOf(cur).id === 'agenda' ? '＋ Add an agenda item…' : '＋ Add a section…', value: 'sec-add' },
     ...(tpl && tpl.length && !secs.length ? [{ label: `＋ Add the ${tl} sections`, value: 'sec-tpl' }] : []),
     ...(secs.length ? [{ label: `Start new “${tl}” with these sections`, value: 'sec-save' }] : []),
     ...(own ? [{ label: TEMPLATES[cur.type] ? `Start new “${tl}” with the usual sections` : `Start new “${tl}” with no sections`, value: 'sec-reset' }] : []),
@@ -3140,7 +3603,9 @@ $('#note-menu').addEventListener('click', async (e) => {
     { label: '🗑 Delete note', value: 'delete', danger: true },
   ]);
   if (v === 'info') editInfo();
-  else if (v === 'sec-add') { const name = await askSectionName('Add a section'); if (name) addSection(name); }
+  else if (v === 'to-minutes') toMinutes();
+  else if (v === 'file-add') addFiles(await F.pickFiles());
+  else if (v === 'sec-add') { const name = await askSectionName(typeOf(cur).id === 'agenda' ? 'Add an agenda item' : 'Add a section'); if (name) addSection(name); }
   else if (v === 'sec-tpl') {
     pushUndo();
     cur.blocks = normalize([...cur.blocks, ...sectionBlocks(tpl)]);
