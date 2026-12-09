@@ -59,7 +59,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Meeting agendas** start with numbered items: **Safety, Schedule, RFIs, Submittals, Change orders, Open items** and **New business** (rename, add, move or remove them like any section, and ⋯ › *Start new “Meeting agenda” with these sections* makes your own list the usual one).
     - An agenda has the meeting's details too, with its **date and time**. Pick a project and the date is filled in from the next meeting its last minutes set.
     - Drop the files for each item under it (see *Files on the page*), so they're there when the item comes up.
-    - After the meeting, ⋯ › **Turn into meeting minutes** makes the same document the minutes: its items, notes, files, attendees and action items stay (Undo takes it back).
+    - After the meeting, **✓ Convert to minutes** (under the agenda's date, or ⋯ › *Turn into meeting minutes*) makes the same document the minutes: its items, notes, files, attendees and action items stay (Undo takes it back).
     - The copy and the export number the items, and list every one, even those with nothing written under them.
   - **Meeting series** (like Procore's Meetings tool): the meetings of a project are a series, so each one picks up where the last left off. Name a **Series** in Document info (*OAC Meeting*, *Subcontractor coordination*) to keep several series on one project apart.
     - Meetings are **numbered** (#1, #2…). Pick the project and series (tap its chip) and the next number and a title (*OAC Meeting #14*) are filled in.
@@ -111,6 +111,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 - **Forms use the keyboard.** In Document info and New document, tapping a field brings up the keyboard (you can still write in it with the Pencil).
 - **Pencil first.** On iPad the on-screen keyboard never comes up by itself; write with Apple Pencil, or tap **⌨** when you want the keyboard. (iPhone has no Pencil, so it keeps its keyboard.)
 - **Writing goes where the cursor is.** Handwriting turned into text lands at the blinking cursor, on the same line, wherever on the page you write it. Only Enter starts a new line. Tap to move the cursor.
+- **Export names:** a web page, PDF or emailed PDF is named by the date (the meeting's, or the day the document was made), the project and the title: *2026.12.09 - 45 Malta - Weekly Team Check-In*.
 - **A long space bar** on the key bar, beside Enter, puts a space at the cursor: in the page, the Clue notes pad, an action item or the title. The writing you add next carries on after it.
 - **Finger taps:** tap with **two fingers to undo**, **three fingers to redo**, in a note and on the handwriting pad.
 - **Undo on a keyboard:** **Ctrl+Z** undoes and **Ctrl+Y** (or Ctrl+Shift+Z) redoes, the same as ↶ and ↷ at the top of the page (⌘Z on a Mac or an iPad keyboard). Right after deleting a note, Ctrl+Z brings it back.

@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.28.0';
+export const VERSION = '1.29.0';
 
 // ---------- state ----------
 
@@ -917,6 +917,7 @@ async function deleteFolder(p) {
 }
 $('#new-folder').addEventListener('click', () => newFolder(flatList() ? '' : here));
 $('#note-folder').addEventListener('click', (e) => { if (cur) moveToFolder(e.currentTarget, cur); });
+$('#to-minutes').addEventListener('click', () => toMinutes());
 
 // on a computer: drag a document onto a folder (or onto 📁 All, out of its folder)
 const NOTE_DRAG = 'application/x-notesmith-note';
@@ -1002,6 +1003,7 @@ function renderInfo() {
   fo.hidden = !(cur.folder || allFolders().length);
   fo.textContent = '📁 ' + (cur.folder ? folderLabel(cur.folder) : 'No folder');
   fo.title = 'Move to a folder';
+  $('#to-minutes').hidden = t.id !== 'agenda';      // after the meeting: the agenda becomes the minutes
   $('#note-pane').dataset.type = t.id;             // an agenda numbers its items
   renderMeeting();
   renderClue();
@@ -4561,7 +4563,17 @@ const blobToDataURL = (blob) => new Promise((res, rej) => {
   r.onerror = () => rej(r.error);
   r.readAsDataURL(blob);
 });
-const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'Note';
+const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120) || 'Note';
+/**
+ * The name an export is saved under: the meeting's date (or the day it was made), the project, and the title,
+ * as in “2026.12.09 - 45 Malta - Weekly Team Check-In”. A title that starts with the project doesn't say it twice.
+ */
+function exportName(n) {
+  const day = dayOf((isMeeting(n) && meetingOf(n).when) || n.created).replace(/-/g, '.');
+  const title = noteTitle(n), p = tidy(n.project);
+  const t = p && title.toLowerCase().startsWith(p.toLowerCase()) ? title.slice(p.length).replace(/^[\s\-–—:·|]+/, '') || title : title;
+  return [day, p && t !== title ? p : p && !title.toLowerCase().includes(p.toLowerCase()) ? p : '', t].filter(Boolean).join(' - ');
+}
 
 function noteText(n) {
   let actStart = 0, actLines = null;
@@ -4617,8 +4629,8 @@ function noteText(n) {
 }
 
 async function exportHTML(n) {
-  const { title, html } = await noteHTML(n);
-  await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
+  const { html } = await noteHTML(n);
+  await shareFile(new File([html], safeName(exportName(n)) + '.html', { type: 'text/html' }));
 }
 /** A file's place on the computer as a link: C:\\Jobs\\a b.pdf → file:///C:/Jobs/a%20b.pdf (\\\\server\\share → file://server/share). */
 function fileURL(p) {
@@ -4686,9 +4698,9 @@ ${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detec
 
 async function savePDF(n) {
   await flush();
-  const { title, html, files } = await noteHTML(n, true, true);
+  const { html, files } = await noteHTML(n, true, true);
   try {
-    const p = await window.notesmithDesktop.pdf(html, title, files);
+    const p = await window.notesmithDesktop.pdf(html, exportName(n), files);
     if (p) toast('Saved as a PDF', 'Show', () => window.notesmithDesktop.reveal(p));
   } catch (e) { toast('The PDF couldn’t be made: ' + ((e && e.message) || e)); }
 }
@@ -4705,8 +4717,8 @@ async function emailNote(n) {
   const m = meetingOf(n), agenda = typeOf(n).id === 'agenda', what = agenda ? 'Agenda' : 'Minutes';
   const files = await linkedPaths(n), copies = n.blocks.filter((b) => b.type === 'file').length - files.length;
   const when = m.when ? fmtCreated(m.when) : '';
-  const subject = `${title}${n.project && !title.includes(n.project) ? ' – ' + n.project : ''} – ${what}`;
-  const names = [title + ' – ' + what + '.pdf', ...files.map(F.baseName)];
+  const subject = `${exportName(n)} – ${what}`, pdfName = exportName(n);
+  const names = [pdfName + '.pdf', ...files.map(F.baseName)];
   const td = 'border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top';
   const body = `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">
 <p>Hi all,</p>
@@ -4718,7 +4730,7 @@ ${!agenda && m.next ? `<p>Next meeting: ${esc(fmtCreated(m.next))}</p>` : ''}
 </div>`;
   toast(`Making the email…`);
   try {
-    const r = await window.notesmithDesktop.email({ subject, html, body, name: title + ' – ' + what, files });
+    const r = await window.notesmithDesktop.email({ subject, html, body, name: pdfName, files });
     const extra = [r.missing.length ? `${r.missing.length} file${r.missing.length > 1 ? 's' : ''} couldn’t be found and ${r.missing.length > 1 ? 'aren’t' : 'isn’t'} attached` : '',
       copies ? `${copies} file${copies > 1 ? 's' : ''} kept in Notesmith (not linked) ${copies > 1 ? 'aren’t' : 'isn’t'} attached` : '',
       r.size > 20 * 1024 * 1024 ? `the attachments add up to ${F.fmtSize(r.size)}, more than most email allows` : ''].filter(Boolean).join('; ');
@@ -5027,6 +5039,6 @@ function finishStart() {
 }
 
 // for tests
-window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), sync: () => S.syncNow(), get syncState() { return syncState; }, shown: agedColor, text: (id) => noteText(all.find((n) => n.id === id)), VERSION };
+window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), sync: () => S.syncNow(), get syncState() { return syncState; }, shown: agedColor, text: (id) => noteText(all.find((n) => n.id === id)), exportName: (id) => exportName(all.find((n) => n.id === id)), VERSION };
 
 start();

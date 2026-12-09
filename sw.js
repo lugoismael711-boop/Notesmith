@@ -1,5 +1,5 @@
 // Offline: the app's files are kept in a cache. Bump VERSION with every release (and in js/app.js).
-const VERSION = '1.28.0';
+const VERSION = '1.29.0';
 const CACHE = 'notesmith-' + VERSION;
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',

@@ -815,6 +815,11 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#note-menu');
   await page.click('.menu [data-v="html"]');
   const exSer = fs.readFileSync(await (await dlSer).path(), 'utf8');
+  const today_ = await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`; });
+  ok((await dlSer).suggestedFilename() === `${today_} - Harbor Point - OAC Meeting #3.html`, 'exports are named by date, project and title: ' + (await dlSer).suggestedFilename());
+  ok(await page.evaluate((id) => { const n = window.__notesmith.notes.find((x) => x.id === id), t = n.title, p = n.project;
+    n.title = 'Harbor Point - Weekly Team Check-In'; const a = window.__notesmith.exportName(id); n.title = t; return a.endsWith(' - Harbor Point - Weekly Team Check-In') && !a.includes('Point - Harbor'); }, s3.id),
+    'a title that starts with the project doesn’t say it twice');
   ok(exSer.includes('Open items from earlier meetings') && exSer.includes('1.01') && exSer.includes('Waiting on architect') && exSer.includes('Absent') && exSer.includes('OAC Meeting #3'),
     'the export has the series, attendance, and the items carried over with their history');
   const txt = await page.evaluate((id) => window.__notesmith.text ? window.__notesmith.text(id) : '', s3.id);
@@ -1463,7 +1468,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await dp.click('#note-menu');
   await dp.click('.menu [data-v="html"]');
   await dp.waitForTimeout(500);
-  const html = await dp.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('saved-OAC meeting #14.html')).getFile()).text()).catch(() => '');
+  const html = await dp.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('saved-2030.01.10 - Building B - OAC meeting #14.html')).getFile()).text()).catch(() => '');
   ok(html.includes('7. New business') && html.includes('📎 rfi.docx'), 'Export: saved where you pick (not shared), with the items numbered and the files listed');
 
   // after the browser is opened again: allowed to read the file?
@@ -1514,6 +1519,12 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(dn.type === 'meeting' && (await dp.textContent('#note-type')) === 'Meeting minutes' && dn.blocks.filter((b) => b.type === 'file').length === 7 &&
     (await dp.evaluate(() => getComputedStyle(document.querySelector('.tb-head-btn'), '::before').content)) === 'none',
     '⋯ › Turn into meeting minutes: the same items, notes and files');
+  await dp.click('#toast button');
+  dn = await dnote();
+  ok(dn.type === 'agenda' && await dp.isVisible('#to-minutes'), 'Undo: an agenda again, with ✓ Convert to minutes by its date');
+  await dp.click('#to-minutes');
+  dn = await dnote();
+  ok(dn.type === 'meeting' && !(await dp.isVisible('#to-minutes')), '✓ Convert to minutes: the minutes, and the button goes');
   await dp.click('#toast button');
   ok((await dnote()).type === 'agenda', 'Undo: an agenda again');
 
