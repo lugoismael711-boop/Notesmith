@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld('notesmithDesktop', {
   reveal: (p) => ipcRenderer.invoke('reveal', p),
   pick: (multiple) => ipcRenderer.invoke('pick', !!multiple),
   save: (name, data) => ipcRenderer.invoke('save', { name, data }),
-  pdf: (html, name, files) => ipcRenderer.invoke('pdf', { html, name, files }),
+  pdf: (html, name, files, print) => ipcRenderer.invoke('pdf', { html, name, files, print }),
   email: (o) => ipcRenderer.invoke('email', o),
   info: () => ipcRenderer.invoke('info'),
   onUpdate: (cb) => ipcRenderer.on('update-ready', (_e, v) => cb(v)),

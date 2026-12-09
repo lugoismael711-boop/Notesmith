@@ -1651,3 +1651,10 @@ html.aged .rp-pop { background: #fbf4e2; }
 @media (prefers-reduced-motion: reduce) { .fx.playing .fx-eq i { animation: none; height: 70%; } }
 html.focus-on #focus-btn { color: var(--accent); }
 @media print { .fx { display: none !important; } }
+
+/* the letterhead for minutes */
+.lh-prev { display: grid; place-items: center; min-height: 110px; margin: 10px 0; padding: 12px; border: 1px dashed var(--rule); border-radius: 10px; background: #fff; color: #888; }
+.lh-prev img { max-width: 260px; max-height: 110px; }
+.lh-prev .lh-tag { margin-top: 4px; font: italic 14px "Times New Roman", Times, serif; color: #AD2230; }
+.lh-btns { display: flex; gap: 8px; margin-bottom: 8px; }
+.lh-btns button { padding: 6px 12px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--rule); font-weight: 600; }

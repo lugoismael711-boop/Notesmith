@@ -175,13 +175,25 @@ const safeName = (s) => String(s || 'Notesmith').replace(/[\\/:*?"<>|\x00-\x1f]+
 const outFolder = () => path.join(app.getPath('documents'), 'Notesmith', 'Minutes');
 
 /** A web page made into a PDF (Letter, with the page's own print styles). */
-async function makePDF(html) {
+const escHTML = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/** Minutes and agendas: landscape, with the meeting and the page number at the foot of each page. */
+function printOptions(print) {
+  if (!print) return { pageSize: 'Letter', printBackground: true, margins: { top: 0.6, bottom: 0.6, left: 0.5, right: 0.6 } };
+  const f = print.foot || {};
+  return {
+    pageSize: 'Letter', landscape: !!print.landscape, printBackground: true, margins: { top: 0.5, bottom: 0.6, left: 0.55, right: 0.55 },
+    displayHeaderFooter: true, headerTemplate: '<span></span>',
+    footerTemplate: `<div style="width:100%;margin:0 0.55in;padding-top:5px;border-top:1px solid #d9dce3;display:flex;justify-content:space-between;font:8.5px Calibri,'Segoe UI',Arial,sans-serif;color:#5d6472">` +
+      `<span>${escHTML(f.left)}</span><span style="color:#AD2230;font-weight:600">${escHTML(f.company)}</span><span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>`,
+  };
+}
+async function makePDF(html, print = null) {
   const tmp = path.join(os.tmpdir(), `notesmith-print-${process.pid}-${Date.now()}.html`);
   await fsp.writeFile(tmp, html, 'utf8');
   const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true } });
   try {
     await w.loadFile(tmp);
-    return await w.webContents.printToPDF({ pageSize: 'Letter', printBackground: true, margins: { top: 0.6, bottom: 0.6, left: 0.5, right: 0.6 } });
+    return await w.webContents.printToPDF(printOptions(print));
   } finally {
     w.destroy();
     fsp.unlink(tmp).catch(() => {});
@@ -250,10 +262,10 @@ async function embedFiles(pdfBytes, files) {
   return { bytes: await doc.save(), kept: all.length, skipped: files.length - all.length };
 }
 
-ipcMain.handle('pdf', async (_e, { html, name, files }) => {
+ipcMain.handle('pdf', async (_e, { html, name, files, print }) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), safeName(name) + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
   if (r.canceled || !r.filePath) return '';
-  let pdf = await makePDF(html);
+  let pdf = await makePDF(html, print);
   if (files && files.length) pdf = (await embedFiles(pdf, files.map(String))).bytes;
   await fsp.writeFile(r.filePath, pdf);
   return r.filePath;
@@ -300,8 +312,8 @@ async function emlEmail(spec) {
 }
 
 // The minutes (or agenda) as a PDF, and the files on its page as they are now, attached to a new email.
-ipcMain.handle('email', async (_e, { subject, html, body, name, files }) => {
-  const pdf = await writeOut(safeName(name) + '.pdf', await makePDF(html));
+ipcMain.handle('email', async (_e, { subject, html, body, name, files, print }) => {
+  const pdf = await writeOut(safeName(name) + '.pdf', await makePDF(html, print));
   const attachments = [pdf], missing = [];
   for (const f of [...new Set((files || []).map(String))]) ((await stat(f)).error ? missing : attachments).push(f);
   let size = 0;

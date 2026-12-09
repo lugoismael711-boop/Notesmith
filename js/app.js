@@ -10,7 +10,7 @@ import * as S from './sync.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.36.0';
+export const VERSION = '1.37.0';
 
 // ---------- state ----------
 
@@ -5128,6 +5128,181 @@ async function exportHTML(n) {
   const { html } = await noteHTML(n);
   await shareFile(new File([html], safeName(exportName(n)) + '.html', { type: 'text/html' }));
 }
+// ---------- the minutes (and agenda) as a document: landscape Letter, your letterhead, a clear action items table ----------
+
+/** Your letterhead for minutes and agendas: { logo (an image, as a data: URL), company, tagline }. Kept on this device only. */
+function letterhead() {
+  try { const v = JSON.parse(pref('letterhead', '')); if (v && typeof v === 'object') return { logo: String(v.logo || ''), company: String(v.company || ''), tagline: String(v.tagline || '') }; } catch {}
+  return { logo: '', company: '', tagline: '' };
+}
+/** Set the letterhead: a logo (made no bigger than it needs to be), the company's name and a tagline. */
+async function letterheadDialog() {
+  const lh = letterhead();
+  let logo = lh.logo;
+  const r = await dialog({
+    title: 'Letterhead for minutes and agendas',
+    cls: 'lh-dlg',
+    body: `<p>At the top of minutes and agendas saved as a PDF, emailed or exported. Kept on this ${F.IN_PROGRAM ? 'computer' : 'device'} only.</p>
+      <div class="lh-prev"></div>
+      <div class="lh-btns"><button type="button" class="lh-pick">Choose a logo…</button><button type="button" class="lh-clear">Remove the logo</button><input type="file" accept="image/*" hidden></div>
+      <label class="lbl" for="lh-co">Company (at the foot of each page)</label><input id="lh-co" name="company" class="info-input" value="${esc(lh.company)}" placeholder="Your company" autocomplete="off">
+      <label class="lbl" for="lh-tg">Tagline under the logo</label><input id="lh-tg" name="tagline" class="info-input" value="${esc(lh.tagline)}" placeholder="Optional" autocomplete="off">`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const prev = $('.lh-prev', d), inp = $('input[type=file]', d);
+      const show = () => {
+        prev.innerHTML = logo ? `<img src="${esc(logo)}" alt="Logo">` : '<span>No logo</span>';
+        const t = $('#lh-tg', d).value.trim();
+        if (t) prev.append(el(`<div class="lh-tag">${esc(t)}</div>`));
+        $('.lh-clear', d).hidden = !logo;
+      };
+      $('#lh-tg', d).addEventListener('input', show);
+      $('.lh-pick', d).addEventListener('click', () => inp.click());
+      $('.lh-clear', d).addEventListener('click', () => { logo = ''; show(); });
+      inp.addEventListener('change', async () => {
+        const f = inp.files[0];
+        if (!f) return;
+        try { logo = await logoURL(f); show(); } catch { toast('That picture couldn’t be read'); }
+      });
+      show();
+    },
+  });
+  if (r.value !== 'ok') return;
+  setPref('letterhead', JSON.stringify({ logo, company: tidy(r.form.elements.company.value), tagline: tidy(r.form.elements.tagline.value) }));
+  toast('Letterhead saved: it’s on the next minutes you save or email');
+}
+/** A logo picture, at most 900 px wide, as a PNG data: URL (kept small, it lives in the settings). */
+function logoURL(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 900 / img.naturalWidth), c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u);
+      res(c.toDataURL('image/png'));
+    };
+    img.onerror = () => { URL.revokeObjectURL(u); rej(new Error('image')); };
+    img.src = u;
+  });
+}
+/** Text with the app's bullets and numbers (• – ›, 1. a. i.) as lists with hanging indents; other lines as they are. */
+function richText(text) {
+  const out = [];
+  for (const ln of String(text || '').replace(/\s+$/, '').split('\n')) {
+    const p = L.listLine(ln);
+    if (p.kind) {
+      const mk = ln.slice(p.lvl * L.INDENT.length, p.prefix).trim();
+      out.push(`<div class="li" style="--l:${p.lvl}"><span class="mk">${esc(mk)}</span>${esc(p.content)}</div>`);
+    } else if (ln.trim()) out.push(`<div class="ln" style="--l:${p.lvl}">${esc(p.content.trim() || ln.trim())}</div>`);
+    else out.push('<div class="gap"></div>');
+  }
+  return out.join('');
+}
+const longDay = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); };
+const timeOf = (iso) => { const d = new Date(iso); return isNaN(d) || !/T\d/.test(iso) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+const PILL = { open: 'o', hold: 'h', closed: 'c' };
+/** What goes at the foot of each page of a meeting's PDF (the program prints it, with the page number). */
+function minutesFoot(n) {
+  const title = noteTitle(n), proj = n.project && !title.toLowerCase().includes(n.project.toLowerCase()) ? n.project + ' · ' : '';
+  return { left: proj + title + ' · ' + (typeOf(n).id === 'agenda' ? 'Agenda' : 'Minutes'), company: letterhead().company };
+}
+/** A file in the minutes, as a card: in a PDF from the program, a click opens (or saves) the copy kept in the PDF. */
+function fileCard(name, p, att, style = '') {
+  const i = p ? att.files.push(p) - 1 : -1;
+  const href = i < 0 || att.mail ? '' : att.embed ? `https://notesmith.attach/${i}` : fileURL(p);
+  const how = att.mail && p ? 'Attached to the email' : i < 0 ? 'Attached in Notesmith' : att.embed ? 'Saved in this PDF · click to open or save' : esc(F.folderOf(p));
+  return `${href ? `<a class="card" href="${esc(href)}"` : '<div class="card"'} title="${esc(name)}"${style}><span class="bdg b-${F.kindOf(name)}">${esc(F.badge(name))}</span><span><span class="fn">${esc(name)}</span><span class="how">📎 ${how}</span></span>${href ? '</a>' : '</div>'}`;
+}
+/** The action items, for the minutes: in two groups (from earlier meetings, then new), status, notes, next action, files. */
+function minutesActions(n, att) {
+  const m = meetingOf(n), no = meetingNo(n);
+  const sec = actionSections(m.actions), old = sec.old.filter((a) => a.text.trim()), now_ = sec.fresh.filter((a) => a.text.trim());
+  if (!old.length && !now_.length) return '';
+  const all_ = [...old, ...now_], tally = Object.keys(STATUSES).map((k) => [k, all_.filter((a) => a.status === k).length]).filter(([, c]) => c);
+  const card = (f) => fileCard(f.name, att && att.paths.get(f.media), att);
+  const row = (a) => {
+    const h = historyText(itemHistory(a.id, n));
+    const notes = [a.note.trim() ? richText(a.note) : '',
+      a.nextAct.trim() ? `<div class="next"><b>Next action</b>${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}: ${esc(a.nextAct.trim())}</div>` : '',
+      a.files.map(card).join(''),
+      h ? `<div class="hist">${esc(h)}</div>` : ''].join('');
+    return `<tr class="${isKid(a, m.actions) ? 'kid' : ''} ${a.status}"><td class="n">${esc(itemNum(a, no))}</td><td class="it">${esc(a.text)}</td><td>${esc(a.owner)}</td><td>${esc(fmtDue(a.created))}</td><td>${esc(fmtDue(a.due))}</td><td><span class="pill ${PILL[a.status]}">${STATUSES[a.status]}</span></td><td class="nt">${notes}</td></tr>`;
+  };
+  const grp = (t) => `<tr class="grp"><td colspan="7">${t}</td></tr>`;
+  return `<section class="acts"><div class="acts-top"><h2>Action items</h2><div class="tally">${tally.map(([k, c]) => `<span class="pill ${PILL[k]}">${c} ${STATUSES[k].toLowerCase()}</span>`).join('')}</div></div>
+<table class="ai"><colgroup><col style="width:7%"><col style="width:23%"><col style="width:11%"><col style="width:7%"><col style="width:9%"><col style="width:8%"><col></colgroup>
+<thead><tr><th>#</th><th>Action item</th><th>Responsible</th><th>Created</th><th>Target</th><th>Status</th><th>Notes &amp; attachments</th></tr></thead><tbody>
+${old.length ? grp('Open items from earlier meetings') + old.map(row).join('') : ''}${now_.length ? (old.length ? grp('New action items') : '') + now_.map(row).join('') : ''}</tbody></table></section>`;
+}
+const MINUTES_CSS = `
+@page{size:letter landscape;margin:.5in .55in .6in}
+:root{--red:#AD2230;--ink:#1d2330;--mute:#5d6472;--rule:#d9dce3;--soft:#f4f5f8;--band:#2a3142;--o:#1f5fbf;--ob:#e7effb;--h:#9a6200;--hb:#fdf1d8;--c:#1d7a46;--cb:#e3f4ea}
+*{box-sizing:border-box}html{background:#fff}
+body{margin:0 auto;max-width:10in;padding:24px 16px 40px;background:#fff;color:var(--ink);font:12.5px/1.45 Calibri,"Segoe UI",Carlito,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+@media print{body{max-width:none;padding:0}}
+a{color:#1a56db;text-decoration:none}
+.stamp{text-align:center;margin:0 0 6px}.stamp img{max-width:2.1in;max-height:.95in;display:block;margin:0 auto}
+.stamp .tg{font-family:"Times New Roman",Times,serif;font-style:italic;color:var(--red);font-size:13px;margin-top:2px}
+.kind{text-align:center;font:700 10.5px/1 "Segoe UI",Arial,sans-serif;letter-spacing:.32em;color:var(--red);margin:8px 0 5px}
+h1{text-align:center;font:600 23px/1.2 "Segoe UI",Calibri,Arial,sans-serif;margin:0}
+.when{text-align:center;color:var(--mute);margin:3px 0 12px;font-size:13px}
+.facts{display:grid;grid-template-columns:repeat(var(--k),1fr);border:1px solid var(--rule);border-radius:6px;margin:0 0 10px;break-inside:avoid}
+.facts div{padding:6px 12px;border-left:1px solid var(--rule)}.facts div:first-child{border-left:0}
+.cap,.facts b{display:block;font:700 9px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin-bottom:2px}
+.purpose{margin:0 0 12px;padding:7px 12px;background:var(--soft);border-left:3px solid var(--red);border-radius:0 6px 6px 0;break-inside:avoid}
+.cols{display:grid;grid-template-columns:3.1in 1fr;gap:22px;align-items:start}
+.cols.one{grid-template-columns:1fr}
+h3{font:700 10.5px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--band);margin:0 0 6px;padding-bottom:4px;border-bottom:1px solid var(--rule);break-after:avoid}
+.people{border-collapse:collapse;width:100%}.people td{padding:3px 6px;border-bottom:1px solid #eceef2;vertical-align:top}
+.people td:last-child{text-align:right;white-space:nowrap;font-weight:600}.people .co{color:var(--mute);font-size:11px}
+.present{color:var(--c)}.absent{color:#a23a3a}.remote{color:var(--mute)}
+.sec{margin:0 0 10px}.sec h4{font-size:13.5px;margin:0 0 2px;break-after:avoid}.sec h4 .no{color:var(--red)}
+.li{display:flex;gap:6px;margin-left:calc(var(--l) * 18px)}.li .mk{flex:none;min-width:12px;color:var(--mute)}.ln{margin-left:calc(var(--l) * 18px)}.gap{height:6px}
+.att{margin:4px 0 8px}.att a{color:#1a56db}.att .where{font-size:11px;color:var(--mute)}
+figure{margin:6px 0 12px;break-inside:avoid}figure img{display:block;max-width:100%;max-height:5in;height:auto;border-radius:6px}figcaption{font-size:12px;color:var(--mute);margin-top:4px}.ink svg{max-width:100%;height:auto}
+.acts{margin-top:18px}.acts-top{display:flex;align-items:baseline;justify-content:space-between;margin:0 0 6px;break-after:avoid}
+.acts h2{font:600 17px/1.2 "Segoe UI",Arial,sans-serif;margin:0}.tally{display:flex;gap:6px}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font:600 10px/1.5 "Segoe UI",Arial,sans-serif;white-space:nowrap}
+.pill.o{background:var(--ob);color:var(--o)}.pill.h{background:var(--hb);color:var(--h)}.pill.c{background:var(--cb);color:var(--c)}
+.ai{border-collapse:collapse;width:100%;table-layout:fixed;font-size:11.5px}
+.ai th{font:700 9px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);text-align:left;padding:6px 7px;border-bottom:1.5px solid var(--band);background:#fafbfc}
+.ai td{padding:6px 7px;border-bottom:1px solid var(--rule);vertical-align:top;overflow-wrap:anywhere}
+.ai tr{break-inside:avoid}.ai tbody tr:nth-child(even):not(.grp) td{background:#fbfbfd}
+.ai tr.grp td{font:700 9.5px/1 "Segoe UI",Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#fff;background:var(--band);padding:6px 10px}
+.ai .n{font-weight:700;white-space:nowrap}
+.ai tr.kid td.it{padding-left:22px;position:relative}.ai tr.kid td.it::before{content:"↳";position:absolute;left:8px;color:var(--mute)}
+.ai tr.closed td.it{color:var(--mute)}
+.next{margin-top:4px;padding:3px 8px;background:var(--ob);border-radius:5px;font-size:11px}.next b{color:var(--o)}
+.hist{margin-top:4px;font-size:10.5px;color:var(--mute)}
+.card{display:flex;gap:8px;align-items:flex-start;margin-top:5px;padding:5px 8px;border:1px solid var(--rule);border-radius:7px;background:#fff;color:inherit;break-inside:avoid}
+.bdg{flex:none;font:700 8.5px/1 "Segoe UI",Arial,sans-serif;color:#fff;background:#5d6472;border-radius:4px;padding:4px 5px;margin-top:1px}
+.b-pdf{background:#c0392b}.b-sheet,.b-csv{background:#1d7a46}.b-doc{background:#2b579a}.b-image{background:#7b4fa0}
+.card .fn{display:block;font-weight:600;color:#1a56db;overflow-wrap:anywhere}.card .how{display:block;font-size:10px;color:var(--mute);margin-top:1px}
+.plog{margin-top:16px}.plog ul{list-style:none;padding:0;margin:0}.plog li{margin:0 0 4px}
+.lfoot{margin-top:18px;padding-top:6px;border-top:1px solid var(--rule);display:flex;justify-content:space-between;font-size:10px;color:var(--mute)}
+@media print{.lfoot{display:none}}`;
+/** A meeting's minutes (or agenda) as a page to print or save as a PDF: `parts` are its sections, files and photos, in order. */
+function minutesDoc(n, parts, photos, acts) {
+  const m = meetingOf(n), lh = letterhead(), agenda = typeOf(n).id === 'agenda';
+  const title = noteTitle(n), h1 = n.project && !title.toLowerCase().includes(n.project.toLowerCase()) ? `${n.project} — ${title}` : title;
+  const when = m.when ? [longDay(m.when), timeOf(m.when)].filter(Boolean).join(' · ') : longDay(n.created);
+  const facts = [['Project', n.project], ['Meeting', meetingNo(n) && title.includes('#' + meetingNo(n)) ? '' : seriesLabel(n)], ['Location', m.location], ['Next meeting', m.next ? [longDay(m.next).replace(/^(\w{3})\w*,/, '$1,'), timeOf(m.next)].filter(Boolean).join(' · ') : '']].filter(([, v]) => v);
+  const people = m.attendees.length ? `<div><h3>Attendees</h3><table class="people">${m.attendees.map((a) => `<tr><td>${esc(a.name)}${a.company ? `<div class="co">${esc(a.company)}</div>` : ''}</td><td class="${a.at || ''}">${a.at ? ATTEND[a.at] : ''}</td></tr>`).join('')}</table></div>` : '';
+  const disc = parts.length ? `<div class="disc"><h3>${agenda ? 'Agenda' : 'Discussion'}</h3>${parts.join('\n')}</div>` : '';
+  const foot = minutesFoot(n);
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${MINUTES_CSS}</style></head><body>
+${lh.logo || lh.tagline ? `<div class="stamp">${lh.logo ? `<img src="${esc(lh.logo)}" alt="${esc(lh.company || 'Logo')}">` : ''}${lh.tagline ? `<div class="tg">${esc(lh.tagline)}</div>` : ''}</div>` : ''}
+<div class="kind">${agenda ? 'AGENDA' : 'MEETING MINUTES'}</div><h1>${esc(h1)}</h1>${when ? `<div class="when">${esc(when)}</div>` : ''}
+${facts.length ? `<div class="facts" style="--k:${facts.length}">${facts.map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('')}</div>` : ''}
+${m.purpose ? `<p class="purpose"><span class="cap">Purpose</span>${esc(m.purpose)}</p>` : ''}
+${people || disc ? `<div class="cols${people && disc ? '' : ' one'}">${people}${disc}</div>` : ''}
+${acts}
+${photos.length ? `<section class="plog"><h3>Photo log</h3><ul>${photos.map((b, i) => `<li><b>Photo ${i + 1}</b>${b.desc ? ' — ' + esc(b.desc) : ''}${b.taken ? ` · <span class="co">${esc(fmtCreated(b.taken))}</span>` : ''}</li>`).join('')}</ul></section>` : ''}
+<div class="lfoot"><span>${esc(foot.left)}</span><span>${esc(foot.company)}</span></div>
+</body></html>`;
+}
+
 /** A file's place on the computer as a link: C:\\Jobs\\a b.pdf → file:///C:/Jobs/a%20b.pdf (\\\\server\\share → file://server/share). */
 function fileURL(p) {
   const s = String(p).replace(/\\/g, '/');
@@ -5139,12 +5314,19 @@ function fileURL(p) {
  * In the Windows program a file's name links to the file where it is, the line under it to its folder, and
  * with `embed` the 📎 is a placeholder link the program turns into a copy of the file kept in the PDF.
  */
-async function noteHTML(n, print = false, embed = false) {
+async function noteHTML(n, print = false, embed = false, mail = false) {
   const files = [];
   const parts = [], empty = emptySections(n.blocks), photos = [], agenda = typeOf(n).id === 'agenda';
-  const anchor = J.isOutline(n) ? null : actionsAnchor(n), acts = actionsHTML(n, { paths: await actionFilePaths(n), files, embed });
+  const doc = isMeeting(n) && !J.isOutline(n), att = { paths: await actionFilePaths(n), files, embed, mail };
+  const anchor = J.isOutline(n) || doc ? null : actionsAnchor(n), acts = doc ? '' : actionsHTML(n, att);
   let item = 0;
   for (const b of n.blocks) {
+    if (doc && b.type === 'text') {          // a section: its heading (numbered), then its lines, with real bullets
+      const show = b.head && (agenda || !empty.has(b.id));
+      if (show) parts.push(`<div class="sec"><h4><span class="no">${++item}.</span> ${esc(b.head)}</h4>${b.text.trim() ? richText(b.text) : ''}</div>`);
+      else if (b.text.trim()) parts.push(`<div class="sec nohead">${richText(b.text)}</div>`);
+      continue;
+    }
     if (b.type === 'text') {
       if (b.head && (agenda || !empty.has(b.id) || (b === anchor && acts))) parts.push(`<h2 class="sec">${agenda ? `${++item}. ` : ''}${esc(b.head)}</h2>`);
       if (b === anchor) parts.push(acts.replace(/<h2>/g, '<h3>').replace(/<\/h2>/g, '</h3>'));
@@ -5152,6 +5334,9 @@ async function noteHTML(n, print = false, embed = false) {
     }
     else if (b.type === 'ink') {
       parts.push(`<figure class="ink">${inkSVG(b, 30 * (SIZES[b.size] || 1.4))}${b.recognized ? `<figcaption>${esc(b.recognized)}</figcaption>` : ''}</figure>`);
+    } else if (b.type === 'file' && doc) {       // a file on the page: a card under its line
+      const rec = F.IN_PROGRAM ? await media.load(b.media) : null;
+      parts.push(fileCard(b.name, rec && rec.path, att, ' style="max-width:4.2in"'));
     } else if (b.type === 'file') {
       const rec = F.IN_PROGRAM ? await media.load(b.media) : null;
       if (rec && rec.path) {
@@ -5168,6 +5353,7 @@ async function noteHTML(n, print = false, embed = false) {
     }
   }
   const title = noteTitle(n);
+  if (doc) return { title, html: minutesDoc(n, parts, photos, minutesActions(n, att)), files, foot: minutesFoot(n) };
   const st = noteStyle(n), pp = PAPERS[st.paper];
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title><style>
@@ -5194,9 +5380,9 @@ ${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detec
 
 async function savePDF(n) {
   await flush();
-  const { html, files } = await noteHTML(n, true, true);
+  const { html, files, foot } = await noteHTML(n, true, true);
   try {
-    const p = await window.notesmithDesktop.pdf(html, exportName(n), files);
+    const p = await window.notesmithDesktop.pdf(html, exportName(n), files, foot ? { landscape: true, foot } : null);
     if (p) toast('Saved as a PDF', 'Show', () => window.notesmithDesktop.reveal(p));
   } catch (e) { toast('The PDF couldn’t be made: ' + ((e && e.message) || e)); }
 }
@@ -5210,7 +5396,7 @@ async function linkedPaths(n) {
 /** A new email: the minutes (or agenda) as a PDF, every file on its page attached, a short note, and your signature. */
 async function emailNote(n) {
   await flush();
-  const { title, html } = await noteHTML(n, true);
+  const { title, html, foot } = await noteHTML(n, true, false, true);
   const m = meetingOf(n), agenda = typeOf(n).id === 'agenda', what = agenda ? 'Agenda' : 'Minutes';
   const files = await linkedPaths(n), copies = n.blocks.filter((b) => b.type === 'file').length - files.length;
   const when = m.when ? fmtCreated(m.when) : '';
@@ -5227,7 +5413,7 @@ ${!agenda && m.next ? `<p>Next meeting: ${esc(fmtCreated(m.next))}</p>` : ''}
 </div>`;
   toast(`Making the email…`);
   try {
-    const r = await window.notesmithDesktop.email({ subject, html, body, name: pdfName, files });
+    const r = await window.notesmithDesktop.email({ subject, html, body, name: pdfName, files, print: foot ? { landscape: true, foot } : null });
     const extra = [r.missing.length ? `${r.missing.length} file${r.missing.length > 1 ? 's' : ''} couldn’t be found and ${r.missing.length > 1 ? 'aren’t' : 'isn’t'} attached` : '',
       copies ? `${copies} file${copies > 1 ? 's' : ''} kept in Notesmith (not linked) ${copies > 1 ? 'aren’t' : 'isn’t'} attached` : '',
       r.size > 20 * 1024 * 1024 ? `the attachments add up to ${F.fmtSize(r.size)}, more than most email allows` : ''].filter(Boolean).join('; ');
@@ -5353,6 +5539,7 @@ $('#app-menu').addEventListener('click', async (e) => {
     { label: 'Remind me to back up each week', value: 'remind', checked: pref('backupRemind', 'on') === 'on' },
     '-',
     { label: focusOpen() ? '🎧 Focus music: another video…' : '🎧 Focus music', value: 'focus' },
+    { label: '🏷 Letterhead for minutes…', value: 'letterhead' },
     '-',
     { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
     ...(IS_DESKTOP ? [{ label: 'Open on today’s journal', value: 'start-day', checked: pref('startDay', 'on') === 'on' }] : []),
@@ -5373,6 +5560,7 @@ $('#app-menu').addEventListener('click', async (e) => {
     { note: `Notesmith ${VERSION} · notes stay on this ${F.IN_PROGRAM ? 'computer' : 'device'}` },
   ]);
   if (v === 'install') installApp();
+  else if (v === 'letterhead') letterheadDialog();
   else if (v === 'focus') { if (focusOpen()) pickVideo(e.currentTarget); else openFocus(); }
   else if (v === 'minutes-folder') window.notesmithDesktop.info().then((i) => window.notesmithDesktop.reveal(i.minutesFolder));
   else if (v === 'backup') backupAll();

@@ -608,7 +608,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#note-menu');
   await page.click('.menu [data-v="html"]');
   const ex2 = fs.readFileSync(await (await dl2).path(), 'utf8');
-  ok(ex2.includes('Attendees') && ex2.includes('Sam Lee (Architect)') && ex2.includes('Weekly OAC') === false, 'the export lists the attendees');
+  ok(ex2.includes('Attendees') && ex2.includes('Sam Lee<div class="co">Architect') && ex2.includes('Weekly OAC') === false, 'the export lists the attendees');
   if (OUT) await page.screenshot({ path: OUT + '/meeting.png' });
 
   console.log('Meeting minutes: action items');
@@ -840,7 +840,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     'the export has the series, attendance, and the items carried over with their history');
   const txt = await page.evaluate((id) => window.__notesmith.text ? window.__notesmith.text(id) : '', s3.id);
   if (txt) ok(txt.includes('Open items from earlier meetings:') && txt.includes('1.01. Submit shop drawings'), 'and the copy as text');
-  ok(exSer.includes('1.01.01') && exSer.indexOf('<td>Ask the architect for the revised details') > exSer.indexOf('Submit shop drawings') && exSer.indexOf('<td>Ask the architect for the revised details') < exSer.indexOf('Confirm crane date'),
+  ok(exSer.includes('1.01.01') && exSer.indexOf('>Ask the architect for the revised details<') > exSer.indexOf('Submit shop drawings') && exSer.indexOf('>Ask the architect for the revised details<') < exSer.indexOf('Confirm crane date'),
     'the export has the follow-up under its item');
   if (txt) ok(txt.includes('1.01. Submit shop drawings') && txt.includes('\n   1.01.01. Ask the architect for the revised details'), 'and the text, indented under it');
 
@@ -930,7 +930,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#note-menu');
   await page.click('.menu [data-v="html"]');
   const exA = fs.readFileSync(await (await dlAtt).path(), 'utf8');
-  ok(exA.includes('Attached:') && exA.includes('📎 Logistics plan transmittal.pdf'), 'in the export, with the item’s notes');
+  ok(exA.includes('<span class="fn">Logistics plan transmittal.pdf</span>') && exA.includes('@page{size:letter landscape'), 'in the export (landscape), with the item’s notes');
   await page.click(n31 + ' .ai-fdel');
   await curWhen((c) => c.meeting.actions.find((a) => a.text === 'Send updated logistics plan').files.length === 0);
   await page.click('#toast button');
@@ -1648,7 +1648,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await dp.click('.menu [data-v="html"]');
   await dp.waitForTimeout(500);
   const html = await dp.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('saved-2030.01.10 - Building B - OAC meeting #14.html')).getFile()).text()).catch(() => '');
-  ok(html.includes('7. New business') && html.includes('📎 rfi.docx'), 'Export: saved where you pick (not shared), with the items numbered and the files listed');
+  ok(html.includes('7.</span> New business') && html.includes('<span class="fn">rfi.docx</span>'), 'Export: saved where you pick (not shared), with the items numbered and the files listed');
 
   // after the browser is opened again: allowed to read the file?
   await dp.evaluate(() => window.__notesmith.flush());
