@@ -113,6 +113,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 - **Writing goes where the cursor is.** Handwriting turned into text lands at the blinking cursor, on the same line, wherever on the page you write it. Only Enter starts a new line. Tap to move the cursor.
 - **A long space bar** on the key bar, beside Enter, puts a space at the cursor: in the page, the Clue notes pad, an action item or the title. The writing you add next carries on after it.
 - **Finger taps:** tap with **two fingers to undo**, **three fingers to redo**, in a note and on the handwriting pad.
+- **Undo on a keyboard:** **Ctrl+Z** undoes and **Ctrl+Y** (or Ctrl+Shift+Z) redoes, the same as ↶ and ↷ at the top of the page (⌘Z on a Mac or an iPad keyboard). Right after deleting a note, Ctrl+Z brings it back.
 - **Hide the notes list** on iPad with the sidebar button at the top left of a note, so the page fills the screen.
 - **Type, or write with Apple Pencil.** The text area works with iPad **Scribble**, so writing with the Pencil becomes typed text as you go. Turn it on in **Settings › Apple Pencil › Scribble**. The on-screen keyboard stays down once a Pencil has been used; **⌨** brings it up.
 - **Lists.** Use **• List** and **1. List**, with **⇥** to indent and **⇤** to outdent (up to 8 levels deep). **↵** starts the next item, and ↵ on an empty item moves out one level. Bullets go • – › by level, and numbers go 1. a. i.

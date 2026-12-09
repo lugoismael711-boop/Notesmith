@@ -90,6 +90,11 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   n = await note();
   ok(n.blocks[0].text.endsWith('• Cover'), 'undo brings back the bullet');
   await page.click('#redo');
+  await page.focus('.blk-text .tb-ta');
+  await page.keyboard.press('Control+z');
+  ok((await note()).blocks[0].text.split('\n')[3].replace(/\u00a0/g, '_') === '•_Cover', 'Ctrl+Z undoes');
+  await page.keyboard.press('Control+y');
+  ok((await note()).blocks[0].text.split('\n')[3].replace(/\u00a0/g, '_') === '1._Cover', 'Ctrl+Y redoes');
 
   const enterBox = await page.locator('[data-key="enter"]').boundingBox();
   const bkspBox = await page.locator('[data-key="bksp"]').boundingBox();
@@ -645,6 +650,11 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#toast button');
   n = await noteWhen((x) => x.meeting.actions.length === 2);
   ok(n.meeting.actions[0].text === 'Send revised schedule', 'Undo brings it back');
+  await page.click('.ai-row >> nth=0 >> .ai-del');
+  n = await noteWhen((x) => x.meeting.actions.length === 1);
+  await page.keyboard.press('Control+z');
+  n = await noteWhen((x) => x.meeting.actions.length === 2);
+  ok(n.meeting.actions[0].text === 'Send revised schedule', 'Ctrl+Z brings it back too');
   await page.fill('#search', 'steel');
   ok(await page.locator('.note-item').count() === 1, 'search finds action items');
   await page.fill('#search', '');

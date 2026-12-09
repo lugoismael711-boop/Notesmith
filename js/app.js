@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.27.0';
+export const VERSION = '1.28.0';
 
 // ---------- state ----------
 
@@ -4432,6 +4432,23 @@ blocksEl.addEventListener('pointerdown', (e) => {
 });
 
 $('#undo').addEventListener('click', undo);
+// Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes, in the page as on the ↶ ↷ buttons (⌘ on a Mac or an iPad's keyboard).
+// Writing in the page is one step at a time, like the buttons; fields outside the page (search, a dialog) keep their own.
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase(), back = k === 'z' && !e.shiftKey, fwd = (k === 'z' && e.shiftKey) || (k === 'y' && !e.shiftKey);
+  if (!back && !fwd) return;
+  const t = e.target;
+  if (document.querySelector('dialog[open]') || !$('#pad').hidden) return;
+  if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.closest('#note-page, #ai-side')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  // nothing of this page to undo, but something just deleted (a note, say): bring it back
+  const tb = $('#toast:not([hidden]) button');
+  if (back && (!cur || !hist.undo.length) && tb && tb.textContent === 'Undo') { tb.click(); return; }
+  if (!cur) return;
+  if (back) undo(); else redo();
+}, true);
 $('#redo').addEventListener('click', redo);
 
 // ---------- the Style panel ----------
