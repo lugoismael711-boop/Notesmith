@@ -6,6 +6,14 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 
 ## What it does
 
+- **Daily journal** (📅 Today): a page for each day, for day-to-day notes and tasks, written in Markdown.
+  - On a computer, Notesmith opens on **today's page**, ready to type (turn it off in ⋯ › *Open on today’s journal*).
+  - One line at a time, like an outline: **Enter** starts the next line, **Tab** / **Shift+Tab** indents or outdents (with the lines under it), **Alt+Shift+↑/↓** moves a line, **Shift+Enter** a new line within a line, **Esc** stops writing.
+  - **Tasks:** start a line with `TODO` or `[ ]`, or press **Ctrl+Enter** (again for done, again for a plain line). Tick the box to finish one. A task's next line is a task too; Enter on an empty one makes it a plain line.
+  - **Tasks still open from earlier days** show at the top of today's page. Tick one there and it's done on its own day.
+  - Markdown: `#` headings, `**bold**`, `*italic*`, `~~struck~~`, `` `code` ``, links, `[[Page]]` (opens, or makes, the note with that title) and `#tag` (searches for it).
+  - **‹ ›** go to the day before or after (or **Alt+←/→**), and the date opens a calendar. A day you didn't write on isn't kept.
+  - The days stay out of the list of documents, but search finds them.
 - **Document types.** Every document has a type: Scratch pad, Meeting agenda, Meeting minutes, Daily stand-up, Site visit notes, Note, or one you add (Punch list, say).
   - The list of notes shows each document's type, title and date created.
   - **Document info** (tap the type and date at the top of a page, or ⋯ › Document info) has the title, type, project and date created. Title, type and date are required; the project is optional.
@@ -144,6 +152,7 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/app.js` | Notes, blocks, text keys, the caret, undo, search, export and backup |
 | `js/lists.js` | Bullets, numbering and indenting |
 | `js/ink.js` | The handwriting pad, palm rejection, stroke smoothing, and drawing ink as SVG |
+| `js/journal.js` | The daily journal: lines, tasks, Markdown, open tasks from earlier days |
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
 | `js/files.js` | Files on the page: linking or copying them, keeping up with changes, and the previews (PDF, Excel, Word, CSV, text, pictures, video, sound) |
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
@@ -157,6 +166,7 @@ A note is a list of blocks: `text`, `ink`, `photo` and `file`. Text blocks sit b
 
 Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ attendees: [{ name, company }], purpose, location, when, next, actions: [{ id, text, owner, due, done }] }`.
 
+- **Journal days** are notes with `type: 'journal'`, `day: 'YYYY-MM-DD'` and `items: [{ id, text, indent }]`, a line each, the text as typed (Markdown).
 - **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
 - **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
 - **Files** live in the same store: `{ kind: 'file', name, type, size, modified, handle, blob }`. `handle` is the browser's link to the file on the computer (Edge and Chrome); `blob` is the last version read, kept when it's 25 MB or less (for a copy, it's the file itself). In the Windows program a file is `{ kind: 'file', name, type, size, modified, path }`: where it is on the computer, and nothing else. A file block is `{ type: 'file', media, name, view }`.
