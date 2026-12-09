@@ -7,9 +7,10 @@ import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photo
 import * as F from './files.js';
 import * as J from './journal.js';
 import * as S from './sync.js';
+import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.35.0';
+export const VERSION = '1.36.0';
 
 // ---------- state ----------
 
@@ -5351,6 +5352,8 @@ $('#app-menu').addEventListener('click', async (e) => {
     { note: `Last backup: ${sinceText(lastBackupAt())}` },
     { label: 'Remind me to back up each week', value: 'remind', checked: pref('backupRemind', 'on') === 'on' },
     '-',
+    { label: focusOpen() ? '🎧 Focus music: another video…' : '🎧 Focus music', value: 'focus' },
+    '-',
     { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
     ...(IS_DESKTOP ? [{ label: 'Open on today’s journal', value: 'start-day', checked: pref('startDay', 'on') === 'on' }] : []),
     '-',
@@ -5370,6 +5373,7 @@ $('#app-menu').addEventListener('click', async (e) => {
     { note: `Notesmith ${VERSION} · notes stay on this ${F.IN_PROGRAM ? 'computer' : 'device'}` },
   ]);
   if (v === 'install') installApp();
+  else if (v === 'focus') { if (focusOpen()) pickVideo(e.currentTarget); else openFocus(); }
   else if (v === 'minutes-folder') window.notesmithDesktop.info().then((i) => window.notesmithDesktop.reveal(i.minutesFolder));
   else if (v === 'backup') backupAll();
   else if (v === 'sync') syncDialog();
@@ -5382,6 +5386,8 @@ $('#app-menu').addEventListener('click', async (e) => {
   else if (v === 'look-aged' || v === 'look-classic') { setPref('look', v.slice(5)); applyLook(); }
 });
 
+// 🎧 Focus music: a YouTube video playing in the corner while you work (again: the other videos kept)
+$('#focus-btn').addEventListener('click', (e) => { if (focusOpen()) pickVideo(e.currentTarget); else openFocus(); });
 $('#note-menu').addEventListener('click', async (e) => {
   if (!cur) return;
   const secs = sectionsOf(cur.blocks), tl = typeOf(cur).label, tpl = templateFor(cur.type), own = Array.isArray(savedTemplates()[cur.type]);

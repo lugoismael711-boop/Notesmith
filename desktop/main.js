@@ -12,6 +12,7 @@ const { execFile } = require('child_process');
 // The app's own files: packed next to this one (web/), or, while working on it, the repository itself.
 const WEB = fs.existsSync(path.join(__dirname, 'web', 'index.html')) ? path.join(__dirname, 'web') : path.resolve(__dirname, '..');
 const ORIGIN = 'app://notesmith';
+const WEB_HOME = 'https://lugoismael711-boop.github.io/Notesmith/';   // the app on the web
 const READ_MAX = 150 * 1024 * 1024;
 
 // One origin for good: the notes are stored under it.
@@ -49,6 +50,12 @@ function createWindow() {
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN)) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
   // a download (a backup, an export) asks where to save it
   win.webContents.session.on('will-download', (_e, item) => item.setSaveDialogOptions({ defaultPath: path.join(app.getPath('documents'), item.getFilename()) }));
+  // 🎧 Focus music: YouTube's player plays only on a page with a web address, so it's told the app's own (on GitHub Pages)
+  win.webContents.session.webRequest.onBeforeSendHeaders({ urls: ['https://www.youtube-nocookie.com/embed/*', 'https://www.youtube.com/embed/*'] }, (d, cb) => {
+    const h = d.requestHeaders, ref = h.Referer || h.referer || '';
+    if (!/^https?:/i.test(ref)) { delete h.referer; h.Referer = WEB_HOME; }
+    cb({ requestHeaders: h });
+  });
   win.loadURL(ORIGIN + '/index.html');
 }
 
