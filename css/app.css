@@ -754,7 +754,12 @@ button.mt-at:active, .mt-all:active { background: rgba(0, 0, 0, 0.08); }
 .att-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .att-list li { display: flex; align-items: center; gap: 10px; padding: 5px 4px 5px 12px; border-radius: 8px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); font-size: 15px; }
 .att-list li span { color: var(--muted); }
-.att-list li .chip-x { margin-left: auto; }
+.att-list li .chip-x { margin-left: 0; }
+.att-list li .att-move { margin-left: auto; display: flex; gap: 2px; }
+.att-move button { width: 28px; height: 28px; border-radius: 6px; color: var(--muted); font-size: 11px; }
+.att-move button:disabled { opacity: 0.25; }
+.att-move button:active { background: rgba(0, 0, 0, 0.08); }
+.att-grip { flex: none; margin-left: -6px; padding: 4px 2px; color: var(--muted); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .att-list .att-none { padding-left: 0; background: none; box-shadow: none; color: var(--muted); font-style: italic; }
 .att-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 8px; }
 .att-add .info-input { margin: 0; }
@@ -780,7 +785,7 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
 .ai-count { font-size: 13px; color: var(--muted); }
 .ai-head, .ai-row {
   display: grid; align-items: center; column-gap: 6px;
-  grid-template-columns: 30px 40px minmax(0, 1fr) minmax(110px, 22%) 74px 128px 30px;
+  grid-template-columns: 30px 48px minmax(0, 1fr) minmax(110px, 22%) 74px 128px 30px;
   grid-template-areas: "c n t o r u d";
 }
 .ai-head .c, .ai-check { grid-area: c; }
@@ -831,6 +836,19 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
 .ai-bring { display: block; margin: 6px 0 8px; padding: 8px 12px; border-radius: 8px; background: rgba(217, 119, 6, 0.14); color: #92400e; font-size: 14px; font-weight: 600; text-align: left; }
 .ai-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ai-row.carried .ai-num { font-size: 13px; }
+/* drag an item by its number to put it where you want (its number stays) */
+.ai-num { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; padding: 6px 0; border-radius: 6px; }
+.ai-num:hover { background: rgba(0, 0, 0, 0.05); }
+.ai-row.dragging, .att-list li.dragging { opacity: 0.45; }
+.ai-row.drop-before, .att-list li.drop-before { box-shadow: inset 0 3px 0 var(--accent); }
+.ai-row.drop-after, .att-list li.drop-after { box-shadow: inset 0 -3px 0 var(--accent); }
+/* a follow-up (1.02.01): a note on the item that became its next action item, under it */
+.ai-row.follow .ai-num { font-size: 12px; }
+.ai-row.sub .ai-text { padding-left: 18px; background: linear-gradient(var(--rule), var(--rule)) 7px 6px / 2px calc(100% - 12px) no-repeat; }
+.ai-spin-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; color: var(--muted); font: 12px/1.4 var(--font); }
+.ai-spin { padding: 3px 10px; border-radius: 6px; background: rgba(26, 86, 219, 0.08); color: var(--accent); font: 600 12px/1.4 var(--font); }
+.ai-spin[hidden] { display: none; }
+.sl-items tr.sub td:nth-child(2) { padding-left: 18px; }
 .ai-sub { grid-column: 3 / -1; min-width: 0; padding: 0 0 3px; }
 .ai-notes-btn { display: flex; align-items: baseline; gap: 4px; max-width: 100%; padding: 1px 6px; border-radius: 6px; color: var(--muted); font: 600 12px/1.4 var(--font); text-align: left; }
 .ai-notes-btn:active { background: rgba(0, 0, 0, 0.06); }
@@ -871,7 +889,7 @@ html.aged .ai-review { background: rgba(138, 75, 31, 0.08); }
 /* a narrow page: owner and due date under the action item */
 @container (max-width: 600px) {
   .ai-head { display: none; }
-  .ai-row { grid-template-columns: 30px 40px 76px minmax(0, 1fr) 30px; grid-template-areas: "c n t t d" ". . o o ." ". . r u ."; row-gap: 0; column-gap: 4px; }
+  .ai-row { grid-template-columns: 30px 48px 76px minmax(0, 1fr) 30px; grid-template-areas: "c n t t d" ". . o o ." ". . r u ."; row-gap: 0; column-gap: 4px; }
   /* created and target side by side, each labeled above */
   .ai-dl { display: block; width: auto; margin: 2px 0 0 4px; font-size: 9px; }
   .ai-date { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0; }

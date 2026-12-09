@@ -737,21 +737,26 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForSelector('.series-chips [data-series="OAC Meeting"]');
   await page.click('.series-chips [data-series="OAC Meeting"]');
   ok((await page.inputValue('#info-title')) === 'OAC Meeting #3' && (await page.inputValue('#info-number')) === '3', '＋ New in a series: the next number');
-  ok((await page.textContent('.ser-hint')).includes('2 open action items will be carried over'), 'it says what will be carried over');
+  ok((await page.textContent('.ser-hint')).includes('3 open action items will be carried over (1 from notes'), 'it says what will be carried over (the note as a follow-up)');
   await page.click('.dlg button[value="ok"]');
   await page.waitForSelector('.info-dlg', { state: 'detached' });
   let s3 = await curWhen((c) => c.title === 'OAC Meeting #3');
   await page.click('#ai-fold .aif-toggle');
-  ok(s3.meeting.actions.map((a) => a.text).join() === 'Submit shop drawings,Order rebar' && s3.meeting.actions[1].from === 2,
+  ok(s3.meeting.actions.filter((a) => !a.parent).map((a) => a.text).join() === 'Submit shop drawings,Order rebar' && s3.meeting.actions[1].from === 2,
     'open and on-hold items carry on; closed ones stop');
+  const fu = s3.meeting.actions.find((a) => a.parent);
+  ok(fu && fu.text === 'Waiting on architect' && fu.parent === s3.meeting.actions[0].id && fu.pnum === '1.01' && fu.sub === 1 && fu.status === 'open',
+    'the note on an item becomes its next action item at the next meeting');
+  ok((await page.$$eval('.ai-review .ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.01.01,2.01', '…numbered 1.01.01, under its item');
+  ok(await page.locator('.ai-review .ai-row.sub').count() === 1, '(shown under it)');
   ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-peek')).includes('Waiting on architect'), 'folded, the last note shows');
   await page.click('.ai-review .ai-row >> nth=0 >> .ai-notes-btn');
   ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('#2') && (await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('On hold: Waiting on architect'),
     'the history of each item, meeting by meeting');
 
   // take one off, and it isn't offered again; reopen one in the minutes before, and it is
-  await page.click('.ai-review .ai-row >> nth=1 >> .ai-del');
-  s3 = await curWhen((c) => c.meeting.actions.length === 1);
+  await page.click('.ai-review .ai-row >> nth=2 >> .ai-del');
+  s3 = await curWhen((c) => c.meeting.actions.length === 2);
   ok(!(await page.isVisible('.ai-bring')), 'an item taken off the meeting isn’t offered back');
   await page.click('#note-list .note-item:has-text("OAC Meeting #2")');
   await curWhen((c) => c.title === 'OAC Meeting #2');
@@ -761,8 +766,8 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await curWhen((c) => c.title === 'OAC Meeting #3');
   ok((await page.textContent('.ai-bring')).includes('Bring in 1 open item'), 'items reopened in the meeting before can be brought in');
   await page.click('.ai-bring');
-  s3 = await curWhen((c) => c.meeting.actions.length === 2);
-  ok(s3.meeting.actions[1].text === 'Confirm crane date', 'brought in');
+  s3 = await curWhen((c) => c.meeting.actions.length === 3);
+  ok(s3.meeting.actions[2].text === 'Confirm crane date', 'brought in');
 
   // attendance in the minutes
   await page.click('#note-meeting [data-att="0"]');
@@ -792,7 +797,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(true, 'new action items are added there');
   await page.click('#ai-side .ais-next');
   const s4 = await curWhen((c) => c.title === 'OAC Meeting #4');
-  ok(s4.meeting.actions.length === 3 && s4.meeting.actions.every((a) => a.carried) && s4.meeting.actions.some((a) => a.text === 'Send updated logistics plan'),
+  ok(s4.meeting.actions.length === 4 && s4.meeting.actions.every((a) => a.carried) && s4.meeting.actions.some((a) => a.text === 'Send updated logistics plan'),
     'Next meeting in this series, from the side pane: its items carried over');
   ok(await page.isVisible('#ai-side #note-actions .ai-review'), 'the side pane stays open on the new meeting');
   await page.click('#ai-side .ais-close');
@@ -803,7 +808,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   // the series log
   await page.click('#note-actions .ai-log');
   await page.waitForSelector('.series-dlg');
-  ok(await page.locator('.sl-meetings li').count() === 4 && (await page.textContent('.series-dlg')).includes('Open action items (4)'), 'the series log: its meetings and open items');
+  ok(await page.locator('.sl-meetings li').count() === 4 && (await page.textContent('.series-dlg')).includes('Open action items (5)'), 'the series log: its meetings and open items');
   await page.click('.sl-meetings li >> nth=0 >> button');
   await curWhen((c) => c.title === 'OAC Meeting #1');
   ok(true, 'and opens any of them');
@@ -824,6 +829,103 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     'the export has the series, attendance, and the items carried over with their history');
   const txt = await page.evaluate((id) => window.__notesmith.text ? window.__notesmith.text(id) : '', s3.id);
   if (txt) ok(txt.includes('Open items from earlier meetings:') && txt.includes('1.01. Submit shop drawings'), 'and the copy as text');
+  ok(exSer.includes('1.01.01') && exSer.indexOf('Waiting on architect') > exSer.indexOf('Submit shop drawings') && exSer.indexOf('Waiting on architect') < exSer.indexOf('Confirm crane date'),
+    'the export has the follow-up under its item');
+  if (txt) ok(txt.includes('1.01. Submit shop drawings') && txt.includes('\n   1.01.01. Waiting on architect'), 'and the text, indented under it');
+
+  // put the items in the order you want: drag one by its number (its number stays)
+  const nums = () => page.$$eval('.ai-review .ai-num', (x) => x.map((e) => e.textContent).join());
+  const dragTo = async (from, to, below = false) => {
+    await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.style.display = 'none'; });   // (a toast over the rows)
+    const a = await page.locator(from).boundingBox(), b = await page.locator(to).boundingBox();
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) await page.mouse.move(a.x + a.width / 2, a.y + (b.y + (below ? b.height - 3 : 3) - a.y) * i / 6 + (i === 6 ? 0 : 0));
+    await page.mouse.up();
+    await page.evaluate(() => { document.getElementById('toast').style.display = ''; });
+  };
+  ok((await nums()) === '1.01,1.01.01,1.02', '(before: 1.01, its follow-up, 1.02)');
+  await dragTo('.ai-review .ai-row >> nth=2 >> .ai-num', '.ai-review .ai-row >> nth=0');
+  s3 = await curWhen((c) => c.meeting.actions[0].text === 'Confirm crane date');
+  ok((await nums()) === '1.02,1.01,1.01.01' && s3.meeting.actions.map((a) => a.text).slice(0, 3).join() === 'Confirm crane date,Submit shop drawings,Waiting on architect',
+    'drag an item by its number: it moves (with its follow-ups), keeping its number');
+  await dragTo('.ai-review .ai-row >> nth=2 >> .ai-num', '.ai-review .ai-row >> nth=0');
+  await page.waitForTimeout(150);
+  ok((await nums()) === '1.02,1.01,1.01.01', 'a follow-up stays under its item');
+  await page.focus('.ai-review .ai-row >> nth=0 >> .ai-text');
+  await page.keyboard.press('Alt+ArrowDown');
+  s3 = await curWhen((c) => c.meeting.actions[0].text === 'Submit shop drawings');
+  ok((await nums()) === '1.01,1.01.01,1.02' && await page.evaluate(() => document.activeElement.closest('.ai-row').textContent.includes('1.02')), 'Alt+↓ / Alt+↑ move one too');
+  await page.keyboard.press('Control+z');
+  s3 = await curWhen((c) => c.meeting.actions[0].text === 'Confirm crane date');
+  ok(true, 'and Ctrl+Z puts it back');
+  await page.keyboard.press('Control+y');
+  s3 = await curWhen((c) => c.meeting.actions[0].text === 'Submit shop drawings');
+
+  // a note, as the item's next action item now
+  const n31 = '#note-actions .ai-row:has(.ai-num:text-is("3.01"))';
+  await page.click(n31 + ' .ai-notes-btn');
+  ok((await page.textContent(n31 + ' .ai-spin-row')).includes('becomes action item 3.01.01 at the next meeting') && !(await page.isVisible(n31 + ' .ai-spin')),
+    'the notes say the note becomes the next action item, 3.01.01');
+  await page.fill(n31 + ' .ai-note', 'Get sign-off from the owner');
+  await page.click(n31 + ' .ai-spin');
+  s3 = await curWhen((c) => c.meeting.actions.some((a) => a.parent && a.text === 'Get sign-off from the owner'));
+  const k31 = s3.meeting.actions.find((a) => a.text === 'Get sign-off from the owner'), p31 = s3.meeting.actions.find((a) => a.text === 'Send updated logistics plan');
+  ok(k31.parent === p31.id && k31.pnum === '3.01' && k31.sub === 1 && !k31.carried && p31.note === 'Get sign-off from the owner',
+    '“Make it one now”: 3.01.01, under 3.01 (the note stays on 3.01, for the record)');
+  ok((await page.textContent(n31 + ' .ai-spin-row')).includes('Now action item 3.01.01') &&
+    (await page.$$eval('#note-actions > .ai-row .ai-num, #note-actions .ai-row:not(.ai-review .ai-row) .ai-num', (x) => x.map((e) => e.textContent).join())).includes('3.01,3.01.01'), 'it shows under it');
+  await page.click('#note-actions .ai-row:has(.ai-num:text-is("3.01.01")) .ai-text');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Send the owner the plan');
+  s3 = await curWhen((c) => c.meeting.actions.some((a) => a.text === 'Send the owner the plan'));
+  ok(s3.meeting.actions.find((a) => a.text === 'Send the owner the plan').sub === 2 && await page.locator('#note-actions .ai-num:text-is("3.01.02")').count() === 1, 'Enter in a follow-up: the next one, 3.01.02');
+  const s5 = await page.evaluate(async (id) => {
+    const N = window.__notesmith, n = N.notes.find((x) => x.id === id);
+    return n.meeting.actions.map((a) => a.text);
+  }, s3.id);
+  ok(s5.filter((t) => t === 'Get sign-off from the owner').length === 1, '(once)');
+
+  // the page stays where it is: dropping a note down, or Ctrl+Z, with long items that wrap
+  const longT = 'Coordinate the revised curtain wall embed layout with the structural engineer and the steel erector, then confirm the revised sequence on site with everyone '.repeat(3);
+  for (let i = 0; i < 4; i++) { await page.click('#note-actions .ai-add'); await page.keyboard.type(longT.slice(0, 200 + i)); }
+  await page.mouse.click(5, 5);
+  const lastBtn = page.locator('#note-actions .ai-row').last().locator('.ai-notes-btn');
+  await lastBtn.evaluate((x) => x.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(150);
+  const y0j = (await lastBtn.boundingBox()).y, bj = await lastBtn.boundingBox();
+  await page.mouse.click(bj.x + 8, bj.y + bj.height / 2);
+  await page.waitForTimeout(200);
+  ok(Math.abs((await lastBtn.boundingBox()).y - y0j) < 2, 'dropping a note down, the page stays where it is');
+  const lastT = page.locator('#note-actions .ai-row').last().locator('.ai-text');
+  await page.locator('#note-actions .ai-row').last().locator('.ai-check').click();
+  await page.waitForTimeout(300);
+  const y1j = (await lastT.boundingBox()).y;
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(200);
+  ok(Math.abs((await page.locator('#note-actions .ai-row').last().locator('.ai-text').boundingBox()).y - y1j) < 2, 'and with Ctrl+Z');
+
+  // attendees, in the order you want
+  await page.click('#note-meeting', { position: { x: 4, y: 4 } });
+  await page.waitForSelector('.info-dlg');
+  await page.fill('.info-dlg input[name="attname"]', 'Lee Park');
+  await page.click('.att-add-btn');
+  await page.fill('.info-dlg input[name="attname"]', 'Ana Ruiz');
+  await page.click('.att-add-btn');
+  const attOrder = () => page.$$eval('.att-list li b', (x) => x.map((e) => e.textContent).join());
+  ok((await attOrder()) === 'Pat Kim,Lee Park,Ana Ruiz', '(three attendees)');
+  await page.click('.att-list [data-attup="2"]');
+  ok((await attOrder()) === 'Pat Kim,Ana Ruiz,Lee Park', '▲ moves an attendee up');
+  await page.click('.att-list [data-attdown="0"]');
+  ok((await attOrder()) === 'Ana Ruiz,Pat Kim,Lee Park', '▼ down');
+  await dragTo('.att-list li >> nth=2 >> .att-grip', '.att-list li >> nth=0');
+  ok((await attOrder()) === 'Lee Park,Ana Ruiz,Pat Kim', 'or drag one by its grip');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.info-dlg', { state: 'detached' });
+  s3 = await curWhen((c) => c.meeting.attendees.length === 3);
+  ok(s3.meeting.attendees.map((a) => a.name).join() === 'Lee Park,Ana Ruiz,Pat Kim' && (await page.textContent('#note-meeting')).indexOf('Lee Park') < (await page.textContent('#note-meeting')).indexOf('Pat Kim'),
+    'the meeting keeps that order');
 
   console.log('Clue tracker');
   await page.click('#new-note');
