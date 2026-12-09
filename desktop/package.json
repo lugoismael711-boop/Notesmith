@@ -9,8 +9,7 @@
   "scripts": {
     "prepare-web": "node prepare.js",
     "start": "electron .",
-    "dist": "node prepare.js && electron-builder --win --publish never",
-    "release": "node prepare.js && electron-builder --win --publish always"
+    "dist": "node prepare.js && electron-builder --win --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.6.2"

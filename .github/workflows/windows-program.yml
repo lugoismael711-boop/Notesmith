@@ -26,8 +26,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
-      - name: Build the installer and publish it (only a version not released yet)
-        run: npm run release
+      - name: Is this version released already?
+        id: check
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('fs').readFileSync('../js/app.js','utf8').match(/VERSION = '([\\d.]+)'/)[1]")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" --json assets -q '.assets[].name' 2>/dev/null | grep -qx latest.yml; then echo "done=yes" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.check.outputs.done != 'yes'
+        run: npm install --no-audit --no-fund
+      - name: Build the installer
+        if: steps.check.outputs.done != 'yes'
+        run: npm run dist
+      - name: Publish it (the program finds it through latest.yml)
+        if: steps.check.outputs.done != 'yes'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=${{ steps.check.outputs.version }}
+          FILES="dist/Notesmith-Setup-$V.exe dist/Notesmith-Setup-$V.exe.blockmap dist/latest.yml"
+          if gh release view "v$V" >/dev/null 2>&1; then gh release upload "v$V" $FILES --clobber
+          else gh release create "v$V" $FILES --title "Notesmith $V" --notes "Download Notesmith-Setup-$V.exe and run it. Installed programs update by themselves." --target "$GITHUB_SHA"; fi
