@@ -1,7 +1,7 @@
 {
   "name": "notesmith-desktop",
   "productName": "Notesmith",
-  "version": "1.31.0",
+  "version": "1.32.0",
   "description": "Notesmith for Windows: meeting agendas and minutes with linked files, and one-click email",
   "author": "Notesmith",
   "private": true,

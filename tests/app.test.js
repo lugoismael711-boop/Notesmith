@@ -725,6 +725,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok((await page.textContent('.ai-review .ai-hist')).includes('Raised'), 'drop them down: where it came from');
   await page.selectOption('.ai-review .ai-row >> nth=0 >> .ai-status', 'hold');
   await page.fill('.ai-review .ai-row >> nth=0 >> .ai-note', 'Waiting on architect');
+  await page.fill('.ai-review .ai-row >> nth=0 >> .ai-next', 'Ask the architect for the revised details');
   await page.click('.ai-review .ai-row >> nth=1 >> .ai-check');
   await page.click('#note-actions .ai-add');
   await page.keyboard.type('Order rebar');
@@ -742,7 +743,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForSelector('.series-chips [data-series="OAC Meeting"]');
   await page.click('.series-chips [data-series="OAC Meeting"]');
   ok((await page.inputValue('#info-title')) === 'OAC Meeting #3' && (await page.inputValue('#info-number')) === '3', '＋ New in a series: the next number');
-  ok((await page.textContent('.ser-hint')).includes('3 open action items will be carried over (1 from notes'), 'it says what will be carried over (the note as a follow-up)');
+  ok((await page.textContent('.ser-hint')).includes('3 open action items will be carried over (1 from next actions'), 'it says what will be carried over (the note as a follow-up)');
   await page.click('.dlg button[value="ok"]');
   await page.waitForSelector('.info-dlg', { state: 'detached' });
   let s3 = await curWhen((c) => c.title === 'OAC Meeting #3');
@@ -750,8 +751,8 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(s3.meeting.actions.filter((a) => !a.parent).map((a) => a.text).join() === 'Submit shop drawings,Order rebar' && s3.meeting.actions[1].from === 2,
     'open and on-hold items carry on; closed ones stop');
   const fu = s3.meeting.actions.find((a) => a.parent);
-  ok(fu && fu.text === 'Waiting on architect' && fu.parent === s3.meeting.actions[0].id && fu.pnum === '1.01' && fu.sub === 1 && fu.status === 'open',
-    'the note on an item becomes its next action item at the next meeting');
+  ok(fu && fu.text === 'Ask the architect for the revised details' && fu.parent === s3.meeting.actions[0].id && fu.pnum === '1.01' && fu.sub === 1 && fu.status === 'open',
+    'an item’s next action becomes its next action item at the next meeting (its notes stay its record)');
   ok((await page.$$eval('.ai-review .ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.01.01,2.01', '…numbered 1.01.01, under its item');
   ok(await page.locator('.ai-review .ai-row.sub').count() === 1, '(shown under it)');
   ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-peek')).includes('Waiting on architect'), 'folded, the last note shows');
@@ -834,9 +835,9 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     'the export has the series, attendance, and the items carried over with their history');
   const txt = await page.evaluate((id) => window.__notesmith.text ? window.__notesmith.text(id) : '', s3.id);
   if (txt) ok(txt.includes('Open items from earlier meetings:') && txt.includes('1.01. Submit shop drawings'), 'and the copy as text');
-  ok(exSer.includes('1.01.01') && exSer.indexOf('Waiting on architect') > exSer.indexOf('Submit shop drawings') && exSer.indexOf('Waiting on architect') < exSer.indexOf('Confirm crane date'),
+  ok(exSer.includes('1.01.01') && exSer.indexOf('<td>Ask the architect for the revised details') > exSer.indexOf('Submit shop drawings') && exSer.indexOf('<td>Ask the architect for the revised details') < exSer.indexOf('Confirm crane date'),
     'the export has the follow-up under its item');
-  if (txt) ok(txt.includes('1.01. Submit shop drawings') && txt.includes('\n   1.01.01. Waiting on architect'), 'and the text, indented under it');
+  if (txt) ok(txt.includes('1.01. Submit shop drawings') && txt.includes('\n   1.01.01. Ask the architect for the revised details'), 'and the text, indented under it');
 
   // put the items in the order you want: drag one by its number (its number stays)
   const nums = () => page.$$eval('.ai-review .ai-num', (x) => x.map((e) => e.textContent).join());
@@ -849,10 +850,12 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await page.mouse.up();
     await page.evaluate(() => { document.getElementById('toast').style.display = ''; });
   };
+  while (await page.locator('#note-actions .ai-notes-btn[aria-expanded="true"]').count()) await page.locator('#note-actions .ai-notes-btn[aria-expanded="true"]').first().click();
+  await page.locator('.ai-review').evaluate((x) => x.scrollIntoView({ block: 'center' }));
   ok((await nums()) === '1.01,1.01.01,1.02', '(before: 1.01, its follow-up, 1.02)');
   await dragTo('.ai-review .ai-row >> nth=2 >> .ai-num', '.ai-review .ai-row >> nth=0');
   s3 = await curWhen((c) => c.meeting.actions[0].text === 'Confirm crane date');
-  ok((await nums()) === '1.02,1.01,1.01.01' && s3.meeting.actions.map((a) => a.text).slice(0, 3).join() === 'Confirm crane date,Submit shop drawings,Waiting on architect',
+  ok((await nums()) === '1.02,1.01,1.01.01' && s3.meeting.actions.map((a) => a.text).slice(0, 3).join() === 'Confirm crane date,Submit shop drawings,Ask the architect for the revised details',
     'drag an item by its number: it moves (with its follow-ups), keeping its number');
   await dragTo('.ai-review .ai-row >> nth=2 >> .ai-num', '.ai-review .ai-row >> nth=0');
   await page.waitForTimeout(150);
@@ -870,15 +873,16 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   // a note, as the item's next action item now
   const n31 = '#note-actions .ai-row:has(.ai-num:text-is("3.01"))';
   await page.click(n31 + ' .ai-notes-btn');
-  ok((await page.textContent(n31 + ' .ai-spin-row')).includes('becomes action item 3.01.01 at the next meeting') && !(await page.isVisible(n31 + ' .ai-spin')),
-    'the notes say the note becomes the next action item, 3.01.01');
-  await page.fill(n31 + ' .ai-note', 'Get sign-off from the owner');
+  ok((await page.textContent(n31 + ' .ai-spin-row')).includes('Becomes action item 3.01.01') && !(await page.isVisible(n31 + ' .ai-spin')),
+    'the notes have a Next action, that becomes action item 3.01.01');
+  await page.fill(n31 + ' .ai-note', 'Owner reviewing the plan');
+  await page.fill(n31 + ' .ai-next', 'Get sign-off from the owner');
   await page.click(n31 + ' .ai-spin');
   s3 = await curWhen((c) => c.meeting.actions.some((a) => a.parent && a.text === 'Get sign-off from the owner'));
   const k31 = s3.meeting.actions.find((a) => a.text === 'Get sign-off from the owner'), p31 = s3.meeting.actions.find((a) => a.text === 'Send updated logistics plan');
-  ok(k31.parent === p31.id && k31.pnum === '3.01' && k31.sub === 1 && !k31.carried && p31.note === 'Get sign-off from the owner',
-    '“Make it one now”: 3.01.01, under 3.01 (the note stays on 3.01, for the record)');
-  ok((await page.textContent(n31 + ' .ai-spin-row')).includes('Now action item 3.01.01') &&
+  ok(k31.parent === p31.id && k31.pnum === '3.01' && k31.sub === 1 && !k31.carried && p31.nextAct === 'Get sign-off from the owner' && p31.note === 'Owner reviewing the plan',
+    '“Add it now”: 3.01.01, under 3.01 (the notes and next action stay on 3.01, for the record)');
+  ok((await page.textContent(n31 + ' .ai-spun')).includes('Now action item 3.01.01') &&
     (await page.$$eval('#note-actions > .ai-row .ai-num, #note-actions .ai-row:not(.ai-review .ai-row) .ai-num', (x) => x.map((e) => e.textContent).join())).includes('3.01,3.01.01'), 'it shows under it');
   await page.click('#note-actions .ai-row:has(.ai-num:text-is("3.01.01")) .ai-text');
   await page.keyboard.press('End');
@@ -1666,6 +1670,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   // after the meeting: the agenda becomes the minutes
   await dp.click('#note-menu');
   await dp.click('.menu [data-v="to-minutes"]');
+  await dp.waitForFunction(() => window.__notesmith.current.type === 'meeting');
   dn = await dnote();
   ok(dn.type === 'meeting' && (await dp.textContent('#note-type')) === 'Meeting minutes' && dn.blocks.filter((b) => b.type === 'file').length === 7 &&
     (await dp.evaluate(() => getComputedStyle(document.querySelector('.tb-head-btn'), '::before').content)) === 'none',
@@ -1674,10 +1679,30 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   dn = await dnote();
   ok(dn.type === 'agenda' && await dp.isVisible('#to-minutes'), 'Undo: an agenda again, with ✓ Convert to minutes by its date');
   await dp.click('#to-minutes');
+  await dp.waitForFunction(() => window.__notesmith.current.type === 'meeting');
   dn = await dnote();
   ok(dn.type === 'meeting' && !(await dp.isVisible('#to-minutes')), '✓ Convert to minutes: the minutes, and the button goes');
   await dp.click('#toast button');
   ok((await dnote()).type === 'agenda', 'Undo: an agenda again');
+  ok(!(await dp.evaluate(() => window.__notesmith.notes.some((n) => n.agendaOf))), '(and Undo takes the kept agenda away too)');
+
+  // the agenda is kept as it was, read-only, beside the minutes
+  await dp.click('#to-minutes');
+  await dp.waitForFunction(() => window.__notesmith.current.type === 'meeting');
+  dn = await dnote();
+  const kept = await dp.evaluate((id) => JSON.parse(JSON.stringify(window.__notesmith.notes.find((n) => n.agendaOf === id) || null)), dn.id);
+  ok(dn.type === 'meeting' && kept && kept.type === 'agenda' && kept.title === dn.title && kept.blocks.length === dn.blocks.length && kept.id !== dn.id,
+    'Convert to minutes keeps a copy of the agenda as it was');
+  ok(await dp.isVisible('#kept-bar button') && (await dp.textContent('#kept-bar')).includes('The agenda, as it was'), 'the minutes link to it');
+  ok(await dp.locator(`.note-item[data-id="${kept.id}"] .ni-kept`).count() === 1, 'it’s in the list, marked “as it was”');
+  await dp.click('#kept-bar button');
+  await dp.waitForFunction((id) => window.__notesmith.current && window.__notesmith.current.id === id, kept.id);
+  ok((await dp.textContent('#kept-bar')).includes('can’t be changed') && await dp.evaluate(() => document.body.classList.contains('frozen') &&
+    document.querySelector('#note-title').readOnly && [...document.querySelectorAll('#blocks .tb-ta')].every((t) => t.readOnly) && !document.querySelector('#bottombar').offsetHeight) &&
+    !(await dp.isVisible('#to-minutes')), 'opened: it says what it is, and it only reads');
+  await dp.click('#kept-bar button');
+  await dp.waitForFunction((id) => window.__notesmith.current && window.__notesmith.current.id === id, dn.id);
+  ok(!(await dp.evaluate(() => document.body.classList.contains('frozen'))) && !(await dp.evaluate(() => document.querySelector('#note-title').readOnly)), 'Open the minutes →: back to the minutes, to write in');
 
   // backed up, and restored on another computer
   await dp.click('#app-menu');

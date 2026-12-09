@@ -250,6 +250,18 @@ html.aged #new-folder { background: rgba(255, 236, 200, 0.12); }
 #to-minutes:active { filter: brightness(0.92); }
 @media (max-width: 600px) { #to-minutes { margin: 6px 0 0; } }
 html.aged #to-minutes { color: #f6ead0; }
+/* the agenda as it was, kept when it became the minutes: it only reads */
+#kept-bar { display: flex; justify-content: flex-end; margin: 6px 0 0; font: 14px/1.35 var(--font); }
+#kept-bar[hidden] { display: none; }
+#kept-bar button { padding: 6px 12px; border-radius: 8px; color: var(--accent); font-weight: 600; background: rgba(26, 86, 219, 0.08); }
+#kept-bar.is-copy { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; border-radius: 8px; background: #fff4cf; box-shadow: inset 0 0 0 1px #ead68c; color: #4a3a06; }
+#kept-bar.is-copy button { background: var(--accent); color: var(--accent-ink, #fff); }
+body.frozen #bottombar, body.frozen #to-minutes, body.frozen .ai-add, body.frozen #ai-fold .aif-add, body.frozen #ai-fold .aif-side, body.frozen .ai-del,
+body.frozen .ai-pick, body.frozen .ai-tpick, body.frozen .ai-bring, body.frozen .ai-spin, body.frozen .ai-spin-row { display: none; }
+body.frozen #blocks, body.frozen #note-meeting, body.frozen #note-info, body.frozen #note-folder, body.frozen .ai-row > :not(.ai-sub) { pointer-events: none; }
+body.frozen #blocks .fl-name, body.frozen #blocks .fl-big, body.frozen #blocks .fl-toggle, body.frozen #blocks .fl-path, body.frozen #blocks .fl-view, body.frozen #blocks .ph-open { pointer-events: auto; }
+.ni-kept { margin-left: 6px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.07); font: 600 10px/1.5 var(--font); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.sl-agenda { margin: 2px 0 0 58px; padding: 3px 8px; border-radius: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
 
 /* the document info dialog */
 .info-input {
@@ -845,6 +857,19 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
 /* a follow-up (1.02.01): a note on the item that became its next action item, under it */
 .ai-row.follow .ai-num { font-size: 12px; }
 .ai-row.sub .ai-text { padding-left: 18px; background: linear-gradient(var(--rule), var(--rule)) 7px 6px / 2px calc(100% - 12px) no-repeat; }
+/* an item's notes: its history, then this meeting's status, notes and next action, as a form */
+.ai-form { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: start; gap: 6px 10px; }
+.ai-fl { padding-top: 7px; font: 700 10.5px/1.2 var(--font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+.ai-notes > .ai-fl { padding: 0 0 3px; }
+.ai-form .ai-note, .ai-next { width: 100%; }
+.ai-next { display: block; min-height: 30px; margin: 0; padding: 4px 8px; border: 0; outline: 0; border-radius: 6px; resize: none; overflow: hidden;
+  background: rgba(255, 255, 255, 0.55); box-shadow: inset 0 0 0 1px var(--rule); color: var(--note-ink); font-family: var(--note-font); font-size: max(15px, calc(var(--fs) * 0.8)); line-height: 1.35; }
+.ai-next::placeholder { color: var(--note-ink); opacity: 0.4; font-style: italic; }
+.ai-note:focus, .ai-next:focus { box-shadow: inset 0 0 0 1.5px var(--accent); background: rgba(255, 255, 255, 0.8); }
+.ai-nextbox { min-width: 0; }
+.ai-spun { padding: 6px 0 2px; font: 13px/1.4 var(--font); color: var(--note-ink); }
+.ai-hnext { display: block; margin-left: 2px; color: var(--muted); font-style: italic; }
+@container (max-width: 600px) { .ai-form { grid-template-columns: minmax(0, 1fr); gap: 2px; } .ai-fl { padding-top: 6px; } }
 .ai-spin-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; color: var(--muted); font: 12px/1.4 var(--font); }
 .ai-spin { padding: 3px 10px; border-radius: 6px; background: rgba(26, 86, 219, 0.08); color: var(--accent); font: 600 12px/1.4 var(--font); }
 .ai-spin[hidden] { display: none; }
@@ -855,7 +880,7 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
 .ai-nb-arrow { flex: none; width: 10px; }
 .ai-peek { min-width: 0; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; font-style: italic; }
 .ai-row.hold .ai-notes-btn { color: #b45309; }
-.ai-notes { margin: 2px 0 4px 6px; padding: 6px 8px; border-left: 2px solid var(--rule); border-radius: 0 6px 6px 0; background: rgba(255, 255, 255, 0.3); }
+.ai-notes { margin: 2px 0 6px 6px; padding: 8px 12px 10px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: rgba(255, 255, 255, 0.45); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
 .ai-now { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 6px; }
 .ai-hist { list-style: none; margin: 0 0 6px; padding: 0; color: var(--note-ink); font-size: 13px; line-height: 1.35; }
 .ai-hist li { margin: 0 0 2px; }

@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.31.0';
+export const VERSION = '1.32.0';
 
 // ---------- state ----------
 
@@ -271,7 +271,7 @@ function meetingOf(n) {
         // the day it was raised (before there was one: the meeting's day)
         created: /^\d{4}-\d{2}-\d{2}$/.test(a.created || '') ? a.created : dayOf(m.when || (n && n.created)),
         due: tidy(a.due).slice(0, 80), status, done: status === 'closed',
-        seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''),
+        seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''), nextAct: String(a.nextAct || ''),
         ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}),
         // a follow-up of another item (a note on it that became an action item): numbered under it, 1.02.01
         ...(a.parent ? { parent: String(a.parent), pnum: String(a.pnum || ''), sub: Math.max(1, Math.floor(+a.sub || 0)) } : {}) };
@@ -334,7 +334,7 @@ const meetingDate = (n) => meetingOf(n).when || n.created || '';
 /** The meetings of a series, the first one first. */
 function seriesMeetings(key) {
   if (!key) return [];
-  return all.filter((n) => isMeeting(n) && seriesKey(n) === key).sort((a, b) => {
+  return all.filter((n) => isMeeting(n) && !n.agendaOf && seriesKey(n) === key).sort((a, b) => {
     const x = meetingOf(a).number, y = meetingOf(b).number;
     if (x && y && x !== y) return x - y;
     return meetingDate(a) < meetingDate(b) ? -1 : meetingDate(a) > meetingDate(b) ? 1 : 0;
@@ -365,18 +365,18 @@ function carryFrom(prev) {
   if (!prev) return [];
   const no = meetingNo(prev), acts = meetingOf(prev).actions, open = acts.filter((a) => a.text.trim() && a.status !== 'closed');
   const out = open.map((a) => ({
-    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', carried: true, from: a.carried ? a.from : no,
+    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', nextAct: '', carried: true, from: a.carried ? a.from : no,
     ...(a.parent ? { parent: a.parent, pnum: a.pnum, sub: a.sub } : {}) }));
-  // the notes taken on an item become its next action item: 1.02's note → 1.02.01 (and a note on 1.02.01 → 1.02.02)
+  // an item's next action becomes its next action item: 1.02's → 1.02.01 (and 1.02.01's → 1.02.02); its notes stay its record
   const used = {}, list = seriesMeetings(seriesKey(prev));
   for (const a of open) {
-    const note = tidy(a.note), pid = a.parent || a.id;
+    const note = tidy(a.nextAct), pid = a.parent || a.id;
     if (!note || acts.some((x) => x.parent === pid && !x.carried && tidy(x.text) === note)) continue;   // made one already
     const id = `${a.id}~${prev.id}`;
     const had = list.map((x) => meetingOf(x).actions.find((y) => y.id === id)).find(Boolean);
     const sub = had ? had.sub : Math.max(nextSub(pid, prev, id), (used[pid] || 0) + 1);
     used[pid] = Math.max(used[pid] || 0, sub);
-    out.push({ id, text: a.note.trim(), owner: a.owner, created: dayOf(meetingDate(prev)) || a.created, due: '', status: 'open', done: false, seq: 0, note: '',
+    out.push({ id, text: a.nextAct.trim(), owner: a.owner, created: dayOf(meetingDate(prev)) || a.created, due: '', status: 'open', done: false, seq: 0, note: '', nextAct: '',
       carried: true, from: no, parent: pid, pnum: a.parent ? a.pnum : itemNum(a, no), sub });
   }
   return out;
@@ -416,7 +416,7 @@ function itemHistory(id, n) {
   for (const x of list) {
     if (x === n) break;
     const a = meetingOf(x).actions.find((y) => y.id === id);
-    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), raised: !a.carried });
+    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), next: a.nextAct.trim(), raised: !a.carried });
   }
   return out;
 }
@@ -440,10 +440,10 @@ function actionTables(n, td = '') {
   const h = (t) => td ? `<p style="margin:14px 0 4px"><b>${t}</b></p>` : `<h2>${t}</h2>`;
   const cls = td ? ' style="border-collapse:collapse;font-size:10pt"' : ' class="ai"';
   const row = (a, notes) => `<tr${isKid(a, m.actions) ? ' class="sub"' : ''}><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
-    (notes ? `<td${st}>${[a.note.trim() ? esc(a.note) : '', esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
+    (notes ? `<td${st}>${[[a.note.trim() ? esc(a.note) : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}` : ''].filter(Boolean).join('<br>'), esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
   const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Responsible party</th><th${st}>Created</th><th${st}>Target</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
   return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
-    (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(now_.some((a) => a.note.trim()))}${now_.map((a) => row(a, now_.some((x) => x.note.trim()))).join('')}</table>` : '');
+    (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(now_.some((a) => a.note.trim() || a.nextAct.trim()))}${now_.map((a) => row(a, now_.some((x) => x.note.trim() || x.nextAct.trim()))).join('')}</table>` : '');
 }
 const actionsHTML = (n) => actionTables(n);
 const personLabel = (a) => (a.company ? `${a.name} (${a.company})` : a.name);
@@ -459,7 +459,7 @@ function knownPeople(except = []) {
 /** The last meeting with attendees, of this project if there is one: for "same people as last time". */
 function lastMeeting(project, exceptId) {
   const ms = [...all].sort((a, b) => (b.created > a.created ? 1 : -1))
-    .filter((n) => n.id !== exceptId && isMeeting(n) && meetingOf(n).attendees.length);
+    .filter((n) => n.id !== exceptId && isMeeting(n) && !n.agendaOf && meetingOf(n).attendees.length);
   return (project && ms.find((n) => (n.project || '').toLowerCase() === project.toLowerCase())) || ms[0] || null;
 }
 /** The next meeting the project's last meeting set, if it's still to come: when its agenda's meeting is, to start with. */
@@ -468,7 +468,7 @@ function nextMeetingOf(project, exceptId, series = '') {
   if (!p && !series) return '';
   const sk = series ? rosterKey(project) + '|' + rosterKey(series) : '';
   const n = [...all].sort((a, b) => (b.created > a.created ? 1 : -1))
-    .find((x) => x.id !== exceptId && isMeeting(x) && (sk ? seriesKey(x) === sk : (x.project || '').toLowerCase() === p) && meetingOf(x).next);
+    .find((x) => x.id !== exceptId && isMeeting(x) && !x.agendaOf && (sk ? seriesKey(x) === sk : (x.project || '').toLowerCase() === p) && meetingOf(x).next);
   const nx = n ? meetingOf(n).next : '';
   return nx && Date.parse(nx) > Date.now() ? nx : '';
 }
@@ -764,7 +764,7 @@ function renderList() {
     const st = noteStyle(n), pp = PAPERS[st.paper];
     return head + `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"${drag}
       style="--card:${agedColor(pp.bg, 'paper')};--card-rule:${agedColor(pp.rule, 'rule')};--card-margin:${agedColor(pp.margin, 'margin')}">
-      <span class="ni-text"><span class="ni-top">${typePill(n)}</span>
+      <span class="ni-text"><span class="ni-top">${typePill(n)}${n.agendaOf ? '<span class="ni-kept">as it was</span>' : ''}</span>
       <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(agedColor(st.color, 'ink'))}">${esc(noteTitle(n))}</b>
       ${n.project ? `<span class="ni-project">${esc(n.project)}</span>` : ''}
       ${n.folder && !inFolders ? `<span class="ni-folder">📁 ${esc(folderLabel(n.folder))}</span>` : ''}
@@ -962,6 +962,7 @@ async function deleteFolder(p) {
 $('#new-folder').addEventListener('click', () => newFolder(flatList() ? '' : here));
 $('#note-folder').addEventListener('click', (e) => { if (cur) moveToFolder(e.currentTarget, cur); });
 $('#to-minutes').addEventListener('click', () => toMinutes());
+$('#kept-bar').addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) location.hash = '#/n/' + b.dataset.open; });
 
 // on a computer: drag a document onto a folder (or onto 📁 All, out of its folder)
 const NOTE_DRAG = 'application/x-notesmith-note';
@@ -1047,11 +1048,19 @@ function renderInfo() {
   fo.hidden = !(cur.folder || allFolders().length);
   fo.textContent = '📁 ' + (cur.folder ? folderLabel(cur.folder) : 'No folder');
   fo.title = 'Move to a folder';
-  $('#to-minutes').hidden = t.id !== 'agenda';      // after the meeting: the agenda becomes the minutes
+  $('#to-minutes').hidden = t.id !== 'agenda' || !!cur.agendaOf;      // after the meeting: the agenda becomes the minutes
+  const kb = $('#kept-bar'), copy = cur.agendaOf ? null : agendaCopyOf(cur), mins = cur.agendaOf ? all.find((x) => x.id === cur.agendaOf) : null;
+  kb.hidden = !cur.agendaOf && !copy;
+  kb.classList.toggle('is-copy', !!cur.agendaOf);
+  kb.innerHTML = cur.agendaOf
+    ? `<span>📄 <b>The agenda, as it was</b> when it became the minutes${cur.keptAt ? ` (${esc(fmtCreated(cur.keptAt))})` : ''}. It can’t be changed.</span>` +
+      (mins ? `<button type="button" data-open="${esc(mins.id)}">Open the minutes →</button>` : '')
+    : copy ? `<button type="button" data-open="${esc(copy.id)}">📄 The agenda, as it was</button>` : '';
   $('#note-pane').dataset.type = t.id;             // an agenda numbers its items
   renderMeeting();
   renderClue();
   renderDay();
+  freezePage();
 }
 
 // ---------- the daily journal ----------
@@ -1439,7 +1448,7 @@ function renderMeeting() {
 const actionsBox = document.getElementById('note-actions');
 function noteActions() {
   const m = cur.meeting;
-  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created)) cur.meeting = meetingOf(cur);
+  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created || typeof a.nextAct !== 'string')) cur.meeting = meetingOf(cur);
   return cur.meeting.actions;
 }
 /** The action items with their notes dropped down. */
@@ -1449,7 +1458,7 @@ function fitCell(t) { if (!t.offsetParent) return; t.style.height = 'auto'; t.st
 let aiW = 0;
 new ResizeObserver(() => {
   const w = actionsBox.clientWidth;
-  if (w && w !== aiW) { aiW = w; for (const t of $$('.ai-text, .ai-note, .ai-due', actionsBox)) fitCell(t); }
+  if (w && w !== aiW) { aiW = w; for (const t of $$('.ai-text, .ai-note, .ai-next, .ai-due', actionsBox)) fitCell(t); }
 }).observe(actionsBox);
 
 // ---------- where the action items are ----------
@@ -1550,7 +1559,7 @@ function renderActions() {
   // (long items wrap: while they're measured, the page is briefly shorter, and it would scroll up)
   const same = cur && aiLastId === cur.id, sc = $('#note-scroll'), top = sc.scrollTop, ptop = aiSideBody.scrollTop;
   aiLastId = cur ? cur.id : null;
-  try { drawActions(); } finally {
+  try { drawActions(); freezePage(); } finally {
     if (same && sc.scrollTop !== top) sc.scrollTop = top;
     if (same && aiSideBody.scrollTop !== ptop) aiSideBody.scrollTop = ptop;
   }
@@ -1567,11 +1576,11 @@ function drawActions() {
     const num = itemNum(a, no), h = a.carried ? itemHistory(a.id, cur) : [], down = aiNotesOpen.has(cur.id + ':' + a.id);
     // the notes, folded: the latest one (this meeting's, or the last meeting's) and the status, at a glance
     const lastNote = a.note.trim() || ([...h].reverse().find((e) => e.note) || {}).note || '';
-    const peek = [a.status !== 'open' ? STATUSES[a.status] : '', lastNote.split('\n')[0]].filter(Boolean).join(' · ');
+    const peek = [a.status !== 'open' ? STATUSES[a.status] : '', lastNote.split('\n')[0], a.nextAct.trim() ? 'Next: ' + a.nextAct.trim().split('\n')[0] : ''].filter(Boolean).join(' · ');
     const count = h.filter((e) => e.note).length + (a.note.trim() ? 1 : 0);
-    // the note becomes the item's next action item (1.02.01) at the next meeting, or now
+    // the next action becomes the item's next action item (1.02.01) at the next meeting, or now
     const pid = a.parent || a.id, pnum = a.parent ? a.pnum : num;
-    const spun = a.note.trim() && acts.find((x) => x.parent === pid && !x.carried && tidy(x.text) === tidy(a.note));
+    const spun = a.nextAct.trim() && acts.find((x) => x.parent === pid && !x.carried && tidy(x.text) === tidy(a.nextAct));
     const nextNo = down && `${pnum}.${pad2(nextSub(pid, cur))}`;
     return `<div class="ai-row ${a.done ? 'done' : ''} ${a.status === 'hold' ? 'hold' : ''} ${isOverdue(a) ? 'overdue' : ''} ${a.carried ? 'carried' : ''} ${a.parent ? 'follow' : ''} ${isKid(a, acts) ? 'sub' : ''}" data-ai="${esc(a.id)}">
       <button type="button" class="ai-check" aria-pressed="${a.done}" aria-label="Closed">✓</button>
@@ -1585,13 +1594,18 @@ function drawActions() {
         <button type="button" class="ai-notes-btn" aria-expanded="${down}" aria-label="Notes on ${esc(num)}">
           <span class="ai-nb-arrow">${down ? '▾' : '▸'}</span>Notes${count ? ` (${count})` : ''}${!down && peek ? `<span class="ai-peek">${esc(peek)}</span>` : ''}</button>
         ${down ? `<div class="ai-notes">
-          ${h.length ? `<ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}</li>`).join('')}</ol>` : ''}
-          <div class="ai-now">
-            <select class="ai-status" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-            <textarea class="ai-note" rows="1" placeholder="${h.length ? 'Status update at this meeting…' : 'Notes, status…'}" inputmode="${im}" aria-label="Notes on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
+          ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}</span>` : ''}</li>`).join('')}</ol>` : ''}
+          <div class="ai-form">
+            <label class="ai-fl" for="ais-${esc(a.id)}">Status</label>
+            <div><select class="ai-status" id="ais-${esc(a.id)}" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+            <label class="ai-fl" for="ain-${esc(a.id)}">Notes</label>
+            <textarea class="ai-note" id="ain-${esc(a.id)}" rows="2" placeholder="${h.length ? 'Discussion and status at this meeting' : 'Discussion, status, details'}" inputmode="${im}" aria-label="Notes on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
+            ${a.status !== 'closed' || spun ? `<label class="ai-fl" for="aix-${esc(a.id)}">Next action</label>
+            <div class="ai-nextbox">
+              ${spun ? `<div class="ai-spun">↳ Now action item <b>${esc(itemNum(spun, no))}</b>: ${esc(spun.text)}</div>` : `<textarea class="ai-next" id="aix-${esc(a.id)}" rows="1" placeholder="What happens next (becomes action item ${esc(nextNo)} at the next meeting)" inputmode="${im}" aria-label="Next action for ${esc(num)}">${esc(a.nextAct)}</textarea>
+              <div class="ai-spin-row"><span>Becomes action item <b>${esc(nextNo)}</b>, ${esc(a.owner ? 'for ' + a.owner : 'same responsible party')}, at the next meeting.</span><button type="button" class="ai-spin" ${a.nextAct.trim() ? '' : 'hidden'}>Add it now</button></div>`}
+            </div>` : ''}
           </div>
-          ${spun ? `<div class="ai-spin-row">↳ Now action item <b>${esc(itemNum(spun, no))}</b></div>`
-            : a.status !== 'closed' ? `<div class="ai-spin-row"><span>↳ The note becomes action item <b>${esc(nextNo)}</b> at the next meeting</span><button type="button" class="ai-spin" ${a.note.trim() ? '' : 'hidden'}>Make it one now</button></div>` : ''}
         </div>` : ''}
       </div>
     </div>`;
@@ -1616,7 +1630,7 @@ function drawActions() {
   aiWrap.hidden = false;
   box.hidden = !down;
   placeActions();
-  for (const t of $$('.ai-text, .ai-note, .ai-due', box)) fitCell(t);
+  for (const t of $$('.ai-text, .ai-note, .ai-next, .ai-due', box)) fitCell(t);
 }
 
 /** A new action item (after another one, or at the end), ready to write in. */
@@ -1626,7 +1640,7 @@ function addAction(afterId) {
   const acts = noteActions();
   if (!aiSideOn()) setAiOpen(cur, true);
   const after = afterId ? acts.find((x) => x.id === afterId) : null, kid = after && isKid(after, acts);
-  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false,
+  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '',
     seq: kid ? 0 : Math.max(0, ...acts.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1, note: '',
     ...(kid ? { parent: after.parent, pnum: after.pnum, sub: nextSub(after.parent, cur) } : {}) };
   const i = after && (kid || !after.carried) ? acts.indexOf(after) : -1;
@@ -1677,13 +1691,13 @@ function nudgeAction(id, dir) {
     if (f) { f.focus({ preventScroll: true }); f.scrollIntoView({ block: 'nearest' }); }
   }
 }
-/** A note on an item, as the item's next action item now (1.02.01); the note stays on the item, for the record. */
+/** An item's next action, as its next action item now (1.02.01); it stays on the item too, for the record. */
 function spinOff(a) {
-  const note = a.note.trim();
+  const note = a.nextAct.trim();
   if (!note) return;
   pushUndo();
   const acts = noteActions(), pid = a.parent || a.id;
-  const k = { id: uid('a'), text: note, owner: a.owner, created: todayISO(), due: '', status: 'open', done: false, seq: 0, note: '',
+  const k = { id: uid('a'), text: note, owner: a.owner, created: todayISO(), due: '', status: 'open', done: false, seq: 0, note: '', nextAct: '',
     parent: pid, pnum: a.parent ? a.pnum : itemNum(a, meetingNo(cur)), sub: nextSub(pid, cur) };
   const sibs = acts.filter((x) => x.id === pid || x.parent === pid);
   acts.splice(sibs.length ? acts.indexOf(sibs[sibs.length - 1]) + 1 : acts.length, 0, k);
@@ -1739,10 +1753,11 @@ actionsEl.addEventListener('input', (e) => {
   if (!a) return;
   if (e.target.classList.contains('ai-text')) { pushUndo(true); a.text = e.target.value; fitCell(e.target); }
   else if (e.target.classList.contains('ai-owner-in')) { pushUndo(true); a.owner = e.target.value; if (rpPop && rpPop.dataset.ai === a.id) closeParties(); }
-  else if (e.target.classList.contains('ai-note')) {
-    pushUndo(true); a.note = e.target.value; fitCell(e.target);
+  else if (e.target.classList.contains('ai-note')) { pushUndo(true); a.note = e.target.value; fitCell(e.target); }
+  else if (e.target.classList.contains('ai-next')) {
+    pushUndo(true); a.nextAct = e.target.value; fitCell(e.target);
     const b = $('.ai-spin', e.target.closest('.ai-row'));
-    if (b) b.hidden = !a.note.trim();
+    if (b) b.hidden = !a.nextAct.trim();
   }
   else if (e.target.classList.contains('ai-due')) { fitCell(e.target); return; }
   else return;
@@ -3045,7 +3060,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
         const last = isNew && list.length ? list[list.length - 1] : null, cf = last ? carryFrom(last) : [], k = cf.length;
         const f = cf.filter((a) => a.from === meetingNo(last) && a.parent).length;
         hint.hidden = !last;
-        if (last) hint.textContent = `Follows “${noteTitle(last)}”` + (k ? `: its ${k} open action item${k > 1 ? 's' : ''} will be carried over${f ? ` (${f} from notes, numbered under their items)` : ''}, to review first.` : '. It has no open action items.');
+        if (last) hint.textContent = `Follows “${noteTitle(last)}”` + (k ? `: its ${k} open action item${k > 1 ? 's' : ''} will be carried over${f ? ` (${f} from next actions, numbered under their items)` : ''}, to review first.` : '. It has no open action items.');
       };
       serIn.addEventListener('input', () => { drawSeries(); suggestWhen(); });
       numIn.addEventListener('input', () => { numSet = !!numIn.value; drawSeries(); });
@@ -3221,6 +3236,10 @@ function photoBlockEl(b, k = 0) {
 }
 
 function renderBlocks() {
+  renderBlocks_();
+  freezePage();
+}
+function renderBlocks_() {
   const box = $('#blocks');
   if (box.contains(aiWrap)) $('#note-meeting').after(aiWrap);
   const active = document.activeElement && document.activeElement.closest && document.activeElement.closest('.blk-text');
@@ -4638,7 +4657,7 @@ async function seriesLog(n) {
   const nk = (e) => e.num.split('.').map((x) => x.padStart(6, '0')).join('.');
   const its = [...items.values()].sort((x, y) => (nk(x) < nk(y) ? -1 : nk(x) > nk(y) ? 1 : 0));
   const openOnes = its.filter((e) => e.a.status !== 'closed');
-  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
+  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}${e.a.nextAct.trim() ? `<div class="sl-note">Next action: ${esc(e.a.nextAct)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
     `<td><button value="open:${esc(e.lastId)}" class="sl-link">#${e.last}</button></td></tr>`;
   const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Responsible party</th><th>Created</th><th>Target</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
   const r = await dialog({
@@ -4646,7 +4665,7 @@ async function seriesLog(n) {
     cls: 'dlg-wide series-dlg',
     body: `<div class="sec-title">Meetings (${list.length})</div>
       <ul class="sl-meetings">${list.map((x) => { const xm = meetingOf(x), k = openActions(x); return `<li><button value="open:${esc(x.id)}" class="${x === n ? 'on' : ''}">
-        <b>#${meetingNo(x, list)}</b><span>${esc(noteTitle(x))}</span><i>${esc(typeOf(x).label)} · ${esc(fmtCreated(xm.when || x.created))}${k ? ` · ${k} open` : ''}</i></button></li>`; }).join('')}</ul>
+        <b>#${meetingNo(x, list)}</b><span>${esc(noteTitle(x))}</span><i>${esc(typeOf(x).label)} · ${esc(fmtCreated(xm.when || x.created))}${k ? ` · ${k} open` : ''}</i></button>${agendaCopyOf(x) ? `<button value="open:${esc(agendaCopyOf(x).id)}" class="sl-agenda">📄 Agenda, as it was</button>` : ''}</li>`; }).join('')}</ul>
       <div class="sec-title">Open action items (${openOnes.length})</div>${table(openOnes)}
       <details class="sl-closed"><summary>Closed (${its.length - openOnes.length})</summary>${table(its.filter((e) => e.a.status === 'closed'))}</details>`,
     buttons: [{ label: 'Close', value: 'cancel' }, { label: '＋ Next meeting', value: 'next', primary: true }],
@@ -4656,14 +4675,37 @@ async function seriesLog(n) {
 }
 
 /** An agenda, after the meeting: the same document becomes the minutes (its items, notes, files and people stay). */
-function toMinutes() {
-  if (!cur || typeOf(cur).id !== 'agenda') return;
+async function toMinutes() {
+  if (!cur || typeOf(cur).id !== 'agenda' || cur.agendaOf) return;
+  const n = cur, was = agendaCopyOf(n);
+  await flush();
+  // the agenda as it was sent: kept, read-only, beside the minutes (converted again: the newest one)
+  if (was) dropNote(was);
+  const copy = { ...JSON.parse(JSON.stringify(n)), id: uid('n'), agendaOf: n.id, keptAt: now(), updated: now() };
+  all.unshift(copy);
+  await noteStore.put(JSON.parse(JSON.stringify(copy))).catch((e) => toast('Could not save: ' + e.message));
+  if (cur !== n) return;
   pushUndo();
   cur.type = 'meeting';
   renderInfo();
   save();
   renderList();
-  toast('Now meeting minutes', 'Undo', undo);
+  toast('Now meeting minutes. The agenda is kept as it was (📄 above)', 'Undo', () => { if (cur === n) undo(); dropNote(copy); renderInfo(); renderList(); }, 7000);
+}
+/** The agenda kept when a document became the minutes, or null. */
+const agendaCopyOf = (n) => (n ? all.find((x) => x.agendaOf === n.id) || null : null);
+function dropNote(n) {
+  all = all.filter((x) => x !== n);
+  noteStore.delete(n.id).catch(() => {});
+}
+/** A kept agenda can't be changed: what's on its page only reads. */
+function freezePage() {
+  const on = !!(cur && cur.agendaOf);
+  document.body.classList.toggle('frozen', on);
+  $('#note-title').readOnly = on;
+  if (!on) return;
+  for (const f of $$('#note-page textarea, #note-page input, #ai-side textarea, #ai-side input')) f.readOnly = true;
+  for (const f of $$('#note-page select, #ai-side select')) f.disabled = true;
 }
 
 // ---------- photo sizes ----------
@@ -4900,13 +4942,14 @@ function noteText(n) {
       for (const a of old) {
         out.push(ind(a) + line(a));
         if (a.note.trim()) out.push('   Update: ' + a.note.trim());
+        if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim());
         const h = historyText(itemHistory(a.id, n));
         if (h) out.push('   ' + h);
       }
     }
     if (fresh.length) {
       out.push(old.length ? 'New action items:' : 'Action items:');
-      for (const a of fresh) { out.push(ind(a) + line(a)); if (a.note.trim()) out.push('   Notes: ' + a.note.trim()); }
+      for (const a of fresh) { out.push(ind(a) + line(a)); if (a.note.trim()) out.push('   Notes: ' + a.note.trim()); if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim()); }
     }
     const anchor = actionsAnchor(n);
     if (anchor) actLines = out.splice(actStart);
@@ -5198,7 +5241,9 @@ $('#note-menu').addEventListener('click', async (e) => {
   const v = await menu(e.currentTarget, [
     { label: 'ⓘ Document info…', value: 'info' },
     { label: '📁 Move to folder…', value: 'move' },
-    ...(typeOf(cur).id === 'agenda' ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
+    ...(typeOf(cur).id === 'agenda' && !cur.agendaOf ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
+    ...(cur.agendaOf && all.some((x) => x.id === cur.agendaOf) ? [{ label: '→ Open the minutes', value: 'open:' + cur.agendaOf }] : []),
+    ...(agendaCopyOf(cur) ? [{ label: '📄 The agenda, as it was', value: 'open:' + agendaCopyOf(cur).id }] : []),
     ...(isMeeting(cur) ? [{ label: aiSideOn() ? '⇤ Action items back on the page' : '⇥ Action items in a side pane', value: 'ai-side' },
       { label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
     '-',
@@ -5218,6 +5263,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   if (v === 'info') editInfo();
   else if (v === 'move') moveToFolder($('#note-menu'), cur);
   else if (v === 'to-minutes') toMinutes();
+  else if (v && v.startsWith('open:')) location.hash = '#/n/' + v.slice(5);
   else if (v === 'next-meeting') nextInSeries(cur);
   else if (v === 'ai-side') setAiSide(!aiSideOn());
   else if (v === 'series-log') seriesLog(cur);
