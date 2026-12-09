@@ -910,6 +910,32 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click(n31 + ' .ai-notes-btn');
   ok((await page.inputValue(n31 + ' .ai-note')) === '', 'a lone bullet left empty goes');
   await page.fill(n31 + ' .ai-note', 'Owner reviewing the plan');
+  // what was provided: files dropped on the item's notes are attached to it
+  await page.locator(n31 + ' .ai-notes').evaluate((t) => {
+    const r = t.getBoundingClientRect();
+    const dt = new DataTransfer();
+    dt.items.add(new File(['%PDF-1.4 transmittal'], 'Logistics plan transmittal.pdf', { type: 'application/pdf' }));
+    const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 40, clientY: r.top + 20 };
+    t.dispatchEvent(new DragEvent('dragenter', at));
+    t.dispatchEvent(new DragEvent('dragover', at));
+    t.dispatchEvent(new DragEvent('drop', at));
+  });
+  s3 = await curWhen((c) => c.meeting.actions.find((a) => a.text === 'Send updated logistics plan').files.length === 1);
+  await page.waitForSelector(n31 + ' .ai-file');
+  ok((await page.textContent(n31 + ' .ai-files')).includes('Logistics plan transmittal.pdf') && (await page.textContent(n31 + ' .ai-notes-btn')).includes('📎') &&
+    await page.locator('.blk-file').count() === 0, 'files dropped on an item’s notes: attached to it (not put on the page)');
+  const exAtt = await page.evaluate(async () => { const N = window.__notesmith; return N.current.meeting.actions.find((a) => a.text === 'Send updated logistics plan').files[0].name; });
+  ok(exAtt === 'Logistics plan transmittal.pdf', '(kept with the item)');
+  const dlAtt = page.waitForEvent('download');
+  await page.click('#note-menu');
+  await page.click('.menu [data-v="html"]');
+  const exA = fs.readFileSync(await (await dlAtt).path(), 'utf8');
+  ok(exA.includes('Attached:') && exA.includes('📎 Logistics plan transmittal.pdf'), 'in the export, with the item’s notes');
+  await page.click(n31 + ' .ai-fdel');
+  await curWhen((c) => c.meeting.actions.find((a) => a.text === 'Send updated logistics plan').files.length === 0);
+  await page.click('#toast button');
+  await curWhen((c) => c.meeting.actions.find((a) => a.text === 'Send updated logistics plan').files.length === 1);
+  ok(true, '× takes it off, with Undo');
   await page.fill(n31 + ' .ai-next', 'Get sign-off from the owner');
   await page.click(n31 + ' .ai-ntpick');
   await page.click('.menu [data-v="w:ASAP"]');
