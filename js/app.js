@@ -5,9 +5,10 @@ import * as L from './lists.js';
 import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode } from './ink.js';
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import * as F from './files.js';
+import * as J from './journal.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.21.0';
+export const VERSION = '1.22.0';
 
 // ---------- state ----------
 
@@ -170,6 +171,7 @@ export const TYPES = [
   { id: 'site', label: 'Site visit notes' },
   { id: 'note', label: 'Note' },
   { id: 'clue', label: 'Clue tracker', game: true },
+  { id: 'journal', label: 'Daily journal', hidden: true },     // a day's page: opened from 📅 Today, not ＋ New
 ];
 const CUSTOM = 'custom:';                 // a type you added: 'custom:Punch list'
 function savedTypes() {
@@ -402,6 +404,7 @@ function autoTitle(n) {
   return t ? plainLine(t.text.trim().split('\n')[0]).slice(0, 80) : '';
 }
 function noteTitle(n) {
+  if (J.isJournal(n)) return J.dayLabel(n.day);
   if (n.title && n.title.trim()) return n.title.trim();
   const t = autoTitle(n);
   if (t) return t;
@@ -413,6 +416,7 @@ function noteTitle(n) {
 const plainLine = (s) => s.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
 
 function snippet(n) {
+  if (J.isJournal(n)) return J.journalLines(n).map((l) => l.trim().replace(/^- /, '')).join(' · ').slice(0, 160);
   const parts = [];
   let skip = !(n.title && n.title.trim());
   for (const b of n.blocks) {
@@ -434,13 +438,14 @@ function searchText(n) {
   return [n.title, typeOf(n).label, n.project || '', m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
     ...(n.clue ? clueTexts(n.clue) : []),
+    ...(J.isJournal(n) ? J.journalLines(n) : []),
     ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
 
 // ---------- saving and undo ----------
 
-function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, meeting: cur.meeting, clue: cur.clue, style: cur.style, blocks: cur.blocks }); }
+function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, meeting: cur.meeting, clue: cur.clue, style: cur.style, blocks: cur.blocks, items: cur.items }); }
 
 /** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
 function pushUndo(coalesce = false) {
@@ -463,6 +468,7 @@ function restore(snap) {
   if (s.created) cur.created = s.created;
   cur.style = s.style;
   cur.blocks = s.blocks;
+  if (s.items) cur.items = s.items;
   $('#note-title').value = cur.title;
   renderInfo();
   applyStyle();
@@ -545,7 +551,7 @@ function renderList() {
   const mode = sortMode().id, group = GROUP_BY[mode];
   all.sort(SORT_BY[mode]);
   const words = q.split(/\s+/).filter(Boolean);
-  const shown = all.filter((n) => !words.length || words.every((w) => searchText(n).includes(w)));
+  const shown = all.filter((n) => (words.length ? words.every((w) => searchText(n).includes(w)) : !J.isJournal(n)));
   const ul = $('#note-list');
   let lastGroup = null;
   ul.innerHTML = shown.map((n) => {
@@ -564,10 +570,11 @@ function renderList() {
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
     </button></li>`;
   }).join('');
-  $('#list-empty').hidden = all.length > 0;
+  const docs = all.filter((n) => !J.isJournal(n)).length;      // the journal's days are kept apart (📅 Today), but found by search
+  $('#list-empty').hidden = docs > 0 || !!words.length;
   const count = $('#note-count');
-  count.textContent = !all.length ? '' : shown.length === all.length ? `${all.length} document${all.length === 1 ? '' : 's'}` : `${shown.length} of ${all.length}`;
-  if (all.length && !shown.length) ul.innerHTML = `<li class="no-match">No notes match “${esc(q)}”.</li>`;
+  count.textContent = words.length ? `${shown.length} found` : docs ? `${docs} document${docs === 1 ? '' : 's'}` : '';
+  if (words.length && !shown.length) ul.innerHTML = `<li class="no-match">No notes match “${esc(q)}”.</li>`;
   for (const img of $$('img[data-media]', ul)) {
     media.load(img.dataset.media).then(ensureThumb).then(() => { img.src = media.thumbUrl(img.dataset.media) || ''; });
   }
@@ -599,7 +606,7 @@ $('#new-scratch').addEventListener('click', () => createNote('scratch'));
 $('#new-note').addEventListener('click', async (e) => {
   const v = await menu(e.currentTarget, [
     { note: 'New document' },
-    ...allTypes().filter((t) => !t.game).map((t) => ({ label: t.label, value: 't:' + t.id })),
+    ...allTypes().filter((t) => !t.game && !t.hidden).map((t) => ({ label: t.label, value: 't:' + t.id })),
     '-',
     { label: '＋ New type…', value: 'add' },
     '-',
@@ -640,7 +647,63 @@ function renderInfo() {
   $('#note-pane').dataset.type = t.id;             // an agenda numbers its items
   renderMeeting();
   renderClue();
+  renderDay();
 }
+
+// ---------- the daily journal ----------
+// A page for each day (js/journal.js). On a computer Notesmith opens on today's page; 📅 Today goes there too.
+
+const journalBox = $('#note-journal');
+const journalCtx = () => ({
+  note: cur, all: () => all, today: () => J.dayKey(),
+  change: (coalesce) => pushUndo(coalesce), saved: () => save(),
+  openDay: (day) => openDay(day), openPage: (title) => openPage(title), searchTag: (tag) => searchFor('#' + tag),
+  saveOther: (n) => { noteStore.put(JSON.parse(JSON.stringify(n))); renderList(); },
+});
+const journalUI = J.wireJournal(journalBox, journalCtx);
+function renderDay() {
+  if (!cur || !J.isJournal(cur)) { journalBox.hidden = true; journalBox.innerHTML = ''; return; }
+  journalBox.hidden = false;
+  J.renderJournal(journalBox, journalCtx());
+}
+/** Open a day's page (made when it's first opened; a day left empty isn't kept). */
+async function openDay(day = J.dayKey()) {
+  let n = all.find((x) => J.isJournal(x) && x.day === day);
+  if (!n) {
+    n = newNote('journal');
+    n.day = day;
+    n.items = [J.newItem()];
+    if (day !== J.dayKey()) n.created = new Date(day + 'T12:00:00').toISOString();
+    all.unshift(n);
+  }
+  location.hash = '#/n/' + n.id;
+}
+/** [[A page]]: the note with that title, or a new note with it. */
+async function openPage(title) {
+  const t = String(title).trim().toLowerCase();
+  const n = all.find((x) => !J.isJournal(x) && noteTitle(x).trim().toLowerCase() === t);
+  if (n) { location.hash = '#/n/' + n.id; return; }
+  await createNote('note', { title: String(title).trim(), project: '', created: now() });
+}
+function searchFor(q) {
+  $('#search').value = q;
+  renderList();
+  if (document.body.classList.contains('list-hidden')) { setPref('listHidden', 'false'); applyListHidden(); }
+  if (IS_PHONE) location.hash = '';
+}
+/** Days with nothing written (but today) aren't kept. */
+function dropEmptyDays() {
+  const today = J.dayKey();
+  for (const n of all.filter((x) => J.isJournal(x) && x.day !== today && (!cur || cur.id !== x.id) && !J.journalLines(x).length)) {
+    all = all.filter((x) => x !== n);
+    noteStore.delete(n.id).catch(() => {});
+  }
+}
+$('#new-day').addEventListener('click', () => openDay());
+document.addEventListener('keydown', (e) => {          // Alt+← / Alt+→: the day before, the day after
+  if (!cur || !J.isJournal(cur) || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || /TEXTAREA|INPUT/.test(e.target.tagName)) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); openDay(J.addDays(cur.day, e.key === 'ArrowLeft' ? -1 : 1)); }
+});
 
 /** Meeting minutes: attendees and details in a box at the top of the page (tap it to edit them). */
 function renderMeeting() {
@@ -1679,7 +1742,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
   const mt = meeting || emptyMeeting();
   const att = mt.attendees.map((a) => ({ ...a }));
   const im = 'text';      // a form: tapping a field brings up the keyboard (the Pencil still writes in it)
-  const typeChips = (sel) => allTypes().filter((t) => !t.game || t.id === sel).map((t) => `<label class="type-chip"><input type="radio" name="doctype" value="${esc(t.id)}" ${t.id === sel ? 'checked' : ''}><span>${esc(t.label)}</span>` +
+  const typeChips = (sel) => allTypes().filter((t) => (!t.game && !t.hidden) || t.id === sel).map((t) => `<label class="type-chip"><input type="radio" name="doctype" value="${esc(t.id)}" ${t.id === sel ? 'checked' : ''}><span>${esc(t.label)}</span>` +
     (t.custom && !typeInUse(t.id) ? `<button type="button" class="chip-x" data-remove="${esc(t.id)}" aria-label="Remove the type ${esc(t.label)}">×</button>` : '') + '</label>').join('');
   const projChips = (typed) => {
     const list = allProjects();
@@ -1877,7 +1940,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
 }
 
 async function editInfo(focus) {
-  if (!cur) return;
+  if (!cur || J.isJournal(cur)) return;
   const v = await infoForm({ title: cur.title || autoTitle(cur), type: typeOf(cur).id, project: cur.project || '', created: cur.created, updated: cur.updated,
     meeting: meetingOf(cur), id: cur.id, focus: focus === 'meeting' ? 'meeting' : '' });
   if (!v) return;
@@ -1909,7 +1972,9 @@ function openNote(id) {
   if (cur && saveT) flush();
   pad.close();
   const n = all.find((x) => x.id === id);
+  const left = cur;
   cur = n || null;
+  if (left && J.isJournal(left) && left !== cur && left.day !== J.dayKey() && !J.journalLines(left).length) dropEmptyDays();
   hist = { undo: [], redo: [], lastT: 0 };
   lastFocus = null;
   syncUndo();
@@ -1925,6 +1990,10 @@ function openNote(id) {
   renderList();
   $('#note-scroll').scrollTop = 0;
   // a new, empty note: ready to write in
+  if (J.isJournal(cur)) {
+    if (!J.journalLines(cur).length && IS_DESKTOP) requestAnimationFrame(() => journalUI.focusEnd());
+    return;
+  }
   if (!cur.title && cur.blocks.length === 1 && !cur.blocks[0].text) requestAnimationFrame(() => { const ta = $('.tb-ta'); if (ta && matchMedia('(pointer: fine)').matches) ta.focus(); });
 }
 
@@ -3428,6 +3497,7 @@ function noteText(n) {
     if (s.notes.length) out.push('Notes:', ...s.notes);
   }
   out.push('');
+  if (J.isJournal(n)) return out.concat(J.journalLines(n)).join('\n').trim() + '\n';
   const empty = emptySections(n.blocks), agenda = typeOf(n).id === 'agenda';
   let pk = 0, item = 0;
   for (const b of n.blocks) {
@@ -3496,8 +3566,8 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px;line-height:1.4}.att a{color:#1a56db}.att .clip{text-decoration:none}.att .where{font-size:12px;color:#6b6b70;padding-left:1.6em}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
 ${print ? 'html,body{background:#fff;background-image:none;color:#1c1c1e}body{padding:0!important;max-width:none;font-size:15px;line-height:1.55}h1{font-size:26px}h2{font-size:17px;margin-top:20px}.ai,.m,.att,.pl{font-size:14px}tr{break-inside:avoid}h2{break-after:avoid}' : ''}
-</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
-${parts.join('\n')}
+${J.isJournal(n) ? J.JOURNAL_CSS : ''}</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
+${J.isJournal(n) ? J.journalHTML(n) : parts.join('\n')}
 ${actionsHTML(n)}
 ${photos.length ? `<h2>Photo log</h2><ul class="pl">${photos.map((b, i) => `<li><b>Photo ${i + 1}</b>${b.desc ? ' — ' + esc(b.desc) : ''}${b.taken ? ` <span>· ${esc(fmtCreated(b.taken))}</span>` : ''}</li>`).join('')}</ul>` : ''}
 ${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detective notes</h2><p>${s.answer.map(esc).join('<br>')}</p>${s.log.length ? `<ol>${s.log.map((l) => `<li>${esc(l.replace(/^T\d+\. /, ''))}</li>`).join('')}</ol>` : ''}${s.notes.length ? `<h3>Notes</h3><ul>${s.notes.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`; })() : ''}
@@ -3665,6 +3735,7 @@ $('#app-menu').addEventListener('click', async (e) => {
     { label: 'Remind me to back up each week', value: 'remind', checked: pref('backupRemind', 'on') === 'on' },
     '-',
     { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
+    ...(IS_DESKTOP ? [{ label: 'Open on today’s journal', value: 'start-day', checked: pref('startDay', 'on') === 'on' }] : []),
     '-',
     { note: 'Fingers on the handwriting pad' },
     { label: 'Draw until a Pencil is used', value: 'f-auto', checked: fm === 'auto' },
@@ -3686,6 +3757,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   else if (v === 'backup') backupAll();
   else if (v === 'restore') $('#restore-input').click();
   else if (v === 'remind') { setPref('backupRemind', pref('backupRemind', 'on') === 'on' ? 'off' : 'on'); syncBackupNag(); }
+  else if (v === 'start-day') setPref('startDay', pref('startDay', 'on') === 'on' ? 'off' : 'on');
   else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');
   else if (v && v.startsWith('f-')) setFingersMode(v.slice(2));
   else if (v && v.startsWith('c-')) { setPref('cover', v.slice(2)); applyCover(); }
@@ -3792,7 +3864,12 @@ async function start() {
     all = [];
   }
   seedRosters();
+  dropEmptyDays();
+  if (!location.hash && IS_DESKTOP && pref('startDay', 'on') === 'on') { await openDay(); return finishStart(); }
   route();
+  finishStart();
+}
+function finishStart() {
   syncBackupNag();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (cur) renderBlocks(); });
   // photos no note refers to any more (kept 3 days so Undo can bring them back)

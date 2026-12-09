@@ -440,7 +440,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.fill('#search', 'punch');
   ok(await page.locator('.note-item').count() === 1, 'search finds documents by type');
   await page.fill('#search', 'riverside');
-  ok(await page.locator('.note-item').count() === 2 && (await page.textContent('#note-count')).includes('2 of'), 'search finds documents by project');
+  ok(await page.locator('.note-item').count() === 2 && (await page.textContent('#note-count')).includes('2 found'), 'search finds documents by project');
   await page.fill('#search', '');
   await page.click('#note-info');
   await page.waitForSelector('.info-dlg');
@@ -1067,6 +1067,60 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await dp.goto(URL_);
   await files(dp);
   ok(await dp.evaluate(() => document.documentElement.classList.contains('desktop')), 'a computer (a mouse, no touch screen): desktop mode');
+
+  // the daily journal: Notesmith opens on today's page
+  {
+    await dp.waitForSelector('#note-journal:not([hidden]) .jn-ta');
+    const today = await dp.evaluate(() => new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }));
+    ok((await dp.textContent('.jn-day')).startsWith(today) && (await dp.textContent('.jn-day')).includes('Today'), 'opened on today’s journal, ready to type: ' + today);
+    const jitems = () => dp.evaluate(() => window.__notesmith.current.items.map((i) => '  '.repeat(i.indent) + i.text));
+    await dp.keyboard.type('# Plan');
+    await dp.keyboard.press('Enter');
+    await dp.keyboard.type('TODO Call the glazing sub');
+    await dp.keyboard.press('Enter');
+    await dp.keyboard.type('Send the RFI 104 sketch');
+    await dp.keyboard.press('Enter');
+    await dp.keyboard.press('Enter');
+    await dp.keyboard.type('Site walk');
+    await dp.keyboard.press('Enter');
+    await dp.keyboard.press('Tab');
+    await dp.keyboard.type('**L2** drywall ahead, see [[RFI 105]] #safety');
+    await dp.keyboard.press('Escape');
+    ok((await jitems()).join('|') === '# Plan|TODO Call the glazing sub|TODO Send the RFI 104 sketch|Site walk|  **L2** drywall ahead, see [[RFI 105]] #safety',
+      'lines: Enter makes the next, a task’s next line is a task, Enter on an empty task makes it a plain line, Tab indents');
+    ok(await dp.evaluate(() => { const j = document.querySelector('#note-journal'); return !!j.querySelector('.jn-h1') && j.querySelector('.jn-md b').textContent === 'L2' && !!j.querySelector('.jn-page[data-page="RFI 105"]') && !!j.querySelector('.jn-tag[data-tag="safety"]') && j.querySelectorAll('.jn-task').length === 2; }),
+      'Markdown shown: a heading, bold, a [[page]], a #tag, task boxes');
+    await dp.click('.jn-item.jn-task .jn-box');
+    ok((await jitems())[1] === 'DONE Call the glazing sub' && await dp.evaluate(() => document.querySelector('.jn-item.jn-task').classList.contains('jn-isdone')), 'tick a task: DONE, struck through');
+    await dp.click('#undo');
+    ok((await jitems())[1] === 'TODO Call the glazing sub', 'Undo');
+    await dp.click('.jn-items .jn-item:nth-child(4) .jn-md');
+    await dp.keyboard.press('Control+Enter');
+    ok((await jitems())[3] === 'TODO Site walk', 'Ctrl+Enter makes a line a task');
+    await dp.keyboard.press('Escape');
+    // yesterday: an open task shows on today's page
+    await dp.click('.jn-prev');
+    await dp.waitForFunction(() => !document.querySelector('.jn-today-pill'));
+    await dp.click('.jn-items .jn-item');
+    await dp.keyboard.type('TODO Order blocking for L3');
+    await dp.keyboard.press('Escape');
+    await dp.click('#new-day');
+    await dp.waitForSelector('.jn-today-pill');
+    ok((await dp.$$eval('.jn-ci .jn-md', (l) => l.map((x) => x.textContent))).join() === 'Order blocking for L3', 'today: the tasks still open from earlier days');
+    await dp.click('.jn-ci .jn-box');
+    ok(await dp.evaluate(() => window.__notesmith.notes.find((n) => n.type === 'journal' && n.items.some((i) => i.text === 'DONE Order blocking for L3'))), 'ticked there: done on its own day');
+    ok(await dp.locator('.note-item').count() === 0, 'the days aren’t in the list of documents…');
+    await dp.fill('#search', 'glazing');
+    ok(await dp.locator('.note-item').count() === 1, '…but search finds them');
+    await dp.fill('#search', '');
+    await dp.click('.jn-page');
+    await dp.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.title === 'RFI 105');
+    ok(true, '[[RFI 105]] opens (makes) the note with that title');
+    await dp.goto(URL_);
+    await dp.waitForSelector('#note-journal:not([hidden])');
+    ok((await dp.evaluate(() => window.__notesmith.notes.filter((n) => n.type === 'journal').length)) === 2 && (await jitems())[0] === '# Plan', 'opened again: today’s page, as it was');
+    await files(dp);
+  }
 
   // minutes that set the next meeting: the project's next agenda is for then
   await newDoc(dp, 'meeting', 'OAC meeting #13');
