@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.29.0';
+export const VERSION = '1.30.0';
 
 // ---------- state ----------
 
@@ -269,14 +269,16 @@ function meetingOf(n) {
         created: /^\d{4}-\d{2}-\d{2}$/.test(a.created || '') ? a.created : dayOf(m.when || (n && n.created)),
         due: tidy(a.due).slice(0, 80), status, done: status === 'closed',
         seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''),
-        ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}) };
+        ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}),
+        // a follow-up of another item (a note on it that became an action item): numbered under it, 1.02.01
+        ...(a.parent ? { parent: String(a.parent), pnum: String(a.pnum || ''), sub: Math.max(1, Math.floor(+a.sub || 0)) } : {}) };
     }),
     // carried items taken off this meeting: not offered again
     dropped: (Array.isArray(m.dropped) ? m.dropped : []).map(String),
   };
   // the items raised at this meeting are numbered in order (1, 2, 3; shown as 14.01, 14.02 with the meeting's number)
-  let k = Math.max(0, ...out.actions.filter((a) => !a.carried).map((a) => a.seq));
-  for (const a of out.actions) if (!a.carried && !a.seq) a.seq = ++k;
+  let k = Math.max(0, ...out.actions.filter((a) => !a.carried && !a.parent).map((a) => a.seq));
+  for (const a of out.actions) if (!a.carried && !a.parent && !a.seq) a.seq = ++k;
   return out;
 }
 const pad2 = (k) => String(k).padStart(2, '0');
@@ -351,16 +353,53 @@ function prevMeeting(n, key = seriesKey(n)) {
 }
 /** An action item's number: the meeting it was raised in, and its place there (14.02). */
 function itemNum(a, no) {
+  if (a.parent && a.pnum) return `${a.pnum}.${pad2(a.sub)}`;
   const f = a.carried ? a.from : no;
   return f ? `${f}.${pad2(a.seq)}` : String(a.seq || '');
 }
 /** The items of a meeting still to be dealt with, ready to carry over to the next: not closed, with their number and history. */
 function carryFrom(prev) {
   if (!prev) return [];
-  const no = meetingNo(prev);
-  return meetingOf(prev).actions.filter((a) => a.text.trim() && a.status !== 'closed').map((a) => ({
-    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', carried: true, from: a.carried ? a.from : no }));
+  const no = meetingNo(prev), acts = meetingOf(prev).actions, open = acts.filter((a) => a.text.trim() && a.status !== 'closed');
+  const out = open.map((a) => ({
+    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', carried: true, from: a.carried ? a.from : no,
+    ...(a.parent ? { parent: a.parent, pnum: a.pnum, sub: a.sub } : {}) }));
+  // the notes taken on an item become its next action item: 1.02's note → 1.02.01 (and a note on 1.02.01 → 1.02.02)
+  const used = {}, list = seriesMeetings(seriesKey(prev));
+  for (const a of open) {
+    const note = tidy(a.note), pid = a.parent || a.id;
+    if (!note || acts.some((x) => x.parent === pid && !x.carried && tidy(x.text) === note)) continue;   // made one already
+    const id = `${a.id}~${prev.id}`;
+    const had = list.map((x) => meetingOf(x).actions.find((y) => y.id === id)).find(Boolean);
+    const sub = had ? had.sub : Math.max(nextSub(pid, prev, id), (used[pid] || 0) + 1);
+    used[pid] = Math.max(used[pid] || 0, sub);
+    out.push({ id, text: a.note.trim(), owner: a.owner, created: dayOf(meetingDate(prev)) || a.created, due: '', status: 'open', done: false, seq: 0, note: '',
+      carried: true, from: no, parent: pid, pnum: a.parent ? a.pnum : itemNum(a, no), sub });
+  }
+  return out;
 }
+/** The number the next follow-up of an item gets, across its series (1.02.01, then 1.02.02…). */
+function nextSub(pid, n, exceptId = '') {
+  const key = seriesKey(n), list = key ? [...seriesMeetings(key)] : [];
+  if (!list.includes(n)) list.push(n);
+  let k = 0;
+  for (const x of list) for (const a of meetingOf(x).actions) if (a.parent === pid && a.id !== exceptId) k = Math.max(k, a.sub);
+  return k + 1;
+}
+/** Items in the order they're shown: each one with its follow-ups (1.02.01, 1.02.02) right under it. */
+function ordered(list) {
+  const ids = new Set(list.map((a) => a.id)), out = [];
+  for (const a of list) if (!a.parent || !ids.has(a.parent)) { out.push(a); for (const k of list) if (k.parent === a.id) out.push(k); }
+  return out;
+}
+/** A meeting's items: those from earlier meetings (and their follow-ups), and the new ones. */
+function actionSections(acts) {
+  const byId = new Map(acts.map((a) => [a.id, a]));
+  const isOld = (a) => a.carried || !!(a.parent && byId.has(a.parent) && byId.get(a.parent).carried);
+  return { old: ordered(acts.filter(isOld)), fresh: ordered(acts.filter((a) => !isOld(a))) };
+}
+/** Is it a follow-up shown under its item? */
+const isKid = (a, acts) => !!(a.parent && acts.some((x) => x.id === a.parent));
 /** The open items of the meeting before that this one hasn't brought in (nor taken off). */
 function missingCarry(n) {
   const prev = prevMeeting(n);
@@ -394,10 +433,10 @@ function seriesLabel(n) {
 function actionTables(n, td = '') {
   if (!isMeeting(n)) return '';
   const m = meetingOf(n), no = meetingNo(n), st = td ? ` style="${td}"` : '';
-  const old = m.actions.filter((a) => a.carried && a.text.trim()), now_ = m.actions.filter((a) => !a.carried && a.text.trim());
+  const sec = actionSections(m.actions), old = sec.old.filter((a) => a.text.trim()), now_ = sec.fresh.filter((a) => a.text.trim());
   const h = (t) => td ? `<p style="margin:14px 0 4px"><b>${t}</b></p>` : `<h2>${t}</h2>`;
   const cls = td ? ' style="border-collapse:collapse;font-size:10pt"' : ' class="ai"';
-  const row = (a, notes) => `<tr><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
+  const row = (a, notes) => `<tr${isKid(a, m.actions) ? ' class="sub"' : ''}><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
     (notes ? `<td${st}>${[a.note.trim() ? esc(a.note) : '', esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
   const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Responsible party</th><th${st}>Created</th><th${st}>Target</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
   return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
@@ -605,7 +644,7 @@ function pushUndo(coalesce = false) {
   syncUndo();
 }
 function restore(snap) {
-  const s = JSON.parse(snap);
+  const s = JSON.parse(snap), sc = $('#note-scroll'), top = sc.scrollTop;   // the page stays where it is
   cur.title = s.title;
   cur.type = s.type;
   cur.project = s.project || '';
@@ -620,6 +659,8 @@ function restore(snap) {
   applyStyle();
   renderBlocks();
   syncStylePanel();
+  sc.scrollTop = top;
+  requestAnimationFrame(() => { sc.scrollTop = top; });
   save();
 }
 function undo() {
@@ -1395,7 +1436,7 @@ function renderMeeting() {
 const actionsBox = document.getElementById('note-actions');
 function noteActions() {
   const m = cur.meeting;
-  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || !a.seq || !a.created)) cur.meeting = meetingOf(cur);
+  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created)) cur.meeting = meetingOf(cur);
   return cur.meeting.actions;
 }
 /** The action items with their notes dropped down. */
@@ -1500,12 +1541,23 @@ aiFold.addEventListener('click', (e) => {
   }
 });
 
+let aiLastId = null;
 function renderActions() {
+  // the same meeting again (a note dropped down, an item checked…): the page stays where it is
+  // (long items wrap: while they're measured, the page is briefly shorter, and it would scroll up)
+  const same = cur && aiLastId === cur.id, sc = $('#note-scroll'), top = sc.scrollTop, ptop = aiSideBody.scrollTop;
+  aiLastId = cur ? cur.id : null;
+  try { drawActions(); } finally {
+    if (same && sc.scrollTop !== top) sc.scrollTop = top;
+    if (same && aiSideBody.scrollTop !== ptop) aiSideBody.scrollTop = ptop;
+  }
+}
+function drawActions() {
   const box = actionsBox;
   if (!cur || !isMeeting(cur)) { box.hidden = true; box.innerHTML = ''; aiWrap.hidden = true; placeActions(); return; }
   const acts = noteActions(), im = kbdOn() ? 'text' : 'none', no = meetingNo(cur), key = seriesKey(cur);
   const open = acts.filter((a) => !a.done && a.text.trim()).length;
-  const old = acts.filter((a) => a.carried), fresh = acts.filter((a) => !a.carried);
+  const { old, fresh } = actionSections(acts);
   const miss = missingCarry(cur), prev = miss.length ? prevMeeting(cur) : null;
   const head = '<div class="ai-head" aria-hidden="true"><span class="c"></span><span class="n">#</span><span class="t">Action item</span><span class="o">Responsible party</span><span class="r">Created</span><span class="u">Target</span><span class="d"></span></div>';
   const row = (a) => {
@@ -1514,9 +1566,13 @@ function renderActions() {
     const lastNote = a.note.trim() || ([...h].reverse().find((e) => e.note) || {}).note || '';
     const peek = [a.status !== 'open' ? STATUSES[a.status] : '', lastNote.split('\n')[0]].filter(Boolean).join(' · ');
     const count = h.filter((e) => e.note).length + (a.note.trim() ? 1 : 0);
-    return `<div class="ai-row ${a.done ? 'done' : ''} ${a.status === 'hold' ? 'hold' : ''} ${isOverdue(a) ? 'overdue' : ''} ${a.carried ? 'carried' : ''}" data-ai="${esc(a.id)}">
+    // the note becomes the item's next action item (1.02.01) at the next meeting, or now
+    const pid = a.parent || a.id, pnum = a.parent ? a.pnum : num;
+    const spun = a.note.trim() && acts.find((x) => x.parent === pid && !x.carried && tidy(x.text) === tidy(a.note));
+    const nextNo = down && `${pnum}.${pad2(nextSub(pid, cur))}`;
+    return `<div class="ai-row ${a.done ? 'done' : ''} ${a.status === 'hold' ? 'hold' : ''} ${isOverdue(a) ? 'overdue' : ''} ${a.carried ? 'carried' : ''} ${a.parent ? 'follow' : ''} ${isKid(a, acts) ? 'sub' : ''}" data-ai="${esc(a.id)}">
       <button type="button" class="ai-check" aria-pressed="${a.done}" aria-label="Closed">✓</button>
-      <span class="ai-num">${esc(num)}</span>
+      <span class="ai-num" title="Drag to move it">${esc(num)}</span>
       <textarea class="ai-text" rows="1" placeholder="Action item" inputmode="${im}" aria-label="Action item ${esc(num)}">${esc(a.text)}</textarea>
       <span class="ai-owner"><input class="ai-owner-in" value="${esc(a.owner)}" placeholder="Responsible party" autocomplete="off" inputmode="${im}" aria-label="Responsible party"><button type="button" class="ai-pick" aria-label="Pick the responsible parties from the attendees">▾</button></span>
       <label class="ai-date ai-cr"><span class="ai-dl">Created</span><input class="ai-created" value="${esc(fmtDue(a.created))}" placeholder="—" autocomplete="off" inputmode="${im}" aria-label="Created"></label>
@@ -1531,6 +1587,8 @@ function renderActions() {
             <select class="ai-status" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
             <textarea class="ai-note" rows="1" placeholder="${h.length ? 'Status update at this meeting…' : 'Notes, status…'}" inputmode="${im}" aria-label="Notes on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
           </div>
+          ${spun ? `<div class="ai-spin-row">↳ Now action item <b>${esc(itemNum(spun, no))}</b></div>`
+            : a.status !== 'closed' ? `<div class="ai-spin-row"><span>↳ The note becomes action item <b>${esc(nextNo)}</b> at the next meeting</span><button type="button" class="ai-spin" ${a.note.trim() ? '' : 'hidden'}>Make it one now</button></div>` : ''}
         </div>` : ''}
       </div>
     </div>`;
@@ -1564,8 +1622,11 @@ function addAction(afterId) {
   pushUndo();
   const acts = noteActions();
   if (!aiSideOn()) setAiOpen(cur, true);
-  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, seq: Math.max(0, ...acts.filter((x) => !x.carried).map((x) => x.seq)) + 1, note: '' };
-  const i = afterId && !(acts.find((x) => x.id === afterId) || {}).carried ? acts.findIndex((x) => x.id === afterId) : -1;
+  const after = afterId ? acts.find((x) => x.id === afterId) : null, kid = after && isKid(after, acts);
+  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false,
+    seq: kid ? 0 : Math.max(0, ...acts.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1, note: '',
+    ...(kid ? { parent: after.parent, pnum: after.pnum, sub: nextSub(after.parent, cur) } : {}) };
+  const i = after && (kid || !after.carried) ? acts.indexOf(after) : -1;
   acts.splice(i < 0 ? acts.length : i + 1, 0, a);
   save();
   renderActions();
@@ -1574,14 +1635,112 @@ function addAction(afterId) {
   if (t) { t.focus({ preventScroll: true }); t.scrollIntoView({ block: 'nearest' }); }
 }
 
+/** Move an item (with its follow-ups) before or after another of its section; a follow-up moves among its item's. Numbers stay. */
+function moveAction(id, targetId, after) {
+  const acts = noteActions(), { old, fresh } = actionSections(acts);
+  const sec = old.some((x) => x.id === id) ? old : fresh;
+  const a = sec.find((x) => x.id === id), t = sec.find((x) => x.id === targetId);
+  if (!a || !t || a === t) return false;
+  const kid = (x) => isKid(x, sec);
+  let block, rest, at;
+  if (kid(a)) {
+    if (t.id !== a.parent && t.parent !== a.parent) return false;
+    block = [a]; rest = sec.filter((x) => x !== a);
+    at = rest.indexOf(t) + (t.id === a.parent || after ? 1 : 0);
+  } else {
+    const tt = kid(t) ? sec.find((p) => p.id === t.parent) : t;
+    if (tt === a) return false;
+    block = [a, ...sec.filter((x) => x.parent === a.id)]; rest = sec.filter((x) => !block.includes(x));
+    at = rest.indexOf(tt);
+    if (after || kid(t)) { at++; while (at < rest.length && rest[at].parent === tt.id) at++; }
+  }
+  rest.splice(at, 0, ...block);
+  if (rest.every((x, i) => x === sec[i])) return false;
+  pushUndo();
+  cur.meeting.actions = sec === old ? [...rest, ...fresh] : [...old, ...rest];
+  save();
+  renderActions();
+  return true;
+}
+/** Alt+↑ / Alt+↓: an item up or down one. */
+function nudgeAction(id, dir) {
+  const { old, fresh } = actionSections(noteActions());
+  const sec = old.some((x) => x.id === id) ? old : fresh, a = sec.find((x) => x.id === id);
+  if (!a) return;
+  const peers = isKid(a, sec) ? sec.filter((x) => x.parent === a.parent) : sec.filter((x) => !isKid(x, sec));
+  const t = peers[peers.indexOf(a) + dir];
+  if (t && moveAction(id, t.id, dir > 0)) {
+    const f = $(`.ai-row[data-ai="${CSS.escape(id)}"] .ai-text`);
+    if (f) { f.focus({ preventScroll: true }); f.scrollIntoView({ block: 'nearest' }); }
+  }
+}
+/** A note on an item, as the item's next action item now (1.02.01); the note stays on the item, for the record. */
+function spinOff(a) {
+  const note = a.note.trim();
+  if (!note) return;
+  pushUndo();
+  const acts = noteActions(), pid = a.parent || a.id;
+  const k = { id: uid('a'), text: note, owner: a.owner, created: todayISO(), due: '', status: 'open', done: false, seq: 0, note: '',
+    parent: pid, pnum: a.parent ? a.pnum : itemNum(a, meetingNo(cur)), sub: nextSub(pid, cur) };
+  const sibs = acts.filter((x) => x.id === pid || x.parent === pid);
+  acts.splice(sibs.length ? acts.indexOf(sibs[sibs.length - 1]) + 1 : acts.length, 0, k);
+  save();
+  renderActions();
+  renderList();
+  toast(`Now action item ${itemNum(k, meetingNo(cur))}`, 'Undo', undo);
+}
+
+/** Drag rows of a list by a handle, with a mouse, a finger or the Pencil: onDrop(row, onto, after). */
+function dragRows(box, handle, rowSel, onDrop) {
+  let d = null;
+  const clear = () => { for (const r of box.querySelectorAll('.drop-before, .drop-after, .dragging')) r.classList.remove('drop-before', 'drop-after', 'dragging'); };
+  const scroller = (x) => { for (; x && x !== document.body; x = x.parentElement) { const o = getComputedStyle(x).overflowY; if ((o === 'auto' || o === 'scroll') && x.scrollHeight > x.clientHeight) return x; } return document.scrollingElement; };
+  box.addEventListener('pointerdown', (e) => {
+    const h = e.target.closest(handle);
+    if (!h || !box.contains(h) || e.button > 0) return;
+    const row = h.closest(rowSel);
+    if (!row) return;
+    e.preventDefault();
+    e.stopPropagation();                               // a move, not a scroll
+    d = { row, y: e.clientY, pid: e.pointerId, on: false, to: null, after: false, sc: scroller(box) };
+    try { h.setPointerCapture(e.pointerId); } catch { /* fine */ }
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (!d || e.pointerId !== d.pid) return;
+    if (!d.on) { if (Math.abs(e.clientY - d.y) < 5) return; d.on = true; }
+    e.preventDefault();
+    clear();
+    d.row.classList.add('dragging');
+    const over = (document.elementFromPoint(e.clientX, e.clientY) || box).closest(rowSel);
+    d.to = over && over !== d.row && box.contains(over) ? over : null;
+    if (d.to) { const b = d.to.getBoundingClientRect(); d.after = e.clientY > b.top + b.height / 2; d.to.classList.add(d.after ? 'drop-after' : 'drop-before'); }
+    const r = d.sc === document.scrollingElement ? { top: 0, bottom: innerHeight } : d.sc.getBoundingClientRect();
+    if (e.clientY < r.top + 40) d.sc.scrollTop -= 14; else if (e.clientY > r.bottom - 40) d.sc.scrollTop += 14;
+  });
+  const end = (e) => {
+    if (!d || e.pointerId !== d.pid) return;
+    const x = d;
+    d = null;
+    clear();
+    if (x.on && x.to && e.type === 'pointerup') onDrop(x.row, x.to, x.after);
+  };
+  box.addEventListener('pointerup', end);
+  box.addEventListener('pointercancel', end);
+}
+
 const actionsEl = $('#note-actions');
+dragRows(actionsEl, '.ai-num', '.ai-row', (row, to, after) => moveAction(row.dataset.ai, to.dataset.ai, after));
 const actionOf = (el) => { const row = el.closest('.ai-row'); return row && cur ? noteActions().find((x) => x.id === row.dataset.ai) : null; };
 actionsEl.addEventListener('input', (e) => {
   const a = actionOf(e.target);
   if (!a) return;
   if (e.target.classList.contains('ai-text')) { pushUndo(true); a.text = e.target.value; fitCell(e.target); }
   else if (e.target.classList.contains('ai-owner-in')) { pushUndo(true); a.owner = e.target.value; if (rpPop && rpPop.dataset.ai === a.id) closeParties(); }
-  else if (e.target.classList.contains('ai-note')) { pushUndo(true); a.note = e.target.value; fitCell(e.target); }
+  else if (e.target.classList.contains('ai-note')) {
+    pushUndo(true); a.note = e.target.value; fitCell(e.target);
+    const b = $('.ai-spin', e.target.closest('.ai-row'));
+    if (b) b.hidden = !a.note.trim();
+  }
   else if (e.target.classList.contains('ai-due')) { fitCell(e.target); return; }
   else return;
   save();
@@ -1628,6 +1787,7 @@ function setTarget(a, v) {
 actionsEl.addEventListener('keydown', (e) => {
   // Enter in an action item: the next action item
   if (e.key === 'Enter' && !e.shiftKey && e.target.classList.contains('ai-text')) { e.preventDefault(); addAction(e.target.closest('.ai-row').dataset.ai); }
+  else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.target.closest('.ai-row')) { e.preventDefault(); nudgeAction(e.target.closest('.ai-row').dataset.ai, e.key === 'ArrowUp' ? -1 : 1); }
   else if (e.key === 'Enter' && e.target.classList.contains('ai-due')) { e.preventDefault(); e.target.blur(); }
 });
 actionsEl.addEventListener('click', async (e) => {
@@ -1655,6 +1815,7 @@ actionsEl.addEventListener('click', async (e) => {
   }
   const a = actionOf(e.target);
   if (!a) return;
+  if (e.target.closest('.ai-spin')) return spinOff(a);
   if (e.target.closest('.ai-check')) {
     pushUndo();
     setStatus(a, a.done ? 'open' : 'closed');
@@ -2792,7 +2953,9 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       const has = (a) => att.some((x) => personKey(x) === personKey(a));
       const drawAtt = () => {
         list.innerHTML = att.length
-          ? att.map((a, i) => `<li><b>${esc(a.name)}</b>${a.company ? `<span>${esc(a.company)}</span>` : ''}<button type="button" class="chip-x" data-unatt="${i}" aria-label="Remove ${esc(a.name)}">×</button></li>`).join('')
+          ? att.map((a, i) => `<li data-i="${i}"><span class="att-grip" title="Drag to move" aria-hidden="true">⠿</span><b>${esc(a.name)}</b>${a.company ? `<span>${esc(a.company)}</span>` : ''}` +
+            `<span class="att-move"><button type="button" data-attup="${i}" aria-label="Move ${esc(a.name)} up" ${i ? '' : 'disabled'}>▲</button><button type="button" data-attdown="${i}" aria-label="Move ${esc(a.name)} down" ${i < att.length - 1 ? '' : 'disabled'}>▼</button></span>` +
+            `<button type="button" class="chip-x" data-unatt="${i}" aria-label="Remove ${esc(a.name)}">×</button></li>`).join('')
           : '<li class="att-none">No attendees yet</li>';
         const q = nameIn.value.trim().toLowerCase(), pname = proj.value.replace(/\s+/g, ' ').trim();
         const match = (a) => !q || a.name.toLowerCase().includes(q) || a.company.toLowerCase().includes(q);
@@ -2823,7 +2986,18 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       for (const i of [nameIn, coIn]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('.att-add-btn').click(); } });
       nameIn.addEventListener('input', drawAtt);
       proj.addEventListener('input', drawAtt);
-      list.addEventListener('click', (e) => { const x = e.target.closest('[data-unatt]'); if (x) { att.splice(+x.dataset.unatt, 1); drawAtt(); } });
+      const moveAtt = (i, j) => { if (i === j || j < 0 || j >= att.length) return; const [p] = att.splice(i, 1); att.splice(j, 0, p); drawAtt(); };
+      list.addEventListener('click', (e) => {
+        const x = e.target.closest('[data-unatt]');
+        if (x) { att.splice(+x.dataset.unatt, 1); drawAtt(); return; }
+        const u = e.target.closest('[data-attup]'), w = e.target.closest('[data-attdown]');
+        if (u) moveAtt(+u.dataset.attup, +u.dataset.attup - 1);
+        else if (w) moveAtt(+w.dataset.attdown, +w.dataset.attdown + 1);
+      });
+      dragRows(list, '.att-grip', 'li[data-i]', (row, to, after) => {
+        const i = +row.dataset.i, t = +to.dataset.i;
+        moveAtt(i, t - (i < t ? 1 : 0) + (after ? 1 : 0));
+      });
       sug.addEventListener('click', (e) => {
         const x = e.target.closest('[data-unroster]');
         if (x) { forgetProjectPerson(proj.value, { name: x.dataset.unroster, company: x.dataset.co }); drawAtt(); return; }
@@ -2865,9 +3039,10 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
           autoTitle = `${tidy(serIn.value)}${numIn.value ? ' #' + numIn.value : ''}`;
           titleIn.value = autoTitle;
         }
-        const last = isNew && list.length ? list[list.length - 1] : null, k = last ? carryFrom(last).length : 0;
+        const last = isNew && list.length ? list[list.length - 1] : null, cf = last ? carryFrom(last) : [], k = cf.length;
+        const f = cf.filter((a) => a.from === meetingNo(last) && a.parent).length;
         hint.hidden = !last;
-        if (last) hint.textContent = `Follows “${noteTitle(last)}”` + (k ? `: its ${k} open action item${k > 1 ? 's' : ''} will be carried over, to review first.` : '. It has no open action items.');
+        if (last) hint.textContent = `Follows “${noteTitle(last)}”` + (k ? `: its ${k} open action item${k > 1 ? 's' : ''} will be carried over${f ? ` (${f} from notes, numbered under their items)` : ''}, to review first.` : '. It has no open action items.');
       };
       serIn.addEventListener('input', () => { drawSeries(); suggestWhen(); });
       numIn.addEventListener('input', () => { numSet = !!numIn.value; drawSeries(); });
@@ -4336,9 +4511,10 @@ async function seriesLog(n) {
       items.set(a.id, { ...e, a, num: itemNum(a, no), last: no, lastId: x.id });
     }
   }
-  const its = [...items.values()];
+  const nk = (e) => e.num.split('.').map((x) => x.padStart(6, '0')).join('.');
+  const its = [...items.values()].sort((x, y) => (nk(x) < nk(y) ? -1 : nk(x) > nk(y) ? 1 : 0));
   const openOnes = its.filter((e) => e.a.status !== 'closed');
-  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
+  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
     `<td><button value="open:${esc(e.lastId)}" class="sl-link">#${e.last}</button></td></tr>`;
   const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Responsible party</th><th>Created</th><th>Target</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
   const r = await dialog({
@@ -4588,11 +4764,12 @@ function noteText(n) {
     if (m.next) out.push('Next meeting: ' + fmtCreated(m.next));
     actStart = out.length;
     const line = (a) => `${itemNum(a, no)}. ${a.text}${a.owner ? ' — ' + a.owner : ''}${a.created ? ' — created ' + fmtDue(a.created) : ''}${a.due ? ' — target ' + fmtDue(a.due) : ''}${a.status !== 'open' ? ` (${STATUSES[a.status].toLowerCase()})` : ''}`;
-    const old = m.actions.filter((a) => a.carried && a.text.trim()), fresh = m.actions.filter((a) => !a.carried && a.text.trim());
+    const sec = actionSections(m.actions), old = sec.old.filter((a) => a.text.trim()), fresh = sec.fresh.filter((a) => a.text.trim());
+    const ind = (a) => (isKid(a, m.actions) ? '   ' : '');
     if (old.length) {
       out.push('Open items from earlier meetings:');
       for (const a of old) {
-        out.push(line(a));
+        out.push(ind(a) + line(a));
         if (a.note.trim()) out.push('   Update: ' + a.note.trim());
         const h = historyText(itemHistory(a.id, n));
         if (h) out.push('   ' + h);
@@ -4600,7 +4777,7 @@ function noteText(n) {
     }
     if (fresh.length) {
       out.push(old.length ? 'New action items:' : 'Action items:');
-      for (const a of fresh) { out.push(line(a)); if (a.note.trim()) out.push('   Notes: ' + a.note.trim()); }
+      for (const a of fresh) { out.push(ind(a) + line(a)); if (a.note.trim()) out.push('   Notes: ' + a.note.trim()); }
     }
     const anchor = actionsAnchor(n);
     if (anchor) actLines = out.splice(actStart);
@@ -4679,7 +4856,7 @@ html{background:${pp.bg}}
 body{font:18px/1.7 ${FONTS[st.font].css};color:${st.color};background:${pp.bg};max-width:760px;margin:0 auto;padding:24px 16px 48px 56px;
   background-image:linear-gradient(90deg,transparent 36px,${pp.margin} 36px,${pp.margin} 38px,transparent 38px)}
 h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px;margin:0 0 24px}
-.ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}.ai .hist{margin-top:4px;font-size:13px;opacity:.65}h3{font-size:15px;margin:12px 0 2px}h2{font-size:20px;margin:28px 0 4px}
+.ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}.ai .hist{margin-top:4px;font-size:13px;opacity:.65}.ai tr.sub td:nth-child(2){padding-left:22px}h3{font-size:15px;margin:12px 0 2px}h2{font-size:20px;margin:28px 0 4px}
 .m{border-collapse:collapse;margin:0 0 24px;font-size:16px}.m th{text-align:left;vertical-align:top;padding:4px 18px 4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;white-space:nowrap}.m td{padding:4px 0}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px;line-height:1.4}.att a{color:#1a56db}.att .clip{text-decoration:none}.att .where{font-size:12px;color:#6b6b70;padding-left:1.6em}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
