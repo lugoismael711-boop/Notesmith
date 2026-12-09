@@ -157,6 +157,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   ok((await main(() => global.__opened)).some((p) => p.endsWith('.eml')), 'opened in the email program (Outlook is used first, where it’s there)');
   ok(mail.includes(Buffer.from(fs.readFileSync(moved)).toString('base64').slice(0, 20)), 'the files as they are now');
 
+  console.log('A file attached to an action item: what was provided');
+  const proof = path.join(jobs, 'RFIs', 'Door hardware transmittal.pdf');
+  fs.copyFileSync(path.join(FX, 'plan.pdf'), proof);
+  if (!(await page.isVisible('#note-actions'))) await page.click('#ai-fold .aif-toggle');
+  await page.click('#note-actions .ai-add');
+  await page.keyboard.type('Issue the door hardware schedule');
+  await page.click('#note-actions .ai-row >> nth=-1 >> .ai-notes-btn');
+  await main((_e, p) => { global.__pick = p; }, [proof]);
+  await page.click('#note-actions .ai-row >> nth=-1 >> .ai-attach');
+  await page.waitForSelector('#note-actions .ai-file', { timeout: 5000 }).catch(() => {});
+  ok((await page.textContent('#note-actions .ai-row >> nth=-1 >> .ai-files')).includes('Door hardware transmittal.pdf'), '📎 Attach… under the notes: kept by where it is');
+  await page.click('#note-actions .ai-fopen');
+  await wait(200);
+  ok((await main(() => global.__opened)).includes(proof), 'its name opens it');
+
   console.log('Save as a PDF, back up');
   await main((_e, p) => { global.__saveTo = p; }, path.join(docs, 'saved.pdf'));
   await page.click('#note-menu');
@@ -177,8 +192,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     }
     const names = doc.catalog.lookup(PDFName.of('Names'), PDFDict).lookup(PDFName.of('EmbeddedFiles'), PDFDict).lookup(PDFName.of('Names'), PDFArray);
     console.log('    links:', uris.join(' | '));
-    ok([xlsx, docx, moved].every((p) => uris.includes(p)) && uris.includes(path.dirname(xlsx)), 'in the PDF: each file’s name links to the file, and the line under it to its folder');
-    ok(clips.length === 3 && clips.includes('RFI log.xlsx') && names.size() === 6, 'and a copy of each file kept in the PDF (📎 opens it; the attachments list has them)');
+    ok([xlsx, docx, moved, proof].every((p) => uris.includes(p)) && uris.includes(path.dirname(xlsx)), 'in the PDF: each file’s name links to the file, and the line under it to its folder');
+    ok(clips.length === 4 && clips.includes('RFI log.xlsx') && clips.includes('Door hardware transmittal.pdf') && names.size() === 8, 'and a copy of each file kept in the PDF, the action item’s too (📎 opens it; the attachments list has them) — ' + clips.join(' | '));
     ok(!uris.some((u) => /notesmith\.attach/.test(u)), 'no placeholder links left');
   }
   console.log('The journal: links to files and folders, and sync');

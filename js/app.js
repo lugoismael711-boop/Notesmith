@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.34.0';
+export const VERSION = '1.35.0';
 
 // ---------- state ----------
 
@@ -273,6 +273,7 @@ function meetingOf(n) {
         due: tidy(a.due).slice(0, 80), status, done: status === 'closed',
         seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''), nextAct: String(a.nextAct || ''), nextDue: tidy(a.nextDue).slice(0, 80),
         nextOwner: String(a.nextOwner || ''),
+        files: (Array.isArray(a.files) ? a.files : []).filter((f) => f && f.media).map((f) => ({ id: String(f.id || uid('f')), media: String(f.media), name: String(f.name || 'File') })),
         ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}),
         // a follow-up of another item (a note on it that became an action item): numbered under it, 1.02.01
         ...(a.parent ? { parent: String(a.parent), pnum: String(a.pnum || ''), sub: Math.max(1, Math.floor(+a.sub || 0)) } : {}) };
@@ -368,7 +369,7 @@ function carryFrom(prev) {
   if (!prev) return [];
   const no = meetingNo(prev), acts = meetingOf(prev).actions, open = acts.filter((a) => a.text.trim() && a.status !== 'closed');
   const out = open.map((a) => ({
-    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', nextAct: '', nextDue: '', nextOwner: '', carried: true, from: a.carried ? a.from : no,
+    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', nextAct: '', nextDue: '', nextOwner: '', files: [], carried: true, from: a.carried ? a.from : no,
     ...(a.parent ? { parent: a.parent, pnum: a.pnum, sub: a.sub } : {}) }));
   // an item's next action becomes its next action item: 1.02's → 1.02.01 (and 1.02.01's → 1.02.02); its notes stay its record
   const used = {}, list = seriesMeetings(seriesKey(prev));
@@ -379,7 +380,7 @@ function carryFrom(prev) {
     const had = list.map((x) => meetingOf(x).actions.find((y) => y.id === id)).find(Boolean);
     const sub = had ? had.sub : Math.max(nextSub(pid, prev, id), (used[pid] || 0) + 1);
     used[pid] = Math.max(used[pid] || 0, sub);
-    out.push({ id, text: a.nextAct.trim(), owner: nextOwnerOf(a), created: dayOf(meetingDate(prev)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '', nextOwner: '',
+    out.push({ id, text: a.nextAct.trim(), owner: nextOwnerOf(a), created: dayOf(meetingDate(prev)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '', nextOwner: '', files: [],
       carried: true, from: no, parent: pid, pnum: a.parent ? a.pnum : itemNum(a, no), sub });
   }
   return out;
@@ -424,7 +425,7 @@ function itemHistory(id, n) {
   for (const x of list) {
     if (x === n) break;
     const a = meetingOf(x).actions.find((y) => y.id === id);
-    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), next: a.nextAct.trim(), nextDue: a.nextDue, nextBy: a.nextOwner.trim() ? nextOwnerOf(a) : '', raised: !a.carried });
+    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), next: a.nextAct.trim(), nextDue: a.nextDue, nextBy: a.nextOwner.trim() ? nextOwnerOf(a) : '', files: a.files.map((f) => f.name), raised: !a.carried });
   }
   return out;
 }
@@ -441,19 +442,34 @@ function seriesLabel(n) {
 }
 
 /** The action items, as tables: those carried over from earlier meetings (reviewed first), then the new ones. `td`: inline style, for email. */
-function actionTables(n, td = '') {
+function actionTables(n, td = '', att = null) {
   if (!isMeeting(n)) return '';
   const m = meetingOf(n), no = meetingNo(n), st = td ? ` style="${td}"` : '';
   const sec = actionSections(m.actions), old = sec.old.filter((a) => a.text.trim()), now_ = sec.fresh.filter((a) => a.text.trim());
   const h = (t) => td ? `<p style="margin:14px 0 4px"><b>${t}</b></p>` : `<h2>${t}</h2>`;
   const cls = td ? ' style="border-collapse:collapse;font-size:10pt"' : ' class="ai"';
+  const clip = (f) => {
+    const p = att && att.paths.get(f.media);
+    if (!p) return `📎 ${esc(f.name)}`;
+    const i = att.files.push(p) - 1;
+    return `${att.embed ? `<a class="clip" href="https://notesmith.attach/${i}" title="Open the copy kept in this PDF">📎</a>` : '📎'} <a href="${esc(fileURL(p))}">${esc(f.name)}</a>`;
+  };
+  const filesOf = (a) => a.files.length ? `<div class="afiles"${td ? ' style="margin-top:4px"' : ''}><i>Attached:</i><br>${a.files.map(clip).join('<br>')}</div>` : '';
+  const hasNotes = (a) => a.note.trim() || a.nextAct.trim() || a.files.length;
   const row = (a, notes) => `<tr${isKid(a, m.actions) ? ' class="sub"' : ''}><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
-    (notes ? `<td${st}>${[[a.note.trim() ? esc(a.note.trim()).replace(/\n/g, '<br>') : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}` : ''].filter(Boolean).join('<br>'), esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
+    (notes ? `<td${st}>${[[a.note.trim() ? esc(a.note.trim()).replace(/\n/g, '<br>') : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}` : ''].filter(Boolean).join('<br>') + filesOf(a), esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
   const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Responsible party</th><th${st}>Created</th><th${st}>Target</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
   return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
-    (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(now_.some((a) => a.note.trim() || a.nextAct.trim()))}${now_.map((a) => row(a, now_.some((x) => x.note.trim() || x.nextAct.trim()))).join('')}</table>` : '');
+    (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(now_.some(hasNotes))}${now_.map((a) => row(a, now_.some(hasNotes))).join('')}</table>` : '');
 }
-const actionsHTML = (n) => actionTables(n);
+const actionsHTML = (n, att) => actionTables(n, '', att);
+/** Where the files attached to a meeting's action items are, in the program: media id → path. */
+async function actionFilePaths(n) {
+  const out = new Map();
+  if (!F.IN_PROGRAM || !isMeeting(n)) return out;
+  for (const a of meetingOf(n).actions) for (const f of a.files) { const r = await media.load(f.media); if (r && r.path) out.set(f.media, r.path); }
+  return out;
+}
 const personLabel = (a) => (a.company ? `${a.name} (${a.company})` : a.name);
 const personKey = (a) => `${a.name}|${a.company}`.toLowerCase();
 /** Everyone who was at a meeting, the most recent meetings first, but those in `except`. */
@@ -1456,7 +1472,7 @@ function renderMeeting() {
 const actionsBox = document.getElementById('note-actions');
 function noteActions() {
   const m = cur.meeting;
-  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created || typeof a.nextAct !== 'string' || typeof a.nextDue !== 'string' || typeof a.nextOwner !== 'string')) cur.meeting = meetingOf(cur);
+  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created || typeof a.nextAct !== 'string' || typeof a.nextDue !== 'string' || typeof a.nextOwner !== 'string' || !Array.isArray(a.files))) cur.meeting = meetingOf(cur);
   return cur.meeting.actions;
 }
 /** The action items with their notes dropped down. */
@@ -1586,6 +1602,7 @@ function drawActions() {
     const lastNote = a.note.trim() || ([...h].reverse().find((e) => e.note) || {}).note || '';
     const peek = [a.status !== 'open' ? STATUSES[a.status] : '', lastNote.split('\n')[0], a.nextAct.trim() ? 'Next: ' + a.nextAct.trim().split('\n')[0] : ''].filter(Boolean).join(' · ');
     const count = h.filter((e) => e.note).length + (a.note.trim() ? 1 : 0);
+    const clips = a.files.length + h.reduce((k, e) => k + e.files.length, 0);
     // the next action becomes the item's next action item (1.02.01) at the next meeting, or now
     const pid = a.parent || a.id, pnum = a.parent ? a.pnum : num;
     const spun = a.nextAct.trim() && acts.find((x) => x.parent === pid && !x.carried && tidy(x.text) === tidy(a.nextAct));
@@ -1600,14 +1617,16 @@ function drawActions() {
       <button type="button" class="ai-del" aria-label="${a.carried ? 'Take' : 'Delete'} action item ${esc(num)}${a.carried ? ' off this meeting' : ''}">×</button>
       <div class="ai-sub ${down ? 'open' : ''}">
         <button type="button" class="ai-notes-btn" aria-expanded="${down}" aria-label="Notes on ${esc(num)}">
-          <span class="ai-nb-arrow">${down ? '▾' : '▸'}</span>Notes${count ? ` (${count})` : ''}${!down && peek ? `<span class="ai-peek">${esc(peek)}</span>` : ''}</button>
+          <span class="ai-nb-arrow">${down ? '▾' : '▸'}</span>Notes${count ? ` (${count})` : ''}${clips ? `<span class="ai-clips" title="${clips} attached">📎${clips > 1 ? clips : ''}</span>` : ''}${!down && peek ? `<span class="ai-peek">${esc(peek)}</span>` : ''}</button>
         ${down ? `<div class="ai-notes">
-          ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}${nextWhoWhen(e.nextBy, e.nextDue)}</span>` : ''}</li>`).join('')}</ol>` : ''}
+          ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}${nextWhoWhen(e.nextBy, e.nextDue)}</span>` : ''}${e.files.length ? `<span class="ai-hnext">📎 ${e.files.map(esc).join(', ')}</span>` : ''}</li>`).join('')}</ol>` : ''}
           <div class="ai-form">
             <label class="ai-fl" for="ais-${esc(a.id)}">Status</label>
             <div><select class="ai-status" id="ais-${esc(a.id)}" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
             <label class="ai-fl" for="ain-${esc(a.id)}">Notes</label>
             <textarea class="ai-note" id="ain-${esc(a.id)}" rows="2" placeholder="${h.length ? 'Discussion and status at this meeting' : 'Discussion, status, details'}" inputmode="${im}" aria-label="Notes on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
+            <span class="ai-fl">Attachments</span>
+            <div class="ai-files">${a.files.map((f) => `<span class="ai-file" data-f="${esc(f.id)}"><span class="fl-badge" aria-hidden="true">${esc(F.badge(f.name))}</span><button type="button" class="ai-fopen" title="${F.IN_PROGRAM ? `Open in ${esc(F.appFor(f.name))}` : 'Open it'}">${esc(f.name)}</button><button type="button" class="ai-fdel" aria-label="Take ${esc(f.name)} off">×</button></span>`).join('')}<button type="button" class="ai-attach">📎 Attach…</button><span class="ai-fhint">${a.files.length ? '' : 'or drop files here: what was provided (they go in the PDF)'}</span></div>
             ${a.status !== 'closed' || spun ? `<label class="ai-fl" for="aix-${esc(a.id)}">Next action</label>
             <div class="ai-nextbox">
               ${spun ? `<div class="ai-spun">↳ Now action item <b>${esc(itemNum(spun, no))}</b>: ${esc(spun.text)}<span>Created ${esc(fmtDue(spun.created))}${spun.due ? ` · target ${esc(fmtDue(spun.due))}` : ''}</span></div>` : `<textarea class="ai-next" id="aix-${esc(a.id)}" rows="1" placeholder="What happens next (becomes action item ${esc(nextNo)} at the next meeting)" inputmode="${im}" aria-label="Next action for ${esc(num)}">${esc(a.nextAct)}</textarea>
@@ -1653,7 +1672,7 @@ function addAction(afterId) {
   const acts = noteActions();
   if (!aiSideOn()) setAiOpen(cur, true);
   const after = afterId ? acts.find((x) => x.id === afterId) : null, kid = after && isKid(after, acts);
-  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '', nextDue: '', nextOwner: '',
+  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '', nextDue: '', nextOwner: '', files: [],
     seq: kid ? 0 : Math.max(0, ...acts.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1, note: '',
     ...(kid ? { parent: after.parent, pnum: after.pnum, sub: nextSub(after.parent, cur) } : {}) };
   const i = after && (kid || !after.carried) ? acts.indexOf(after) : -1;
@@ -1710,7 +1729,7 @@ function spinOff(a) {
   if (!note) return;
   pushUndo();
   const acts = noteActions(), pid = a.parent || a.id;
-  const k = { id: uid('a'), text: note, owner: nextOwnerOf(a), created: dayOf(meetingDate(cur)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '', nextOwner: '',
+  const k = { id: uid('a'), text: note, owner: nextOwnerOf(a), created: dayOf(meetingDate(cur)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '', nextOwner: '', files: [],
     parent: pid, pnum: a.parent ? a.pnum : itemNum(a, meetingNo(cur)), sub: nextSub(pid, cur) };
   const sibs = acts.filter((x) => x.id === pid || x.parent === pid);
   acts.splice(sibs.length ? acts.indexOf(sibs[sibs.length - 1]) + 1 : acts.length, 0, k);
@@ -1845,6 +1864,28 @@ function setTarget(a, v) {
   $('.ai-dpick', row).value = isISODay(a.due) ? a.due : '';
   row.classList.toggle('overdue', isOverdue(a));
 }
+/** Attach files to an action item (what was provided): linked where they are in the program, kept otherwise. */
+async function attachToAction(a, items) {
+  if (!a || !items || !items.length) return;
+  const n = cur, add = [];
+  for (const it of items) {
+    if (it.folder) { toast('A folder can’t be attached: attach the files in it.'); continue; }
+    try {
+      const h = it.handle ? await it.handle : null;
+      if (h && h.kind === 'directory') continue;
+      const rec = await F.newRecord(it.path ? { path: it.path } : h ? { handle: h } : { file: it.file });
+      add.push({ id: uid('f'), media: rec.id, name: rec.name });
+    } catch (e) { toast(`${(it.file && it.file.name) || 'A file'}: ${(e && e.message) || e}`); }
+  }
+  if (!add.length || cur !== n) return;
+  askPersist();
+  pushUndo();
+  a.files.push(...add);
+  aiNotesOpen.add(cur.id + ':' + a.id);
+  save();
+  renderActions();
+  toast(add.length > 1 ? `${add.length} files attached to ${itemNum(a, meetingNo(cur))}` : `Attached to ${itemNum(a, meetingNo(cur))}`);
+}
 /** The notes are a bulleted list: an empty box starts with a bullet, and “- ” or “* ” at the start of a line makes one. */
 const BULLET = L.listItem(0, 'bullet', 1, '');
 function autoBullet(ta) {
@@ -1926,6 +1967,17 @@ actionsEl.addEventListener('click', async (e) => {
     renderActions();
     renderList();
     toast(a.carried ? 'Taken off this meeting (it stays in the earlier minutes)' : 'Action item deleted', 'Undo', undo);
+  } else if (e.target.closest('.ai-attach')) {
+    attachToAction(a, await F.pickFiles());
+  } else if (e.target.closest('.ai-fopen') || e.target.closest('.ai-fdel')) {
+    const f = a.files.find((x) => x.id === e.target.closest('.ai-file').dataset.f);
+    if (!f) return;
+    if (e.target.closest('.ai-fopen')) return openFile(f);
+    pushUndo();
+    a.files = a.files.filter((x) => x !== f);
+    save();
+    renderActions();
+    toast(`${f.name} taken off`, 'Undo', undo);
   } else if (e.target.closest('.ai-pick') || e.target.closest('.ai-npick')) {
     const f = e.target.closest('.ai-npick') ? 'nextOwner' : 'owner';
     if (rpPop && rpPop.dataset.ai === a.id && rpPop.dataset.f === f) closeParties(); else openParties(a, f);
@@ -4627,6 +4679,7 @@ function endDrop() {
   showDrop(null);
   dropStops = new Map();
   document.body.classList.remove('dragging-files');
+  for (const x of $$('.ai-notes.drop-here')) x.classList.remove('drop-here');
 }
 document.addEventListener('dragenter', (e) => {
   if (!draggingFiles(e) || innerDrag) return;
@@ -4637,6 +4690,16 @@ document.addEventListener('dragenter', (e) => {
 document.addEventListener('dragover', (e) => {
   if (!draggingFiles(e)) return;
   e.preventDefault();                  // a file dropped anywhere in Notesmith must never open in its place
+  const onItem = !innerDrag && cur && !cur.agendaOf && e.target.closest && e.target.closest('.ai-row .ai-notes');
+  for (const x of $$('.ai-notes.drop-here')) if (x !== onItem) x.classList.remove('drop-here');
+  if (onItem) {
+    onItem.classList.add('drop-here');
+    e.dataTransfer.dropEffect = 'copy';
+    showDrop(null);
+    clearTimeout(dropT);
+    dropT = setTimeout(endDrop, 1500);
+    return;
+  }
   const ok = !innerDrag && dropOK(e);
   e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
   showDrop(ok && !J.isOutline(cur) ? dropTarget(e) : null);
@@ -4652,6 +4715,12 @@ document.addEventListener('dragleave', (e) => {
 document.addEventListener('drop', (e) => {
   if (!draggingFiles(e)) return;
   e.preventDefault();
+  const onItem = !innerDrag && cur && !cur.agendaOf && e.target.closest && e.target.closest('.ai-row .ai-notes');
+  if (onItem) {                        // on an action item's notes: attached to it
+    endDrop();
+    attachToAction(actionOf(onItem), F.droppedItems(e.dataTransfer));
+    return;
+  }
   const t = dropAt, ok = dropOK(e);
   endDrop();
   if (innerDrag) return;               // a picture on the page, dragged: it stays where it was
@@ -5072,7 +5141,7 @@ function fileURL(p) {
 async function noteHTML(n, print = false, embed = false) {
   const files = [];
   const parts = [], empty = emptySections(n.blocks), photos = [], agenda = typeOf(n).id === 'agenda';
-  const anchor = J.isOutline(n) ? null : actionsAnchor(n), acts = actionsHTML(n);
+  const anchor = J.isOutline(n) ? null : actionsAnchor(n), acts = actionsHTML(n, { paths: await actionFilePaths(n), files, embed });
   let item = 0;
   for (const b of n.blocks) {
     if (b.type === 'text') {
@@ -5108,7 +5177,7 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}.ai .hist{margin-top:4px;font-size:13px;opacity:.65}.ai tr.sub td:nth-child(2){padding-left:22px}h3{font-size:15px;margin:12px 0 2px}h2{font-size:20px;margin:28px 0 4px}
 .m{border-collapse:collapse;margin:0 0 24px;font-size:16px}.m th{text-align:left;vertical-align:top;padding:4px 18px 4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;white-space:nowrap}.m td{padding:4px 0}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
-.ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px;line-height:1.4}.att a{color:#1a56db}.att .clip{text-decoration:none}.att .where{font-size:12px;color:#6b6b70;padding-left:1.6em}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
+.ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px;line-height:1.4}.att a{color:#1a56db}.att .clip{text-decoration:none}.att .where{font-size:12px;color:#6b6b70;padding-left:1.6em}.afiles{margin-top:4px}.afiles a{color:#1a56db}.afiles .clip{text-decoration:none}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
 ${print ? 'html,body{background:#fff;background-image:none;color:#1c1c1e}body{padding:0!important;max-width:none;font-size:15px;line-height:1.55}h1{font-size:26px}h2{font-size:17px;margin-top:20px}.ai,.m,.att,.pl{font-size:14px}tr{break-inside:avoid}h2{break-after:avoid}' : ''}
 ${J.isOutline(n) ? J.JOURNAL_CSS : ''}</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
@@ -5134,6 +5203,7 @@ async function savePDF(n) {
 async function linkedPaths(n) {
   const out = [];
   for (const b of n.blocks) if (b.type === 'file') { const r = await media.load(b.media); if (r && r.path) out.push(r.path); }
+  for (const p of (await actionFilePaths(n)).values()) if (!out.includes(p)) out.push(p);
   return out;
 }
 /** A new email: the minutes (or agenda) as a PDF, every file on its page attached, a short note, and your signature. */
@@ -5436,7 +5506,10 @@ function finishStart() {
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (cur) renderBlocks(); });
   // photos no note refers to any more (kept 3 days so Undo can bring them back)
   const refs = new Set();
-  for (const n of all) for (const b of n.blocks) { if (b.media) refs.add(b.media); if (b.orig) refs.add(b.orig); }
+  for (const n of all) {
+    for (const b of n.blocks) { if (b.media) refs.add(b.media); if (b.orig) refs.add(b.orig); }
+    for (const a of (n.meeting && Array.isArray(n.meeting.actions) ? n.meeting.actions : [])) for (const f of (Array.isArray(a.files) ? a.files : [])) if (f && f.media) refs.add(f.media);   // files attached to action items
+  }
   setTimeout(() => cleanMedia(refs), 4000);
 
   if (F.IN_PROGRAM) {
