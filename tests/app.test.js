@@ -648,11 +648,116 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#note-menu');
   await page.click('.menu [data-v="html"]');
   const ex3 = fs.readFileSync(await (await dl3).path(), 'utf8');
-  ok(ex3.includes('Action items') && ex3.includes('Send revised schedule') && ex3.includes('Jane Doe') && ex3.includes('Done'), 'the export has the action items table');
+  ok(ex3.includes('Action items') && ex3.includes('Send revised schedule') && ex3.includes('Jane Doe') && ex3.includes('Closed'), 'the export has the action items table');
   if (OUT) await page.screenshot({ path: OUT + '/actions.png' });
   await page.click('#note-list .note-item:has-text("Stand-up")');
   await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.type === 'standup');
   ok(!(await page.isVisible('#note-actions')), 'other types have no action items table');
+
+  console.log('Meeting series: action items carried to the next meeting');
+  const cur_ = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__notesmith.current)));
+  const curWhen = async (fn) => { const t = Date.now(); let c; do { c = await cur_(); if (c && fn(c)) return c; await page.waitForTimeout(50); } while (Date.now() - t < 3000); return c; };
+  await page.click('#new-note');
+  await page.click('.menu [data-v="t:meeting"]');
+  await page.waitForSelector('.info-dlg');
+  await page.fill('#info-project', 'Harbor Point');
+  await page.fill('#info-series', 'OAC Meeting');
+  ok((await page.inputValue('#info-title')) === 'OAC Meeting #1' && (await page.inputValue('#info-number')) === '1', 'a series: the first meeting is #1, and titled for it');
+  await page.fill('input[name="attname"]', 'Pat Kim');
+  await page.fill('input[name="attco"]', 'Owner');
+  await page.click('.att-add-btn');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.info-dlg', { state: 'detached' });
+  ok((await page.textContent('#note-meeting')).includes('OAC Meeting #1'), 'the page says which meeting of the series it is');
+  for (const t of ['Submit shop drawings', 'Confirm crane date', 'Pour slab']) {
+    await page.click('#note-actions .ai-add');
+    await page.keyboard.type(t);
+  }
+  await page.click('.ai-row >> nth=2 >> .ai-check');
+  let s1 = await curWhen((c) => c.meeting.actions.length === 3 && c.meeting.actions[2].status === 'closed');
+  ok((await page.$$eval('.ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.02,1.03', 'action items are numbered by meeting: 1.01, 1.02…');
+  ok(s1.meeting.actions[2].done, 'checked off: closed');
+
+  // ⋯ › Next meeting in this series
+  await page.click('#note-menu');
+  await page.click('.menu [data-v="next-meeting"]');
+  let s2 = await curWhen((c) => c.id !== s1.id && c.type === 'agenda');
+  ok(s2.title === 'OAC Meeting #2' && s2.meeting.number === 2 && s2.project === 'Harbor Point' && s2.meeting.series === 'OAC Meeting', 'Next meeting in this series: an agenda for #2');
+  ok(s2.meeting.attendees.length === 1 && s2.meeting.attendees[0].name === 'Pat Kim', '…with the same people');
+  ok(s2.meeting.actions.length === 2 && s2.meeting.actions.every((a) => a.carried && a.from === 1) && s2.meeting.actions[0].id === s1.meeting.actions[0].id,
+    'the open items are carried over (not the closed one), keeping who they are');
+  ok(await page.isVisible('.ai-review') && (await page.textContent('.ai-review')).includes('Review first') && await page.locator('.ai-review .ai-row').count() === 2,
+    'they are at the top, to review first');
+  ok((await page.$$eval('.ai-review .ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.02', 'they keep their numbers');
+  ok((await page.textContent('.ai-review .ai-hist')).includes('Raised at #1'), 'each shows where it came from');
+  await page.selectOption('.ai-review .ai-row >> nth=0 >> .ai-status', 'hold');
+  await page.fill('.ai-review .ai-row >> nth=0 >> .ai-note', 'Waiting on architect');
+  await page.click('.ai-review .ai-row >> nth=1 >> .ai-check');
+  await page.click('#note-actions .ai-add');
+  await page.keyboard.type('Order rebar');
+  s2 = await curWhen((c) => c.meeting.actions.length === 3 && c.meeting.actions[0].note === 'Waiting on architect' && c.meeting.actions[1].status === 'closed');
+  ok(s2.meeting.actions[0].status === 'hold', 'an item can be put on hold, with an update for this meeting');
+  ok((await page.$$eval('.ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.02,2.01', 'new items at #2 are 2.01…');
+  ok(s1.meeting.actions[0].status === 'open', '(the earlier minutes stay as they were)');
+  if (OUT) await page.screenshot({ path: OUT + '/series.png' });
+
+  // the next one, from ＋ New: picking the series carries the open items too
+  await page.click('#new-note');
+  await page.click('.menu [data-v="t:meeting"]');
+  await page.waitForSelector('.info-dlg');
+  await page.fill('#info-project', 'Harbor Point');
+  await page.waitForSelector('.series-chips [data-series="OAC Meeting"]');
+  await page.click('.series-chips [data-series="OAC Meeting"]');
+  ok((await page.inputValue('#info-title')) === 'OAC Meeting #3' && (await page.inputValue('#info-number')) === '3', '＋ New in a series: the next number');
+  ok((await page.textContent('.ser-hint')).includes('2 open action items will be carried over'), 'it says what will be carried over');
+  await page.click('.dlg button[value="ok"]');
+  await page.waitForSelector('.info-dlg', { state: 'detached' });
+  let s3 = await curWhen((c) => c.title === 'OAC Meeting #3');
+  ok(s3.meeting.actions.map((a) => a.text).join() === 'Submit shop drawings,Order rebar' && s3.meeting.actions[1].from === 2,
+    'open and on-hold items carry on; closed ones stop');
+  ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('#2: On hold, Waiting on architect'), 'the history of each item, meeting by meeting');
+
+  // take one off, and it isn't offered again; reopen one in the minutes before, and it is
+  await page.click('.ai-review .ai-row >> nth=1 >> .ai-del');
+  s3 = await curWhen((c) => c.meeting.actions.length === 1);
+  ok(!(await page.isVisible('.ai-bring')), 'an item taken off the meeting isn’t offered back');
+  await page.click('#note-list .note-item:has-text("OAC Meeting #2")');
+  await curWhen((c) => c.title === 'OAC Meeting #2');
+  await page.click('.ai-review .ai-row >> nth=1 >> .ai-check');
+  await curWhen((c) => c.meeting.actions[1].status === 'open');
+  await page.click('#note-list .note-item:has-text("OAC Meeting #3")');
+  await curWhen((c) => c.title === 'OAC Meeting #3');
+  ok((await page.textContent('.ai-bring')).includes('Bring in 1 open item'), 'items reopened in the meeting before can be brought in');
+  await page.click('.ai-bring');
+  s3 = await curWhen((c) => c.meeting.actions.length === 2);
+  ok(s3.meeting.actions[1].text === 'Confirm crane date', 'brought in');
+
+  // attendance in the minutes
+  await page.click('#note-meeting [data-att="0"]');
+  s3 = await curWhen((c) => c.meeting.attendees[0].at === 'present');
+  await page.click('#note-meeting [data-att="0"]');
+  s3 = await curWhen((c) => c.meeting.attendees[0].at === 'absent');
+  ok(!(await page.isVisible('.info-dlg')), 'tap a name in the minutes: present, absent… (without opening the details)');
+
+  // the series log
+  await page.click('#note-actions .ai-log');
+  await page.waitForSelector('.series-dlg');
+  ok(await page.locator('.sl-meetings li').count() === 3 && (await page.textContent('.series-dlg')).includes('Open action items (3)'), 'the series log: its meetings and open items');
+  await page.click('.sl-meetings li >> nth=0 >> button');
+  await curWhen((c) => c.title === 'OAC Meeting #1');
+  ok(true, 'and opens any of them');
+  await page.click('#note-list .note-item:has-text("OAC Meeting #3")');
+  await curWhen((c) => c.title === 'OAC Meeting #3');
+
+  // exported and copied
+  const dlSer = page.waitForEvent('download');
+  await page.click('#note-menu');
+  await page.click('.menu [data-v="html"]');
+  const exSer = fs.readFileSync(await (await dlSer).path(), 'utf8');
+  ok(exSer.includes('Open items from earlier meetings') && exSer.includes('1.01') && exSer.includes('Waiting on architect') && exSer.includes('Absent') && exSer.includes('OAC Meeting #3'),
+    'the export has the series, attendance, and the items carried over with their history');
+  const txt = await page.evaluate((id) => window.__notesmith.text ? window.__notesmith.text(id) : '', s3.id);
+  if (txt) ok(txt.includes('Open items from earlier meetings:') && txt.includes('1.01. Submit shop drawings'), 'and the copy as text');
 
   console.log('Clue tracker');
   await page.click('#new-note');

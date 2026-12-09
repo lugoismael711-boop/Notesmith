@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.24.0';
+export const VERSION = '1.25.0';
 
 // ---------- state ----------
 
@@ -238,32 +238,137 @@ function forgetProject(p) { setSavedProjects(savedProjects().filter((x) => x !==
 
 // ---------- meeting minutes: attendees and details ----------
 
-const emptyMeeting = () => ({ location: '', purpose: '', when: '', next: '', attendees: [], actions: [] });
+const emptyMeeting = () => ({ series: '', number: 0, location: '', purpose: '', when: '', next: '', attendees: [], actions: [] });
+/** An action item's status, as Procore has it: open, on hold, or closed (closed ones aren't carried to the next meeting). */
+const STATUSES = { open: 'Open', hold: 'On hold', closed: 'Closed' };
+/** Who came, in the minutes: marked present, absent or on the phone/Teams (or not marked yet). */
+const ATTEND = { present: 'Present', absent: 'Absent', remote: 'Remote' };
+const ATTEND_NEXT = { '': 'present', present: 'absent', absent: 'remote', remote: '' };
+const tidy = (v) => String(v || '').replace(/\s+/g, ' ').trim();
 /** Meeting minutes and agendas both have a meeting's details: who, why, where and when, and action items. */
 const isMeeting = (n) => { const t = typeOf(n).id; return t === 'meeting' || t === 'agenda'; };
 /** A note's meeting details, tidied: { location, purpose, when, next, attendees: [{ name, company }] }. */
 function meetingOf(n) {
   const m = (n && n.meeting) || {};
-  return {
+  const out = {
+    // a series of meetings (OAC Meeting, Weekly coordination…) of a project, numbered 1, 2, 3…
+    series: tidy(m.series), number: Math.max(0, Math.floor(+m.number || 0)),
     location: String(m.location || ''), purpose: String(m.purpose || ''), when: String(m.when || ''), next: String(m.next || ''),
     attendees: (Array.isArray(m.attendees) ? m.attendees : []).filter((a) => a && a.name)
-      .map((a) => ({ name: String(a.name), company: String(a.company || '') })),
-    // action items: { id, text, owner, due: 'YYYY-MM-DD' or '', done }
-    actions: (Array.isArray(m.actions) ? m.actions : []).filter((a) => a && typeof a === 'object')
-      .map((a) => ({ id: String(a.id || uid('a')), text: String(a.text || ''), owner: String(a.owner || ''),
-        due: /^\d{4}-\d{2}-\d{2}$/.test(a.due || '') ? a.due : '', done: !!a.done })),
+      .map((a) => ({ name: String(a.name), company: String(a.company || ''), ...(ATTEND[a.at] ? { at: a.at } : {}) })),
+    // action items: { id, text, owner, due: 'YYYY-MM-DD' or '', status, done (closed), seq (its number), note (this meeting's update),
+    // carried: from an earlier meeting of the series (with from: the number of the meeting it was raised in) }
+    // An item keeps its id from meeting to meeting, so its history can be followed through the series.
+    actions: (Array.isArray(m.actions) ? m.actions : []).filter((a) => a && typeof a === 'object').map((a) => {
+      const status = STATUSES[a.status] ? a.status : a.done ? 'closed' : 'open';
+      return { id: String(a.id || uid('a')), text: String(a.text || ''), owner: String(a.owner || ''),
+        due: /^\d{4}-\d{2}-\d{2}$/.test(a.due || '') ? a.due : '', status, done: status === 'closed',
+        seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''),
+        ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}) };
+    }),
+    // carried items taken off this meeting: not offered again
+    dropped: (Array.isArray(m.dropped) ? m.dropped : []).map(String),
   };
+  // the items raised at this meeting are numbered in order (1, 2, 3; shown as 14.01, 14.02 with the meeting's number)
+  let k = Math.max(0, ...out.actions.filter((a) => !a.carried).map((a) => a.seq));
+  for (const a of out.actions) if (!a.carried && !a.seq) a.seq = ++k;
+  return out;
 }
+const pad2 = (k) => String(k).padStart(2, '0');
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const isOverdue = (a) => !a.done && !!a.due && a.due < todayISO();
 const fmtDue = (d) => (d ? new Date(d + 'T12:00').toLocaleDateString([], { dateStyle: 'medium' }) : '');
 const openActions = (n) => (isMeeting(n) ? meetingOf(n).actions.filter((a) => !a.done && a.text.trim()).length : 0);
-function actionsHTML(n) {
-  const acts = isMeeting(n) ? meetingOf(n).actions.filter((a) => a.text.trim()) : [];
-  if (!acts.length) return '';
-  return `<h2>Action items</h2><table class="ai"><tr><th>#</th><th>Action item</th><th>Owner</th><th>Due</th><th>Status</th></tr>` +
-    acts.map((a, i) => `<tr><td>${i + 1}</td><td>${esc(a.text)}</td><td>${esc(a.owner)}</td><td>${esc(fmtDue(a.due))}</td><td>${a.done ? 'Done' : 'Open'}</td></tr>`).join('') + '</table>';
+
+// ---------- a series of meetings ----------
+// Meetings of a project with the same series name (or of a project, when no series is named) are a series:
+// numbered, and each meeting starts by going over the open action items of the ones before it.
+
+/** The series a meeting is in ('' when neither its project nor a series is named). */
+function seriesKey(n) {
+  if (!n || !isMeeting(n)) return '';
+  const p = rosterKey(n.project), s = rosterKey(meetingOf(n).series);
+  return p || s ? p + '|' + s : '';
 }
+const meetingDate = (n) => meetingOf(n).when || n.created || '';
+/** The meetings of a series, the first one first. */
+function seriesMeetings(key) {
+  if (!key) return [];
+  return all.filter((n) => isMeeting(n) && seriesKey(n) === key).sort((a, b) => {
+    const x = meetingOf(a).number, y = meetingOf(b).number;
+    if (x && y && x !== y) return x - y;
+    return meetingDate(a) < meetingDate(b) ? -1 : meetingDate(a) > meetingDate(b) ? 1 : 0;
+  });
+}
+/** A meeting's number: the one it was given, or its place in the series. */
+function meetingNo(n, list = seriesMeetings(seriesKey(n))) {
+  const m = meetingOf(n);
+  if (m.number) return m.number;
+  const i = list.indexOf(n);
+  return i < 0 ? 0 : i + 1;
+}
+/** The number the next meeting of a series gets. */
+const nextNumber = (key, exceptId) => { const list = seriesMeetings(key).filter((n) => n.id !== exceptId); return list.length ? Math.max(...list.map((n) => meetingNo(n, list))) + 1 : 1; };
+/** The meeting before this one in its series (for a meeting not saved yet: the last one), or null. */
+function prevMeeting(n, key = seriesKey(n)) {
+  const list = seriesMeetings(key), i = list.indexOf(n);
+  return i > 0 ? list[i - 1] : i < 0 && list.length ? list[list.length - 1] : null;
+}
+/** An action item's number: the meeting it was raised in, and its place there (14.02). */
+function itemNum(a, no) {
+  const f = a.carried ? a.from : no;
+  return f ? `${f}.${pad2(a.seq)}` : String(a.seq || '');
+}
+/** The items of a meeting still to be dealt with, ready to carry over to the next: not closed, with their number and history. */
+function carryFrom(prev) {
+  if (!prev) return [];
+  const no = meetingNo(prev);
+  return meetingOf(prev).actions.filter((a) => a.text.trim() && a.status !== 'closed').map((a) => ({
+    id: a.id, text: a.text, owner: a.owner, due: a.due, status: a.status, done: false, seq: a.seq, note: '', carried: true, from: a.carried ? a.from : no }));
+}
+/** The open items of the meeting before that this one hasn't brought in (nor taken off). */
+function missingCarry(n) {
+  const prev = prevMeeting(n);
+  if (!prev) return [];
+  const m = meetingOf(n), have = new Set([...m.actions.map((a) => a.id), ...m.dropped]);
+  return carryFrom(prev).filter((a) => !have.has(a.id));
+}
+/** What happened to an item at the meetings of the series before this one: [{ no, date, status, note, raised }]. */
+function itemHistory(id, n) {
+  const list = seriesMeetings(seriesKey(n)), out = [];
+  for (const x of list) {
+    if (x === n) break;
+    const a = meetingOf(x).actions.find((y) => y.id === id);
+    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), raised: !a.carried });
+  }
+  return out;
+}
+const shortDate = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
+/** An item's history, in a line: "Raised at #12 (Nov 18) · #13: waiting on the architect". */
+function historyText(h) {
+  return h.map((e) => e.raised ? `Raised at #${e.no}${e.date ? ` (${shortDate(e.date)})` : ''}${e.note ? ': ' + e.note : ''}`
+    : e.note || e.status === 'hold' ? `#${e.no}: ${[e.status === 'hold' ? 'On hold' : '', e.note].filter(Boolean).join(', ')}` : '').filter(Boolean).join(' · ');
+}
+/** The series' title for a meeting: "OAC Meeting #14". */
+function seriesLabel(n) {
+  const m = meetingOf(n), no = meetingNo(n);
+  return m.series ? `${m.series}${no ? ' #' + no : ''}` : no && seriesKey(n) ? `Meeting #${no}` : '';
+}
+
+/** The action items, as tables: those carried over from earlier meetings (reviewed first), then the new ones. `td`: inline style, for email. */
+function actionTables(n, td = '') {
+  if (!isMeeting(n)) return '';
+  const m = meetingOf(n), no = meetingNo(n), st = td ? ` style="${td}"` : '';
+  const old = m.actions.filter((a) => a.carried && a.text.trim()), now_ = m.actions.filter((a) => !a.carried && a.text.trim());
+  const h = (t) => td ? `<p style="margin:14px 0 4px"><b>${t}</b></p>` : `<h2>${t}</h2>`;
+  const cls = td ? ' style="border-collapse:collapse;font-size:10pt"' : ' class="ai"';
+  const row = (a, notes) => `<tr><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
+    (notes ? `<td${st}>${[a.note.trim() ? esc(a.note) : '', esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
+  const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Owner</th><th${st}>Due</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
+  return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
+    (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(false)}${now_.map((a) => row(a, false)).join('')}</table>` : '');
+}
+const actionsHTML = (n) => actionTables(n);
 const personLabel = (a) => (a.company ? `${a.name} (${a.company})` : a.name);
 const personKey = (a) => `${a.name}|${a.company}`.toLowerCase();
 /** Everyone who was at a meeting, the most recent meetings first, but those in `except`. */
@@ -281,21 +386,24 @@ function lastMeeting(project, exceptId) {
   return (project && ms.find((n) => (n.project || '').toLowerCase() === project.toLowerCase())) || ms[0] || null;
 }
 /** The next meeting the project's last meeting set, if it's still to come: when its agenda's meeting is, to start with. */
-function nextMeetingOf(project, exceptId) {
+function nextMeetingOf(project, exceptId, series = '') {
   const p = String(project || '').toLowerCase();
-  if (!p) return '';
+  if (!p && !series) return '';
+  const sk = series ? rosterKey(project) + '|' + rosterKey(series) : '';
   const n = [...all].sort((a, b) => (b.created > a.created ? 1 : -1))
-    .find((x) => x.id !== exceptId && isMeeting(x) && (x.project || '').toLowerCase() === p && meetingOf(x).next);
+    .find((x) => x.id !== exceptId && isMeeting(x) && (sk ? seriesKey(x) === sk : (x.project || '').toLowerCase() === p) && meetingOf(x).next);
   const nx = n ? meetingOf(n).next : '';
   return nx && Date.parse(nx) > Date.now() ? nx : '';
 }
 function meetingHTML(n) {
   if (!isMeeting(n)) return '';
   const m = meetingOf(n), rows = [];
+  const sl = seriesLabel(n);
+  if (sl) rows.push(['Meeting', esc(sl)]);
   if (m.when) rows.push(['When', esc(fmtCreated(m.when))]);
   if (m.purpose) rows.push(['Purpose', esc(m.purpose)]);
   if (m.location) rows.push(['Location', esc(m.location)]);
-  if (m.attendees.length) rows.push(['Attendees', m.attendees.map((a) => esc(personLabel(a))).join('<br>')]);
+  if (m.attendees.length) rows.push(['Attendees', m.attendees.map((a) => esc(personLabel(a)) + (a.at ? ` — ${ATTEND[a.at]}` : '')).join('<br>')]);
   if (m.next) rows.push(['Next meeting', esc(fmtCreated(m.next))]);
   return rows.length ? `<table class="m">${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>` : '';
 }
@@ -317,7 +425,7 @@ function rememberProjectPeople(project, people) {
   const k = rosterKey(project);
   if (!k || !people || !people.length) return;
   const r = loadRosters() || {};
-  const merged = [...people, ...projectPeople(project)].filter((a, i, list) => list.findIndex((b) => personKey(b) === personKey(a)) === i);
+  const merged = [...people.map((a) => ({ name: a.name, company: a.company || '' })), ...projectPeople(project)].filter((a, i, list) => list.findIndex((b) => personKey(b) === personKey(a)) === i);
   r[k] = { name: String(project).replace(/\s+/g, ' ').trim(), people: merged };
   saveRosters(r);
 }
@@ -1225,10 +1333,16 @@ function renderMeeting() {
   if (!cur || !isMeeting(cur)) { box.hidden = true; renderActions(); return; }
   const m = meetingOf(cur);
   const row = (k, v) => `<div class="mt-row"><span class="mt-k">${k}</span><span class="mt-v">${v}</span></div>`;
+  const minutes = typeOf(cur).id === 'meeting', sl = seriesLabel(cur);
+  // in the minutes, tap a name to mark who came: present, absent, remote
+  const who = (a, i) => minutes
+    ? `<button type="button" class="mt-person mt-at ${a.at || 'unmarked'}" data-att="${i}" aria-label="${esc(a.name)}: ${a.at ? ATTEND[a.at] : 'not marked'}. Tap to change">${esc(a.name)}${a.company ? ` <i>(${esc(a.company)})</i>` : ''}<span class="mt-mark">${a.at ? ATTEND[a.at] : ''}</span></button>`
+    : `<span class="mt-person">${esc(a.name)}${a.company ? ` <i>(${esc(a.company)})</i>` : ''}</span>`;
   box.innerHTML = [
+    sl ? row('Meeting', `<span>${esc(sl)}</span>`) : '',
     m.when ? row('When', esc(fmtCreated(m.when))) : '',
     row('Attendees', m.attendees.length
-      ? m.attendees.map((a) => `<span class="mt-person">${esc(a.name)}${a.company ? ` <i>(${esc(a.company)})</i>` : ''}</span>`).join('')
+      ? m.attendees.map(who).join('') + (minutes && m.attendees.some((a) => !a.at) ? '<button type="button" class="mt-all">✓ Mark the rest present</button>' : '')
       : '<span class="mt-empty">Tap to add attendees</span>'),
     m.purpose ? row('Purpose', esc(m.purpose)) : '',
     m.location ? row('Location', esc(m.location)) : '',
@@ -1243,38 +1357,59 @@ function renderMeeting() {
 /** The open note's action items (made tidy and kept on the note, so each keeps its id). */
 function noteActions() {
   const m = cur.meeting;
-  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || m.actions.some((a) => !a || !a.id)) cur.meeting = meetingOf(cur);
+  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || !a.seq)) cur.meeting = meetingOf(cur);
   return cur.meeting.actions;
 }
+const setStatus = (a, s) => { a.status = STATUSES[s] ? s : 'open'; a.done = a.status === 'closed'; };
 function fitCell(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
 
 function renderActions() {
   const box = $('#note-actions');
   if (!cur || !isMeeting(cur)) { box.hidden = true; box.innerHTML = ''; return; }
-  const acts = noteActions(), im = kbdOn() ? 'text' : 'none';
+  const acts = noteActions(), im = kbdOn() ? 'text' : 'none', no = meetingNo(cur), key = seriesKey(cur);
   const open = acts.filter((a) => !a.done && a.text.trim()).length;
-  box.innerHTML = `<div class="ai-title"><b>Action items</b><span class="ai-count">${acts.length ? `${open} open` : ''}</span></div>
-    ${acts.length ? '<div class="ai-head" aria-hidden="true"><span class="c"></span><span class="n">#</span><span class="t">Action item</span><span class="o">Owner</span><span class="u">Due</span><span class="d"></span></div>' : ''}
-    ${acts.map((a, i) => `<div class="ai-row ${a.done ? 'done' : ''} ${isOverdue(a) ? 'overdue' : ''}" data-ai="${esc(a.id)}">
-      <button type="button" class="ai-check" aria-pressed="${a.done}" aria-label="Done">✓</button>
-      <span class="ai-num">${i + 1}.</span>
-      <textarea class="ai-text" rows="1" placeholder="Action item" inputmode="${im}" aria-label="Action item ${i + 1}">${esc(a.text)}</textarea>
+  const old = acts.filter((a) => a.carried), fresh = acts.filter((a) => !a.carried);
+  const miss = missingCarry(cur), prev = miss.length ? prevMeeting(cur) : null;
+  const head = '<div class="ai-head" aria-hidden="true"><span class="c"></span><span class="n">#</span><span class="t">Action item</span><span class="o">Owner</span><span class="u">Due</span><span class="d"></span></div>';
+  const row = (a) => {
+    const num = itemNum(a, no), hist = a.carried ? historyText(itemHistory(a.id, cur)) : '';
+    return `<div class="ai-row ${a.done ? 'done' : ''} ${a.status === 'hold' ? 'hold' : ''} ${isOverdue(a) ? 'overdue' : ''} ${a.carried ? 'carried' : ''}" data-ai="${esc(a.id)}">
+      <button type="button" class="ai-check" aria-pressed="${a.done}" aria-label="Closed">✓</button>
+      <span class="ai-num">${esc(num)}</span>
+      <textarea class="ai-text" rows="1" placeholder="Action item" inputmode="${im}" aria-label="Action item ${esc(num)}">${esc(a.text)}</textarea>
       <span class="ai-owner"><input class="ai-owner-in" value="${esc(a.owner)}" placeholder="Owner" autocomplete="off" inputmode="${im}" aria-label="Owner"><button type="button" class="ai-pick" aria-label="Pick the owner from the attendees">▾</button></span>
       <input class="ai-due" type="date" value="${esc(a.due)}" aria-label="Due date">
-      <button type="button" class="ai-del" aria-label="Delete action item ${i + 1}">×</button>
-    </div>`).join('')}
-    ${acts.length ? '' : '<p class="ai-none">No action items yet.</p>'}
+      <button type="button" class="ai-del" aria-label="${a.carried ? 'Take' : 'Delete'} action item ${esc(num)}${a.carried ? ' off this meeting' : ''}">×</button>
+      ${a.carried ? `<div class="ai-sub">
+        <select class="ai-status" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <textarea class="ai-note" rows="1" placeholder="Update at this meeting" inputmode="${im}" aria-label="Update on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
+        ${hist ? `<div class="ai-hist">${esc(hist)}</div>` : ''}
+      </div>` : ''}
+    </div>`;
+  };
+  const m = meetingOf(cur);
+  box.innerHTML = `<div class="ai-title"><b>Action items</b><span class="ai-count">${acts.length ? `${open} open` : ''}</span>
+      ${key ? `<button type="button" class="ai-log">☰ ${esc(m.series || cur.project || 'Series')} log</button>` : ''}</div>
+    ${old.length || miss.length ? `<div class="ai-review">
+      <div class="ai-sec"><b>Review first:</b> open items from earlier meetings${old.length ? ` <span>(${old.filter((a) => !a.done).length} open)</span>` : ''}</div>
+      ${miss.length ? `<button type="button" class="ai-bring">↓ Bring in ${miss.length} open item${miss.length > 1 ? 's' : ''} from “${esc(noteTitle(prev))}”</button>` : ''}
+      ${old.length ? head + old.map(row).join('') : ''}
+    </div>
+    <div class="ai-sec ai-sec-new"><b>New action items</b></div>` : ''}
+    ${fresh.length ? head + fresh.map(row).join('') : ''}
+    ${fresh.length ? '' : `<p class="ai-none">${old.length || miss.length ? 'No new action items yet.' : 'No action items yet.'}</p>`}
     <button type="button" class="ai-add">＋ Add action item</button>`;
   box.hidden = false;
-  for (const t of $$('.ai-text', box)) fitCell(t);
+  for (const t of $$('.ai-text, .ai-note', box)) fitCell(t);
 }
 
 /** A new action item (after another one, or at the end), ready to write in. */
 function addAction(afterId) {
   if (!cur) return;
   pushUndo();
-  const acts = noteActions(), a = { id: uid('a'), text: '', owner: '', due: '', done: false };
-  const i = afterId ? acts.findIndex((x) => x.id === afterId) : -1;
+  const acts = noteActions();
+  const a = { id: uid('a'), text: '', owner: '', due: '', status: 'open', done: false, seq: Math.max(0, ...acts.filter((x) => !x.carried).map((x) => x.seq)) + 1, note: '' };
+  const i = afterId && !(acts.find((x) => x.id === afterId) || {}).carried ? acts.findIndex((x) => x.id === afterId) : -1;
   acts.splice(i < 0 ? acts.length : i + 1, 0, a);
   save();
   renderActions();
@@ -1290,10 +1425,21 @@ actionsEl.addEventListener('input', (e) => {
   if (!a) return;
   if (e.target.classList.contains('ai-text')) { pushUndo(true); a.text = e.target.value; fitCell(e.target); }
   else if (e.target.classList.contains('ai-owner-in')) { pushUndo(true); a.owner = e.target.value; }
+  else if (e.target.classList.contains('ai-note')) { pushUndo(true); a.note = e.target.value; fitCell(e.target); }
   else return;
   save();
 });
 actionsEl.addEventListener('change', (e) => {
+  if (e.target.classList.contains('ai-status')) {
+    const a = actionOf(e.target);
+    if (!a || a.status === e.target.value) return;
+    pushUndo();
+    setStatus(a, e.target.value);
+    save();
+    renderActions();
+    renderList();
+    return;
+  }
   if (!e.target.classList.contains('ai-due')) return;
   const a = actionOf(e.target);
   if (!a || a.due === e.target.value) return;
@@ -1308,11 +1454,23 @@ actionsEl.addEventListener('keydown', (e) => {
 });
 actionsEl.addEventListener('click', async (e) => {
   if (e.target.closest('.ai-add')) return addAction();
+  if (e.target.closest('.ai-log')) return seriesLog(cur);
+  if (e.target.closest('.ai-bring')) {
+    const miss = missingCarry(cur);
+    if (!miss.length) return;
+    pushUndo();
+    const acts = noteActions();
+    cur.meeting.actions = [...acts.filter((x) => x.carried), ...miss, ...acts.filter((x) => !x.carried)];
+    save();
+    renderActions();
+    renderList();
+    return;
+  }
   const a = actionOf(e.target);
   if (!a) return;
   if (e.target.closest('.ai-check')) {
     pushUndo();
-    a.done = !a.done;
+    setStatus(a, a.done ? 'open' : 'closed');
     save();
     renderActions();
     renderList();
@@ -1320,10 +1478,11 @@ actionsEl.addEventListener('click', async (e) => {
     pushUndo();
     const kept = noteActions().filter((x) => x.id !== a.id);
     cur.meeting.actions = kept;
+    if (a.carried && !cur.meeting.dropped.includes(a.id)) cur.meeting.dropped.push(a.id);    // not offered again
     save();
     renderActions();
     renderList();
-    toast('Action item deleted', 'Undo', undo);
+    toast(a.carried ? 'Taken off this meeting (it stays in the earlier minutes)' : 'Action item deleted', 'Undo', undo);
   } else if (e.target.closest('.ai-pick')) {
     const people = meetingOf(cur).attendees;
     const more = projectPeople(cur.project).filter((p) => !people.some((x) => personKey(x) === personKey(p)));
@@ -1340,7 +1499,19 @@ actionsEl.addEventListener('click', async (e) => {
     renderActions();
   }
 });
-$('#note-meeting').addEventListener('click', () => editInfo('meeting'));
+$('#note-meeting').addEventListener('click', (e) => {
+  const p = e.target.closest('[data-att]'), all_ = e.target.closest('.mt-all');
+  if (!p && !all_) { editInfo('meeting'); return; }
+  if (!cur || !isMeeting(cur)) return;
+  pushUndo();
+  cur.meeting = meetingOf(cur);
+  if (all_) for (const a of cur.meeting.attendees) a.at = a.at || 'present';
+  else { const a = cur.meeting.attendees[+p.dataset.att]; if (!a) return; const nx = ATTEND_NEXT[a.at || '']; if (nx) a.at = nx; else delete a.at; }
+  save();
+  renderMeeting();
+  const again = p && $(`#note-meeting [data-att="${p.dataset.att}"]`);
+  if (again) again.focus({ preventScroll: true });
+});
 
 // ---------- Clue tracker ----------
 // A detective's notepad for the board game: who holds which card, worked out as far as your marks, the
@@ -2287,6 +2458,14 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       <p class="field-err" data-err="created" hidden>Pick the date the document was created.</p>
       <section class="meeting-sec" ${type === 'meeting' || type === 'agenda' ? '' : 'hidden'}>
         <div class="sec-title">Meeting</div>
+        <div class="ser-row">
+          <div><label class="lbl" for="info-series">Series <span class="opt">Optional</span></label>
+            <input id="info-series" name="series" class="info-input" value="${esc(mt.series)}" placeholder="e.g. OAC Meeting" autocomplete="off" inputmode="${im}"></div>
+          <div><label class="lbl" for="info-number">Meeting #</label>
+            <input id="info-number" name="number" type="number" min="1" step="1" class="info-input" value="${mt.number || ''}"></div>
+        </div>
+        <div class="series-chips"></div>
+        <p class="ser-hint" hidden></p>
         <label class="lbl" for="info-when">Meeting date and time <span class="opt">Optional</span></label>
         <input id="info-when" name="when" type="datetime-local" class="info-input" value="${mt.when ? localInput(mt.when) : ''}">
         <div class="lbl">Attendees <span class="opt">Optional</span></div>
@@ -2412,13 +2591,42 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       whenIn.addEventListener('input', () => { whenSet = true; });
       const suggestWhen = () => {
         if (whenSet || picked() !== 'agenda') return;
-        const nx = nextMeetingOf(proj.value.replace(/\s+/g, ' ').trim(), id);
+        const nx = nextMeetingOf(proj.value.replace(/\s+/g, ' ').trim(), id, tidy(el('series').value));
         whenIn.value = nx ? localInput(nx) : '';
       };
       proj.addEventListener('input', suggestWhen);
       pbox.addEventListener('click', suggestWhen);
       tbox.addEventListener('change', () => { sec.hidden = picked() !== 'meeting' && picked() !== 'agenda'; suggestWhen(); });
+      // the series: its meetings are numbered, and each one starts with the open items of the one before
+      const serIn = el('series'), numIn = el('number'), titleIn = el('doctitle');
+      const sbox = d.querySelector('.series-chips'), hint = d.querySelector('.ser-hint');
+      let numSet = !!mt.number || !isNew, autoTitle = isNew && !title ? '' : null;
+      const fkey = () => { const p = rosterKey(proj.value), sr = rosterKey(serIn.value); return p || sr ? p + '|' + sr : ''; };
+      const drawSeries = () => {
+        const p = rosterKey(proj.value), names = [];
+        for (const n of [...all].sort((a, b) => (b.created > a.created ? 1 : -1))) {
+          const sr = meetingOf(n).series;
+          if (n.id !== id && isMeeting(n) && sr && rosterKey(n.project) === p && !names.some((x) => x.toLowerCase() === sr.toLowerCase())) names.push(sr);
+        }
+        sbox.innerHTML = names.slice(0, 8).map((x) => `<button type="button" class="proj-chip ${x.toLowerCase() === rosterKey(serIn.value) ? 'on' : ''}" data-series="${esc(x)}">${esc(x)}</button>`).join('');
+        const key = fkey(), list = seriesMeetings(key).filter((n) => n.id !== id);
+        if (!numSet) numIn.value = key ? nextNumber(key, id) : '';
+        if (autoTitle !== null && titleIn.value.trim() === autoTitle && tidy(serIn.value)) {
+          autoTitle = `${tidy(serIn.value)}${numIn.value ? ' #' + numIn.value : ''}`;
+          titleIn.value = autoTitle;
+        }
+        const last = isNew && list.length ? list[list.length - 1] : null, k = last ? carryFrom(last).length : 0;
+        hint.hidden = !last;
+        if (last) hint.textContent = `Follows “${noteTitle(last)}”` + (k ? `: its ${k} open action item${k > 1 ? 's' : ''} will be carried over, to review first.` : '. It has no open action items.');
+      };
+      serIn.addEventListener('input', () => { drawSeries(); suggestWhen(); });
+      numIn.addEventListener('input', () => { numSet = !!numIn.value; drawSeries(); });
+      titleIn.addEventListener('input', () => { if (autoTitle !== null && titleIn.value.trim() !== autoTitle) autoTitle = null; });
+      proj.addEventListener('input', drawSeries);
+      pbox.addEventListener('click', drawSeries);
+      sbox.addEventListener('click', (e) => { const c = e.target.closest('[data-series]'); if (!c) return; serIn.value = c.dataset.series; drawSeries(); suggestWhen(); });
       suggestWhen();
+      drawSeries();
       drawAtt();
       if (focus === 'meeting' && !sec.hidden) { sec.scrollIntoView({ block: 'start' }); nameIn.focus({ preventScroll: true }); }
       else if (isNew) el('doctitle').focus();
@@ -2438,13 +2646,16 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       const nm = el('attname').value.replace(/\s+/g, ' ').trim(), co = el('attco').value.replace(/\s+/g, ' ').trim();
       if (nm && !att.some((x) => personKey(x) === personKey({ name: nm, company: co }))) att.push({ name: nm, company: co });
       const nv = el('next').value, wv = el('when').value;
+      const nb = Math.floor(+el('number').value || 0);
       return {
+        series: tidy(el('series').value), number: nb > 0 ? nb : 0,
         location: el('location').value.replace(/\s+/g, ' ').trim(),
         purpose: el('purpose').value.replace(/\s+/g, ' ').trim(),
         when: !wv || isNaN(new Date(wv)) ? '' : mt.when && wv === localInput(mt.when) ? mt.when : new Date(wv).toISOString(),
         next: !nv || isNaN(new Date(nv)) ? '' : mt.next && nv === localInput(mt.next) ? mt.next : new Date(nv).toISOString(),
         attendees: att,
         actions: mt.actions || [],
+        dropped: mt.dropped || [],
       };
     })(),
   };
@@ -2472,7 +2683,15 @@ async function editInfo(focus) {
 async function newDocument(type) {
   const v = await infoForm({ type, isNew: true, title: type === 'clue' ? `Clue game, ${new Date().toLocaleDateString([], { dateStyle: 'medium' })}` : '' });
   if (!v) return;
+  const key = (v.type === 'meeting' || v.type === 'agenda') && (rosterKey(v.project) || rosterKey(v.meeting.series)) ? rosterKey(v.project) + '|' + rosterKey(v.meeting.series) : '';
+  const list = seriesMeetings(key), last = list[list.length - 1];
+  if (last) {
+    v.meeting.actions = carryFrom(last);
+    if (!v.meeting.number) v.meeting.number = nextNumber(key);
+    if (!v.meeting.attendees.length) v.meeting.attendees = meetingOf(last).attendees.map((a) => ({ name: a.name, company: a.company }));
+  }
   await createNote(v.type, v);
+  if (last && v.meeting.actions.length) toast(`${v.meeting.actions.length} open item${v.meeting.actions.length > 1 ? 's' : ''} from “${noteTitle(last)}” carried over, to review first`);
   if (v.type === 'clue') clueSetup(true);
 }
 $('#note-info').addEventListener('click', editInfo);
@@ -3800,6 +4019,78 @@ async function installApp() {
   if (r && r.outcome === 'accepted') toast('Installed: Notesmith opens in its own window, like any app on the computer');
 }
 
+/**
+ * The next meeting of a series (Procore's "create follow-up meeting"): an agenda numbered one on from the last meeting,
+ * for the date that meeting set, with its people, place, purpose and agenda items, and its open action items to review first.
+ */
+async function nextInSeries(src) {
+  if (!src || !isMeeting(src)) return;
+  await flush();
+  let key = seriesKey(src);
+  if (!key) {                                   // no project or series yet: name the series first
+    const r = await dialog({ title: 'Start a series', body: `<label class="lbl" for="ns-name">Series name</label>
+      <input id="ns-name" name="sname" class="info-input" placeholder="e.g. OAC Meeting" autocomplete="off" value="${esc((src.title || '').replace(/\s*#\s*\d+\s*$/, ''))}">`,
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Next meeting', value: 'ok', primary: true }],
+      onOpen: (d) => d.querySelector('input').select() });
+    const nm = r.value === 'ok' ? tidy(r.form.elements.namedItem('sname').value) : '';
+    if (!nm) return;
+    src.meeting = { ...meetingOf(src), series: nm };
+    await flush(src);
+    key = seriesKey(src);
+  }
+  const list = seriesMeetings(key), last = list[list.length - 1], lm = meetingOf(last), no = nextNumber(key);
+  const n = newNote('agenda'), secs = sectionsOf(last.blocks).map((x) => [x.b.head, x.b.hint || '']);
+  if (secs.length) n.blocks = normalize(sectionBlocks(secs));
+  n.title = lm.series ? `${lm.series} #${no}` : /#\s*\d+/.test(last.title || '') ? last.title.replace(/#\s*\d+/, '#' + no) : `${noteTitle(last)} #${no}`;
+  n.project = last.project || '';
+  if (last.folder) n.folder = last.folder; else delete n.folder;
+  const carried = carryFrom(last);
+  n.meeting = { ...emptyMeeting(), series: lm.series, number: no, location: lm.location, purpose: lm.purpose,
+    when: lm.next && Date.parse(lm.next) > Date.now() - 864e5 ? lm.next : '',
+    attendees: lm.attendees.map((a) => ({ name: a.name, company: a.company })), actions: carried };
+  all.unshift(n);
+  openNote(n.id);
+  location.hash = '#/n/' + n.id;
+  await flush(n);
+  toast(`Agenda for #${no}${carried.length ? `: ${carried.length} open item${carried.length > 1 ? 's' : ''} carried over, to review first` : ''}`, 'Details', () => editInfo('meeting'), 7000);
+}
+
+/** A series at a glance: its meetings, and every action item with where it stands now and where it came from. */
+async function seriesLog(n) {
+  const key = seriesKey(n);
+  if (!key) return;
+  await flush();
+  const list = seriesMeetings(key), m = meetingOf(n);
+  const name = m.series || n.project || 'Meetings';
+  // each item as it stands at the last meeting it was in
+  const items = new Map();
+  for (const x of list) {
+    const no = meetingNo(x, list);
+    for (const a of meetingOf(x).actions) {
+      if (!a.text.trim()) continue;
+      const e = items.get(a.id) || { raised: no, raisedDate: meetingDate(x) };
+      items.set(a.id, { ...e, a, num: itemNum(a, no), last: no, lastId: x.id });
+    }
+  }
+  const its = [...items.values()];
+  const openOnes = its.filter((e) => e.a.status !== 'closed');
+  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
+    `<td><button value="open:${esc(e.lastId)}" class="sl-link">#${e.last}</button></td></tr>`;
+  const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Owner</th><th>Due</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
+  const r = await dialog({
+    title: `${name}${n.project && m.series ? ' · ' + n.project : ''}`,
+    cls: 'dlg-wide series-dlg',
+    body: `<div class="sec-title">Meetings (${list.length})</div>
+      <ul class="sl-meetings">${list.map((x) => { const xm = meetingOf(x), k = openActions(x); return `<li><button value="open:${esc(x.id)}" class="${x === n ? 'on' : ''}">
+        <b>#${meetingNo(x, list)}</b><span>${esc(noteTitle(x))}</span><i>${esc(typeOf(x).label)} · ${esc(fmtCreated(xm.when || x.created))}${k ? ` · ${k} open` : ''}</i></button></li>`; }).join('')}</ul>
+      <div class="sec-title">Open action items (${openOnes.length})</div>${table(openOnes)}
+      <details class="sl-closed"><summary>Closed (${its.length - openOnes.length})</summary>${table(its.filter((e) => e.a.status === 'closed'))}</details>`,
+    buttons: [{ label: 'Close', value: 'cancel' }, { label: '＋ Next meeting', value: 'next', primary: true }],
+  });
+  if (r.value === 'next') nextInSeries(list[list.length - 1] || n);
+  else if (r.value && r.value.startsWith('open:')) location.hash = '#/n/' + r.value.slice(5);
+}
+
 /** An agenda, after the meeting: the same document becomes the minutes (its items, notes, files and people stay). */
 function toMinutes() {
   if (!cur || typeOf(cur).id !== 'agenda') return;
@@ -3996,17 +4287,25 @@ const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'Note';
 function noteText(n) {
   const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · ')];
   if (isMeeting(n)) {
-    const m = meetingOf(n);
+    const m = meetingOf(n), no = meetingNo(n), sl = seriesLabel(n);
+    if (sl) out.push('Meeting: ' + sl);
     if (m.when) out.push('When: ' + fmtCreated(m.when));
     if (m.purpose) out.push('Purpose: ' + m.purpose);
     if (m.location) out.push('Location: ' + m.location);
-    if (m.attendees.length) out.push('Attendees: ' + m.attendees.map(personLabel).join(', '));
+    if (m.attendees.length) out.push('Attendees: ' + m.attendees.map((a) => personLabel(a) + (a.at ? ` – ${ATTEND[a.at]}` : '')).join(', '));
     if (m.next) out.push('Next meeting: ' + fmtCreated(m.next));
-    const acts = m.actions.filter((a) => a.text.trim());
-    if (acts.length) {
-      out.push('Action items:');
-      acts.forEach((a, i) => out.push(`${i + 1}. ${a.text}${a.owner ? ' — ' + a.owner : ''}${a.due ? ' — due ' + fmtDue(a.due) : ''}${a.done ? ' (done)' : ''}`));
+    const line = (a) => `${itemNum(a, no)}. ${a.text}${a.owner ? ' — ' + a.owner : ''}${a.due ? ' — due ' + fmtDue(a.due) : ''}${a.status !== 'open' ? ` (${STATUSES[a.status].toLowerCase()})` : ''}`;
+    const old = m.actions.filter((a) => a.carried && a.text.trim()), fresh = m.actions.filter((a) => !a.carried && a.text.trim());
+    if (old.length) {
+      out.push('Open items from earlier meetings:');
+      for (const a of old) {
+        out.push(line(a));
+        if (a.note.trim()) out.push('   Update: ' + a.note.trim());
+        const h = historyText(itemHistory(a.id, n));
+        if (h) out.push('   ' + h);
+      }
     }
+    if (fresh.length) { out.push(old.length ? 'New action items:' : 'Action items:'); fresh.forEach((a) => out.push(line(a))); }
   }
   if (typeOf(n).id === 'clue') {
     const s = clueSummary(n);
@@ -4078,7 +4377,7 @@ html{background:${pp.bg}}
 body{font:18px/1.7 ${FONTS[st.font].css};color:${st.color};background:${pp.bg};max-width:760px;margin:0 auto;padding:24px 16px 48px 56px;
   background-image:linear-gradient(90deg,transparent 36px,${pp.margin} 36px,${pp.margin} 38px,transparent 38px)}
 h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px;margin:0 0 24px}
-.ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}h2{font-size:20px;margin:28px 0 4px}
+.ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}.ai .hist{margin-top:4px;font-size:13px;opacity:.65}h2{font-size:20px;margin:28px 0 4px}
 .m{border-collapse:collapse;margin:0 0 24px;font-size:16px}.m th{text-align:left;vertical-align:top;padding:4px 18px 4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;white-space:nowrap}.m td{padding:4px 0}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px;line-height:1.4}.att a{color:#1a56db}.att .clip{text-decoration:none}.att .where{font-size:12px;color:#6b6b70;padding-left:1.6em}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
@@ -4119,12 +4418,11 @@ async function emailNote(n) {
   const subject = `${title}${n.project && !title.includes(n.project) ? ' – ' + n.project : ''} – ${what}`;
   const names = [title + ' – ' + what + '.pdf', ...files.map(F.baseName)];
   const td = 'border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top';
-  const acts = agenda ? [] : m.actions.filter((a) => a.text.trim());
   const body = `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">
 <p>Hi all,</p>
 <p>${agenda ? `Attached is the agenda for ${esc(title)}${when ? ` on ${esc(when)}` : ''}${m.location ? ` (${esc(m.location)})` : ''}, with the documents we’ll go over.`
     : `Attached are the minutes from ${esc(title)}${when ? `, held ${esc(when)}` : ''}, with the documents we went over.`}</p>
-${acts.length ? `<p><b>Action items</b></p><table style="border-collapse:collapse;font-size:10pt"><tr><th style="${td}">#</th><th style="${td}">Action item</th><th style="${td}">Owner</th><th style="${td}">Due</th></tr>${acts.map((a, i) => `<tr><td style="${td}">${i + 1}</td><td style="${td}">${esc(a.text)}</td><td style="${td}">${esc(a.owner)}</td><td style="${td}">${esc(fmtDue(a.due))}</td></tr>`).join('')}</table>` : ''}
+${actionTables(n, td)}
 ${!agenda && m.next ? `<p>Next meeting: ${esc(fmtCreated(m.next))}</p>` : ''}
 <p>Attached:</p><ul>${names.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
 </div>`;
@@ -4293,6 +4591,7 @@ $('#note-menu').addEventListener('click', async (e) => {
     { label: 'ⓘ Document info…', value: 'info' },
     { label: '📁 Move to folder…', value: 'move' },
     ...(typeOf(cur).id === 'agenda' ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
+    ...(isMeeting(cur) ? [{ label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
     '-',
     { label: '📎 Add a file…', value: 'file-add' },
     { label: typeOf(cur).id === 'agenda' ? '＋ Add an agenda item…' : '＋ Add a section…', value: 'sec-add' },
@@ -4310,6 +4609,8 @@ $('#note-menu').addEventListener('click', async (e) => {
   if (v === 'info') editInfo();
   else if (v === 'move') moveToFolder($('#note-menu'), cur);
   else if (v === 'to-minutes') toMinutes();
+  else if (v === 'next-meeting') nextInSeries(cur);
+  else if (v === 'series-log') seriesLog(cur);
   else if (v === 'file-add') addFiles(await F.pickFiles());
   else if (v === 'sec-add') { const name = await askSectionName(typeOf(cur).id === 'agenda' ? 'Add an agenda item' : 'Add a section'); if (name) addSection(name); }
   else if (v === 'sec-tpl') {
@@ -4434,6 +4735,6 @@ function finishStart() {
 }
 
 // for tests
-window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), sync: () => S.syncNow(), get syncState() { return syncState; }, shown: agedColor, VERSION };
+window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), sync: () => S.syncNow(), get syncState() { return syncState; }, shown: agedColor, text: (id) => noteText(all.find((n) => n.id === id)), VERSION };
 
 start();

@@ -54,6 +54,15 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
     - Drop the files for each item under it (see *Files on the page*), so they're there when the item comes up.
     - After the meeting, ⋯ › **Turn into meeting minutes** makes the same document the minutes: its items, notes, files, attendees and action items stay (Undo takes it back).
     - The copy and the export number the items, and list every one, even those with nothing written under them.
+  - **Meeting series** (like Procore's Meetings tool): the meetings of a project are a series, so each one picks up where the last left off. Name a **Series** in Document info (*OAC Meeting*, *Subcontractor coordination*) to keep several series on one project apart.
+    - Meetings are **numbered** (#1, #2…). Pick the project and series (tap its chip) and the next number and a title (*OAC Meeting #14*) are filled in.
+    - **Action items are numbered by the meeting they were raised in**: 14.01, 14.02… and keep that number from meeting to meeting.
+    - **Open items carry over.** A new agenda or minutes in a series starts with every action item of the last meeting that isn't closed, at the top, under **Review first: open items from earlier meetings**. Go over them before starting: set each one **Open**, **On hold** or **Closed**, write an update for this meeting, and see its history (*Raised at #12 (Nov 18) · #13: On hold, waiting on the architect*). New items go under **New action items**. Closed items stop there; the earlier minutes stay as they were.
+      - × takes a carried item off this meeting (it isn't offered again). If an item is reopened in the meeting before, **Bring in** adds it.
+    - ⋯ › **Next meeting in this series** (or ＋ Next meeting in the series log) makes the next agenda: the next number, the date the last meeting set, the same people, place, purpose and agenda items, and the open items to review.
+    - **Attendance:** in the minutes, tap a name to mark it **Present**, **Absent** or **Remote** (or ✓ *Mark the rest present*).
+    - ☰ **Series log** (on the action items, or ⋯): every meeting of the series, and every action item with its owner, due date, status and the last meeting it came up at.
+    - Copy, export, PDF and email list the open items from earlier meetings (with their updates and history) apart from the new ones, and who was present.
   - The type, project and meeting details are saved with the document, for the Word / PDF export.
 - **Clue tracker** (＋ New › Games): a detective's sheet for the board game.
   - Every suspect, weapon and room against each player, in seating order. Tap a box to cycle ✗ / ✓ / ? / blank.
@@ -204,7 +213,7 @@ A note is a list of blocks: `text`, `ink`, `photo` and `file`. Text blocks sit b
 
 Each note can have a `folder`: `'Projects/NHSQ'` (`/` between a folder and the one it's inside; none for the top). The folders made are kept too, empty ones included, and go in backups.
 
-Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ attendees: [{ name, company }], purpose, location, when, next, actions: [{ id, text, owner, due, done }] }`.
+Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ series, number, attendees: [{ name, company, at }], purpose, location, when, next, actions: [{ id, text, owner, due, status, done, seq, note, carried, from }], dropped }`. An action item keeps its `id` in every meeting of the series it's carried to; `at` is attendance (`present`, `absent`, `remote`) and `status` is `open`, `hold` or `closed`.
 
 - **Journal days** are notes with `type: 'journal'`, `day: 'YYYY-MM-DD'` and `items: [{ id, text, indent }]`, a line each, the text as typed (Markdown). **Pages** are `type: 'page'` with a `title` and `items`. A line's `id` is what `((id))` refers to. A link to a file is Markdown: `[RFI 104.pdf](file:///C:/Jobs/RFI%20104.pdf)` (a folder's ends in `/`).
 - **Sync:** each day or page is a file in OneDrive's app folder (`day-2026-12-09.json`, `page-<id>.json`). The `sync` store keeps each file's version and what it held when last synced, for merging line by line.
