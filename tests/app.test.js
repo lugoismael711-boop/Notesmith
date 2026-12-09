@@ -607,10 +607,16 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForSelector('.ai-row');
   ok(await page.evaluate(() => document.activeElement.classList.contains('ai-text')), 'a new action item is ready to write in');
   await page.keyboard.type('Send revised schedule');
-  await page.click('.ai-row >> nth=0 >> .ai-pick');
-  ok(await page.isVisible('.menu [data-v="p:Jane Doe"]'), 'the owner is picked from the attendees');
-  await page.click('.menu [data-v="p:Jane Doe"]');
-  await page.fill('.ai-row >> nth=0 >> .ai-due', '2026-12-02');
+  await page.click('.ai-row >> nth=0 >> .ai-owner-in');
+  ok(await page.isVisible('.rp-pop [data-name="Jane Doe"]'), 'going to the responsible party brings up the meeting’s attendees');
+  await page.click('.rp-pop [data-name="Jane Doe"]');
+  await page.click('.rp-pop [data-name="Sam Lee"]');
+  ok((await page.inputValue('.ai-row >> nth=0 >> .ai-owner-in')) === 'Jane Doe, Sam Lee', 'one or more responsible parties');
+  await page.click('.rp-pop [data-name="Sam Lee"]');
+  await page.click('.rp-pop .rp-done');
+  ok(!(await page.isVisible('.rp-pop')), 'Done puts the list away');
+  await page.fill('.ai-row >> nth=0 >> .ai-due', '12/2/26');
+  await page.press('.ai-row >> nth=0 >> .ai-due', 'Tab');
   await page.click('.ai-row >> nth=0 >> .ai-text');
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
@@ -619,10 +625,14 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.keyboard.type('Confirm steel delivery');
   await page.fill('.ai-row >> nth=1 >> .ai-owner-in', 'Sam Lee');
   await page.fill('.ai-row >> nth=1 >> .ai-due', '2020-01-15');
+  await page.press('.ai-row >> nth=1 >> .ai-due', 'Tab');
   n = await noteWhen((x) => x.meeting.actions.length === 2 && x.meeting.actions[1].due === '2020-01-15');
   const [a1, a2] = n.meeting.actions;
   ok(a1.text === 'Send revised schedule' && a1.owner === 'Jane Doe' && a1.due === '2026-12-02' && a2.text === 'Confirm steel delivery' && a2.owner === 'Sam Lee',
-    'action items keep their text, owner and due date');
+    'action items keep their text, responsible party and target date (12/2/26 is a date)');
+  ok((await page.inputValue('.ai-row >> nth=0 >> .ai-due')) === '12/2/26', 'shown as 12/2/26');
+  ok(a1.created === await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }),
+    'each action item has the date it was created');
   ok(await page.evaluate(() => document.querySelectorAll('.ai-row')[1].classList.contains('overdue')), 'past their due date, open items are marked overdue');
   await page.waitForFunction(() => { const c = document.querySelector('.note-item.current .ni-meta'); return c && c.textContent.includes('2 open action items'); });
   ok(true, 'the card counts the open action items');
@@ -686,8 +696,13 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(s2.meeting.attendees.length === 1 && s2.meeting.attendees[0].name === 'Pat Kim', '…with the same people');
   ok(s2.meeting.actions.length === 2 && s2.meeting.actions.every((a) => a.carried && a.from === 1) && s2.meeting.actions[0].id === s1.meeting.actions[0].id,
     'the open items are carried over (not the closed one), keeping who they are');
+  ok((await page.textContent('#ai-fold')).includes('2 from earlier meetings') && !(await page.isVisible('#note-actions')),
+    'a bar says what’s there; the table is folded up, out of the way');
+  ok(await page.evaluate(() => !!document.querySelector('#blocks .blk-text #ai-wrap') && document.querySelector('#ai-wrap').closest('.blk-text').querySelector('.tb-head-btn').textContent === 'Open items'),
+    'under the agenda’s “Open items” heading');
+  await page.click('#ai-fold .aif-toggle');
   ok(await page.isVisible('.ai-review') && (await page.textContent('.ai-review')).includes('Review first') && await page.locator('.ai-review .ai-row').count() === 2,
-    'they are at the top, to review first');
+    'tap the bar: it drops down, the items from before first');
   ok((await page.$$eval('.ai-review .ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.02', 'they keep their numbers');
   ok((await page.textContent('.ai-review .ai-hist')).includes('Raised at #1'), 'each shows where it came from');
   await page.selectOption('.ai-review .ai-row >> nth=0 >> .ai-status', 'hold');
@@ -713,6 +728,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('.dlg button[value="ok"]');
   await page.waitForSelector('.info-dlg', { state: 'detached' });
   let s3 = await curWhen((c) => c.title === 'OAC Meeting #3');
+  await page.click('#ai-fold .aif-toggle');
   ok(s3.meeting.actions.map((a) => a.text).join() === 'Submit shop drawings,Order rebar' && s3.meeting.actions[1].from === 2,
     'open and on-hold items carry on; closed ones stop');
   ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('#2: On hold, Waiting on architect'), 'the history of each item, meeting by meeting');
@@ -739,10 +755,39 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   s3 = await curWhen((c) => c.meeting.attendees[0].at === 'absent');
   ok(!(await page.isVisible('.info-dlg')), 'tap a name in the minutes: present, absent… (without opening the details)');
 
+  // a target: a date, or words
+  await page.click('.ai-review .ai-row >> nth=0 >> .ai-tpick');
+  ok(await page.isVisible('.menu [data-v="w:TBD"]') && await page.isVisible('.menu [data-v="date"]'), 'the target offers a date, TBD, prior to the next meeting…');
+  await page.click('.menu [data-v="w:TBD"]');
+  s3 = await curWhen((c) => c.meeting.actions[0].due === 'TBD');
+  ok((await page.inputValue('.ai-review .ai-row >> nth=0 >> .ai-due')) === 'TBD', 'TBD');
+  await page.fill('.ai-review .ai-row >> nth=0 >> .ai-due', 'Prior to 12/8 call');
+  await page.press('.ai-review .ai-row >> nth=0 >> .ai-due', 'Tab');
+  s3 = await curWhen((c) => c.meeting.actions[0].due === 'Prior to 12/8 call');
+  ok(true, 'or written: “Prior to 12/8 call”');
+
+  // the side pane: add to the action items as the meeting goes, and start the next meeting from it
+  await page.click('#ai-fold .aif-side');
+  await page.waitForSelector('#ai-side:not([hidden]) #note-actions');
+  ok((await page.textContent('#ai-fold')).includes('in the side pane'), 'the action items open in a side pane');
+  await page.click('#ai-side .ai-add');
+  await page.keyboard.type('Send updated logistics plan');
+  s3 = await curWhen((c) => c.meeting.actions.some((a) => a.text === 'Send updated logistics plan'));
+  ok(true, 'new action items are added there');
+  await page.click('#ai-side .ais-next');
+  const s4 = await curWhen((c) => c.title === 'OAC Meeting #4');
+  ok(s4.meeting.actions.length === 3 && s4.meeting.actions.every((a) => a.carried) && s4.meeting.actions.some((a) => a.text === 'Send updated logistics plan'),
+    'Next meeting in this series, from the side pane: its items carried over');
+  ok(await page.isVisible('#ai-side #note-actions .ai-review'), 'the side pane stays open on the new meeting');
+  await page.click('#ai-side .ais-close');
+  ok(!(await page.isVisible('#ai-side')) && await page.isVisible('#ai-fold'), 'Done: back on the page');
+  await page.click('#note-list .note-item:has-text("OAC Meeting #3")');
+  s3 = await curWhen((c) => c.title === 'OAC Meeting #3');
+
   // the series log
   await page.click('#note-actions .ai-log');
   await page.waitForSelector('.series-dlg');
-  ok(await page.locator('.sl-meetings li').count() === 3 && (await page.textContent('.series-dlg')).includes('Open action items (3)'), 'the series log: its meetings and open items');
+  ok(await page.locator('.sl-meetings li').count() === 4 && (await page.textContent('.series-dlg')).includes('Open action items (4)'), 'the series log: its meetings and open items');
   await page.click('.sl-meetings li >> nth=0 >> button');
   await curWhen((c) => c.title === 'OAC Meeting #1');
   ok(true, 'and opens any of them');

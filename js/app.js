@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.25.0';
+export const VERSION = '1.26.0';
 
 // ---------- state ----------
 
@@ -105,6 +105,7 @@ export const FONTS = {
   chalk:      { label: 'Chalkboard',          css: '"Chalkboard SE", "Chalkboard", "Comic Sans MS", cursive' },
   typewriter: { label: 'American Typewriter', css: '"American Typewriter", "Courier New", Courier, monospace' },
   serif:      { label: 'Georgia',             css: 'Georgia, "Times New Roman", serif' },
+  times:      { label: 'Times New Roman',     css: '"Times New Roman", Times, "Liberation Serif", serif' },
   baskerville: { label: 'Baskerville',        css: 'Baskerville, "Libre Baskerville", "Baskerville Old Face", Georgia, serif' },
   sans:       { label: 'Helvetica',           css: '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif' },
 };
@@ -253,6 +254,8 @@ function meetingOf(n) {
   const out = {
     // a series of meetings (OAC Meeting, Weekly coordination…) of a project, numbered 1, 2, 3…
     series: tidy(m.series), number: Math.max(0, Math.floor(+m.number || 0)),
+    // the section the action items sit under (its block id), 'top', or '' (under a heading like “Last week's action items”, or at the top)
+    actionsAt: String(m.actionsAt || ''),
     location: String(m.location || ''), purpose: String(m.purpose || ''), when: String(m.when || ''), next: String(m.next || ''),
     attendees: (Array.isArray(m.attendees) ? m.attendees : []).filter((a) => a && a.name)
       .map((a) => ({ name: String(a.name), company: String(a.company || ''), ...(ATTEND[a.at] ? { at: a.at } : {}) })),
@@ -262,7 +265,9 @@ function meetingOf(n) {
     actions: (Array.isArray(m.actions) ? m.actions : []).filter((a) => a && typeof a === 'object').map((a) => {
       const status = STATUSES[a.status] ? a.status : a.done ? 'closed' : 'open';
       return { id: String(a.id || uid('a')), text: String(a.text || ''), owner: String(a.owner || ''),
-        due: /^\d{4}-\d{2}-\d{2}$/.test(a.due || '') ? a.due : '', status, done: status === 'closed',
+        // the day it was raised (before there was one: the meeting's day)
+        created: /^\d{4}-\d{2}-\d{2}$/.test(a.created || '') ? a.created : dayOf(m.when || (n && n.created)),
+        due: tidy(a.due).slice(0, 80), status, done: status === 'closed',
         seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''),
         ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}) };
     }),
@@ -275,9 +280,39 @@ function meetingOf(n) {
   return out;
 }
 const pad2 = (k) => String(k).padStart(2, '0');
+/** The local day of a date and time, as YYYY-MM-DD ('' for none). */
+function dayOf(iso) {
+  const d = new Date(iso || NaN);
+  return isNaN(d) ? '' : `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+/** Headings the action items go under, on their own: “Last week's action items”, “Open items”, “Old business”… */
+const ACTIONS_HEAD = /action items?|open items|old business|last (week|meeting)|previous meeting/i;
+/** The section heading a meeting's action items sit under (a text block), or null: at the top, under the details. */
+function actionsAnchor(n) {
+  if (!n || !isMeeting(n) || !Array.isArray(n.blocks)) return null;
+  const at = (n.meeting && n.meeting.actionsAt) || '';
+  if (at === 'top') return null;
+  const heads = n.blocks.filter((b) => b.type === 'text' && b.head);
+  return heads.find((b) => b.id === at) || heads.find((b) => ACTIONS_HEAD.test(b.head)) || null;
+}
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-const isOverdue = (a) => !a.done && !!a.due && a.due < todayISO();
-const fmtDue = (d) => (d ? new Date(d + 'T12:00').toLocaleDateString([], { dateStyle: 'medium' }) : '');
+const isISODay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+const isOverdue = (a) => !a.done && isISODay(a.due) && a.due < todayISO();
+/** A day as 12/3/26; words (a target like “TBD”) as they are. */
+const fmtDue = (d) => (!d ? '' : isISODay(d) ? new Date(d + 'T12:00').toLocaleDateString([], { month: 'numeric', day: 'numeric', year: '2-digit' }) : d);
+/** A target as written: a day (12/3/26, 12/3, 2026-12-03) is kept as a day, so it can go overdue; anything else as words. */
+function parseTarget(v) {
+  v = tidy(v).slice(0, 80);
+  if (!v || isISODay(v)) return v;
+  const m = v.match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/);
+  if (!m) return v;
+  let y = m[3] ? +m[3] : new Date().getFullYear();
+  if (y < 100) y += 2000;
+  const d = new Date(y, +m[1] - 1, +m[2]);
+  return d.getMonth() === +m[1] - 1 && d.getDate() === +m[2] ? dayOf(d.toISOString()) : v;
+}
+/** Responsible parties: one or more names, written “Paul, Jane Doe”. */
+const partiesOf = (s) => String(s || '').split(/\s*[,;]\s*|\s+&\s+/).map(tidy).filter(Boolean);
 const openActions = (n) => (isMeeting(n) ? meetingOf(n).actions.filter((a) => !a.done && a.text.trim()).length : 0);
 
 // ---------- a series of meetings ----------
@@ -324,7 +359,7 @@ function carryFrom(prev) {
   if (!prev) return [];
   const no = meetingNo(prev);
   return meetingOf(prev).actions.filter((a) => a.text.trim() && a.status !== 'closed').map((a) => ({
-    id: a.id, text: a.text, owner: a.owner, due: a.due, status: a.status, done: false, seq: a.seq, note: '', carried: true, from: a.carried ? a.from : no }));
+    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', carried: true, from: a.carried ? a.from : no }));
 }
 /** The open items of the meeting before that this one hasn't brought in (nor taken off). */
 function missingCarry(n) {
@@ -362,9 +397,9 @@ function actionTables(n, td = '') {
   const old = m.actions.filter((a) => a.carried && a.text.trim()), now_ = m.actions.filter((a) => !a.carried && a.text.trim());
   const h = (t) => td ? `<p style="margin:14px 0 4px"><b>${t}</b></p>` : `<h2>${t}</h2>`;
   const cls = td ? ' style="border-collapse:collapse;font-size:10pt"' : ' class="ai"';
-  const row = (a, notes) => `<tr><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
+  const row = (a, notes) => `<tr><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
     (notes ? `<td${st}>${[a.note.trim() ? esc(a.note) : '', esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
-  const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Owner</th><th${st}>Due</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
+  const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Responsible party</th><th${st}>Created</th><th${st}>Target</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
   return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
     (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(false)}${now_.map((a) => row(a, false)).join('')}</table>` : '');
 }
@@ -1355,41 +1390,139 @@ function renderMeeting() {
 // ---------- meeting minutes: the action items table ----------
 
 /** The open note's action items (made tidy and kept on the note, so each keeps its id). */
+const actionsBox = document.getElementById('note-actions');
 function noteActions() {
   const m = cur.meeting;
-  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || !a.seq)) cur.meeting = meetingOf(cur);
+  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || !a.seq || !a.created)) cur.meeting = meetingOf(cur);
   return cur.meeting.actions;
 }
 const setStatus = (a, s) => { a.status = STATUSES[s] ? s : 'open'; a.done = a.status === 'closed'; };
-function fitCell(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+function fitCell(t) { if (!t.offsetParent) return; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+let aiW = 0;
+new ResizeObserver(() => {
+  const w = actionsBox.clientWidth;
+  if (w && w !== aiW) { aiW = w; for (const t of $$('.ai-text, .ai-note, .ai-due', actionsBox)) fitCell(t); }
+}).observe(actionsBox);
+
+// ---------- where the action items are ----------
+// On the page, a bar that drops down to the table: under its section's heading (“Last week's action items”), or at
+// the top. Or in a side pane beside the page, to keep adding to while the meeting goes on.
+
+const aiWrap = $('#ai-wrap'), aiFold = $('#ai-fold'), aiSide = $('#ai-side'), aiSideBody = $('.ais-body', aiSide);
+const aiSideOn = () => pref('aiSide', 'off') === 'on';
+function aiOpenMap() { try { const o = JSON.parse(pref('aiOpen', '{}')); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
+/** Is a meeting's table dropped down? As it was left; to start with, only while it has no items. */
+function isAiOpen(n) { const o = aiOpenMap(); return n.id in o ? !!o[n.id] : !meetingOf(n).actions.some((a) => a.text.trim()); }
+function setAiOpen(n, v) {
+  const o = aiOpenMap();
+  Reflect.deleteProperty(o, n.id);
+  o[n.id] = v ? 1 : 0;
+  const ks = Object.keys(o);
+  for (const k of ks.slice(0, Math.max(0, ks.length - 300))) Reflect.deleteProperty(o, k);
+  setPref('aiOpen', JSON.stringify(o));
+}
+
+/** The bar goes under its section's heading (or back to the top, under the meeting's details); the table with it, or in the side pane. */
+function placeActions() {
+  const a = cur && !aiWrap.hidden ? actionsAnchor(cur) : null;
+  const blk = a && $(`#blocks .blk-text[data-id="${CSS.escape(a.id)}"]`), head = blk && blk.querySelector('.tb-head');
+  if (head) {
+    if (aiWrap.previousElementSibling !== head) head.after(aiWrap);
+    aiWrap.classList.add('in-sec');
+  } else {
+    const home = $('#note-meeting');
+    if (aiWrap.previousElementSibling !== home) home.after(aiWrap);
+    aiWrap.classList.remove('in-sec');
+    aiWrap.style.paddingBottom = '';
+  }
+  const pane = !!cur && isMeeting(cur) && aiSideOn();
+  if (pane) { if (actionsBox.parentElement !== aiSideBody) aiSideBody.append(actionsBox); }
+  else if (actionsBox.parentElement !== aiWrap) aiWrap.append(actionsBox);
+  showAiSide(pane);
+  if (aiWrap.classList.contains('in-sec')) snapBlock(aiWrap);
+}
+// kept a whole number of lines tall in a section, so the writing under it stays on the page's lines
+new ResizeObserver(() => { if (aiWrap.classList.contains('in-sec')) snapBlock(aiWrap); }).observe(aiWrap);
+
+/** The side pane: beside the page on a wide screen (the notes list steps aside if the page would be too narrow), else from the bottom. */
+function showAiSide(on) {
+  const was = !aiSide.hidden;
+  aiSide.hidden = !on;
+  if (!on) {
+    aiSide.classList.remove('dock', 'sheet');
+    if (was) {
+      document.body.classList.remove('side-list-away');
+      $('#side-room').style.height = '';
+      requestAnimationFrame(() => { if (cur && !J.isOutline(cur)) renderBlocks(); });
+    }
+    return;
+  }
+  const dock = innerWidth >= 1000, body = document.body;
+  const width = (w) => Math.round(Math.max(320, Math.min(440, w * 0.38)));
+  let w = $('#note-pane').clientWidth;
+  if (dock && !body.classList.contains('list-hidden') && !body.classList.contains('side-list-away') && w - width(w) < 600) {
+    body.classList.add('side-list-away');
+    w = innerWidth;
+  }
+  if (!dock) body.classList.remove('side-list-away');
+  aiSide.classList.toggle('dock', dock);
+  aiSide.classList.toggle('sheet', !dock);
+  aiSide.style.width = dock ? width(w) + 'px' : '';
+  $('#side-room').style.height = dock ? '' : aiSide.offsetHeight + 'px';
+  const m = meetingOf(cur), sl = seriesLabel(cur), k = carryFrom(cur).length;
+  $('.ais-sub', aiSide).textContent = sl || noteTitle(cur);
+  $('.ais-carry', aiSide).textContent = (k ? `Carries this meeting's ${k} open item${k > 1 ? 's' : ''} over, to review first.` : 'No open items to carry over yet.') +
+    (!m.series && !cur.project ? ' (You’ll be asked to name the series.)' : '');
+  if (!was) requestAnimationFrame(() => { if (cur && !J.isOutline(cur)) renderBlocks(); });
+}
+function setAiSide(on) {
+  setPref('aiSide', on ? 'on' : 'off');
+  renderActions();
+}
+new ResizeObserver(() => { if (!aiSide.hidden && cur) showAiSide(true); }).observe($('#note-pane'));
+aiSide.addEventListener('click', (e) => {
+  if (e.target.closest('.ais-close')) setAiSide(false);
+  else if (e.target.closest('.ais-next')) nextInSeries(cur);
+});
+aiFold.addEventListener('click', (e) => {
+  if (!cur || !isMeeting(cur)) return;
+  if (e.target.closest('.aif-side')) return setAiSide(true);
+  if (e.target.closest('.aif-back')) return setAiSide(false);
+  if (e.target.closest('.aif-add')) return addAction();
+  if (e.target.closest('.aif-toggle')) {
+    if (aiSideOn()) return;
+    setAiOpen(cur, !isAiOpen(cur));
+    renderActions();
+  }
+});
 
 function renderActions() {
-  const box = $('#note-actions');
-  if (!cur || !isMeeting(cur)) { box.hidden = true; box.innerHTML = ''; return; }
+  const box = actionsBox;
+  if (!cur || !isMeeting(cur)) { box.hidden = true; box.innerHTML = ''; aiWrap.hidden = true; placeActions(); return; }
   const acts = noteActions(), im = kbdOn() ? 'text' : 'none', no = meetingNo(cur), key = seriesKey(cur);
   const open = acts.filter((a) => !a.done && a.text.trim()).length;
   const old = acts.filter((a) => a.carried), fresh = acts.filter((a) => !a.carried);
   const miss = missingCarry(cur), prev = miss.length ? prevMeeting(cur) : null;
-  const head = '<div class="ai-head" aria-hidden="true"><span class="c"></span><span class="n">#</span><span class="t">Action item</span><span class="o">Owner</span><span class="u">Due</span><span class="d"></span></div>';
+  const head = '<div class="ai-head" aria-hidden="true"><span class="c"></span><span class="n">#</span><span class="t">Action item</span><span class="o">Responsible party</span><span class="r">Created</span><span class="u">Target</span><span class="d"></span></div>';
   const row = (a) => {
     const num = itemNum(a, no), hist = a.carried ? historyText(itemHistory(a.id, cur)) : '';
     return `<div class="ai-row ${a.done ? 'done' : ''} ${a.status === 'hold' ? 'hold' : ''} ${isOverdue(a) ? 'overdue' : ''} ${a.carried ? 'carried' : ''}" data-ai="${esc(a.id)}">
       <button type="button" class="ai-check" aria-pressed="${a.done}" aria-label="Closed">✓</button>
       <span class="ai-num">${esc(num)}</span>
       <textarea class="ai-text" rows="1" placeholder="Action item" inputmode="${im}" aria-label="Action item ${esc(num)}">${esc(a.text)}</textarea>
-      <span class="ai-owner"><input class="ai-owner-in" value="${esc(a.owner)}" placeholder="Owner" autocomplete="off" inputmode="${im}" aria-label="Owner"><button type="button" class="ai-pick" aria-label="Pick the owner from the attendees">▾</button></span>
-      <input class="ai-due" type="date" value="${esc(a.due)}" aria-label="Due date">
+      <span class="ai-owner"><input class="ai-owner-in" value="${esc(a.owner)}" placeholder="Responsible party" autocomplete="off" inputmode="${im}" aria-label="Responsible party"><button type="button" class="ai-pick" aria-label="Pick the responsible parties from the attendees">▾</button></span>
+      <label class="ai-date ai-cr"><span class="ai-dl">Created</span><input class="ai-created" value="${esc(fmtDue(a.created))}" placeholder="—" autocomplete="off" inputmode="${im}" aria-label="Created"></label>
+      <span class="ai-date ai-du"><span class="ai-dl">Target</span><textarea class="ai-due" rows="1" placeholder="Target" autocomplete="off" inputmode="${im}" aria-label="Target">${esc(fmtDue(a.due))}</textarea><button type="button" class="ai-tpick" aria-label="Target: pick a date, TBD, prior to the next meeting…">▾</button><input class="ai-dpick" type="date" tabindex="-1" aria-hidden="true" value="${isISODay(a.due) ? a.due : ''}"></span>
       <button type="button" class="ai-del" aria-label="${a.carried ? 'Take' : 'Delete'} action item ${esc(num)}${a.carried ? ' off this meeting' : ''}">×</button>
       ${a.carried ? `<div class="ai-sub">
         <select class="ai-status" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <textarea class="ai-note" rows="1" placeholder="Update at this meeting" inputmode="${im}" aria-label="Update on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
+        <textarea class="ai-note" rows="1" placeholder="Update…" inputmode="${im}" aria-label="Update on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
         ${hist ? `<div class="ai-hist">${esc(hist)}</div>` : ''}
       </div>` : ''}
     </div>`;
   };
   const m = meetingOf(cur);
-  box.innerHTML = `<div class="ai-title"><b>Action items</b><span class="ai-count">${acts.length ? `${open} open` : ''}</span>
-      ${key ? `<button type="button" class="ai-log">☰ ${esc(m.series || cur.project || 'Series')} log</button>` : ''}</div>
+  box.innerHTML = `${key ? `<div class="ai-title"><button type="button" class="ai-log">☰ ${esc(m.series || cur.project || 'Series')} log</button></div>` : ''}
     ${old.length || miss.length ? `<div class="ai-review">
       <div class="ai-sec"><b>Review first:</b> open items from earlier meetings${old.length ? ` <span>(${old.filter((a) => !a.done).length} open)</span>` : ''}</div>
       ${miss.length ? `<button type="button" class="ai-bring">↓ Bring in ${miss.length} open item${miss.length > 1 ? 's' : ''} from “${esc(noteTitle(prev))}”</button>` : ''}
@@ -1399,8 +1532,16 @@ function renderActions() {
     ${fresh.length ? head + fresh.map(row).join('') : ''}
     ${fresh.length ? '' : `<p class="ai-none">${old.length || miss.length ? 'No new action items yet.' : 'No action items yet.'}</p>`}
     <button type="button" class="ai-add">＋ Add action item</button>`;
-  box.hidden = false;
-  for (const t of $$('.ai-text, .ai-note', box)) fitCell(t);
+  // the bar: what's there, at a glance; tap it to drop the table down
+  const pane = aiSideOn(), down = pane || isAiOpen(cur), olds = old.filter((a) => !a.done).length;
+  const sum = [acts.some((a) => a.text.trim()) ? `${open} open` : 'none yet', olds ? `${olds} from earlier meetings` : '', miss.length ? `${miss.length} to bring in` : ''].filter(Boolean).join(' · ');
+  aiFold.innerHTML = `<button type="button" class="aif-toggle" aria-expanded="${!pane && down}" ${pane ? 'disabled' : ''}><span class="aif-arrow">${pane ? '⇥' : down ? '▾' : '▸'}</span><b>Action items</b><span class="aif-sum">${esc(sum)}${pane ? ' · in the side pane' : ''}</span></button>` +
+    (pane ? '<button type="button" class="aif-back">⇤ Back on the page</button>'
+      : `<button type="button" class="aif-add" aria-label="Add an action item">＋ Add</button><button type="button" class="aif-side" aria-label="Open the action items in a side pane">⇥ Side pane</button>`);
+  aiWrap.hidden = false;
+  box.hidden = !down;
+  placeActions();
+  for (const t of $$('.ai-text, .ai-note, .ai-due', box)) fitCell(t);
 }
 
 /** A new action item (after another one, or at the end), ready to write in. */
@@ -1408,7 +1549,8 @@ function addAction(afterId) {
   if (!cur) return;
   pushUndo();
   const acts = noteActions();
-  const a = { id: uid('a'), text: '', owner: '', due: '', status: 'open', done: false, seq: Math.max(0, ...acts.filter((x) => !x.carried).map((x) => x.seq)) + 1, note: '' };
+  if (!aiSideOn()) setAiOpen(cur, true);
+  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, seq: Math.max(0, ...acts.filter((x) => !x.carried).map((x) => x.seq)) + 1, note: '' };
   const i = afterId && !(acts.find((x) => x.id === afterId) || {}).carried ? acts.findIndex((x) => x.id === afterId) : -1;
   acts.splice(i < 0 ? acts.length : i + 1, 0, a);
   save();
@@ -1424,8 +1566,9 @@ actionsEl.addEventListener('input', (e) => {
   const a = actionOf(e.target);
   if (!a) return;
   if (e.target.classList.contains('ai-text')) { pushUndo(true); a.text = e.target.value; fitCell(e.target); }
-  else if (e.target.classList.contains('ai-owner-in')) { pushUndo(true); a.owner = e.target.value; }
+  else if (e.target.classList.contains('ai-owner-in')) { pushUndo(true); a.owner = e.target.value; if (rpPop && rpPop.dataset.ai === a.id) closeParties(); }
   else if (e.target.classList.contains('ai-note')) { pushUndo(true); a.note = e.target.value; fitCell(e.target); }
+  else if (e.target.classList.contains('ai-due')) { fitCell(e.target); return; }
   else return;
   save();
 });
@@ -1440,17 +1583,38 @@ actionsEl.addEventListener('change', (e) => {
     renderList();
     return;
   }
-  if (!e.target.classList.contains('ai-due')) return;
-  const a = actionOf(e.target);
-  if (!a || a.due === e.target.value) return;
-  pushUndo();
-  a.due = e.target.value;
-  e.target.closest('.ai-row').classList.toggle('overdue', isOverdue(a));
-  save();
+  if (e.target.classList.contains('ai-created')) {
+    const a = actionOf(e.target);
+    if (!a) return;
+    const v = parseTarget(e.target.value);              // a day, or it stays as it was
+    if (isISODay(v) && v !== a.created) { pushUndo(); a.created = v; save(); }
+    e.target.value = fmtDue(a.created);
+    return;
+  }
+  if (e.target.classList.contains('ai-dpick')) return setTarget(actionOf(e.target), e.target.value);
+  if (e.target.classList.contains('ai-due')) return setTarget(actionOf(e.target), parseTarget(e.target.value));
+  if (e.target.classList.contains('ai-owner-in')) {          // written: tidied to “Paul, Jane Doe”
+    const a = actionOf(e.target);
+    if (!a) return;
+    a.owner = partiesOf(e.target.value).join(', ');
+    e.target.value = a.owner;
+    save();
+  }
 });
+function setTarget(a, v) {
+  if (!a) return;
+  const row = $(`.ai-row[data-ai="${CSS.escape(a.id)}"]`);
+  if (a.due !== v) { pushUndo(); a.due = v; save(); }
+  if (!row) return;
+  $('.ai-due', row).value = fmtDue(a.due);
+  fitCell($('.ai-due', row));
+  $('.ai-dpick', row).value = isISODay(a.due) ? a.due : '';
+  row.classList.toggle('overdue', isOverdue(a));
+}
 actionsEl.addEventListener('keydown', (e) => {
   // Enter in an action item: the next action item
   if (e.key === 'Enter' && !e.shiftKey && e.target.classList.contains('ai-text')) { e.preventDefault(); addAction(e.target.closest('.ai-row').dataset.ai); }
+  else if (e.key === 'Enter' && e.target.classList.contains('ai-due')) { e.preventDefault(); e.target.blur(); }
 });
 actionsEl.addEventListener('click', async (e) => {
   if (e.target.closest('.ai-add')) return addAction();
@@ -1484,21 +1648,84 @@ actionsEl.addEventListener('click', async (e) => {
     renderList();
     toast(a.carried ? 'Taken off this meeting (it stays in the earlier minutes)' : 'Action item deleted', 'Undo', undo);
   } else if (e.target.closest('.ai-pick')) {
-    const people = meetingOf(cur).attendees;
-    const more = projectPeople(cur.project).filter((p) => !people.some((x) => personKey(x) === personKey(p)));
-    const v = await menu(e.target.closest('.ai-pick'), [
-      { note: people.length || more.length ? 'Owner' : 'Add attendees in Document info to pick them here' },
-      ...people.map((p) => ({ label: personLabel(p), value: 'p:' + p.name, checked: a.owner === p.name })),
-      ...(more.length ? ['-', { note: `Also on ${cur.project}` }, ...more.map((p) => ({ label: personLabel(p), value: 'p:' + p.name, checked: a.owner === p.name }))] : []),
-      ...(a.owner ? ['-', { label: 'No owner', value: 'clear' }] : []),
+    if (rpPop && rpPop.dataset.ai === a.id) closeParties(); else openParties(a);
+  } else if (e.target.closest('.ai-tpick')) {
+    const m = meetingOf(cur), nx = m.next ? fmtDue(dayOf(m.next)).replace(/\/\d+$/, '') : '';
+    const v = await menu(e.target.closest('.ai-tpick'), [
+      { note: 'Target' },
+      { label: '📅 Pick a date…', value: 'date' },
+      ...(nx ? [{ label: `Prior to ${nx} meeting`, value: `w:Prior to ${nx} meeting` }] : [{ label: 'Prior to next meeting', value: 'w:Prior to next meeting' }]),
+      { label: 'TBD', value: 'w:TBD', checked: a.due === 'TBD' },
+      { label: 'ASAP', value: 'w:ASAP', checked: a.due === 'ASAP' },
+      { label: 'Ongoing', value: 'w:Ongoing', checked: a.due === 'Ongoing' },
+      { note: 'Or write it: 12/3, Prior to 12/8 call, 12/7 or 12/8' },
+      ...(a.due ? ['-', { label: 'Clear', value: 'clear' }] : []),
     ]);
     if (!v) return;
-    pushUndo();
-    a.owner = v === 'clear' ? '' : v.slice(2);
-    save();
-    renderActions();
+    if (v === 'date') {
+      const d = $(`.ai-row[data-ai="${CSS.escape(a.id)}"] .ai-dpick`);
+      try { d.showPicker(); } catch { d.focus(); d.click(); }
+    } else setTarget(a, v === 'clear' ? '' : v.slice(2));
   }
 });
+actionsEl.addEventListener('focusin', (e) => {          // the meeting's people come up as you go to write who's responsible
+  if (!e.target.classList.contains('ai-owner-in')) return;
+  const a = actionOf(e.target);
+  if (a && !(rpPop && rpPop.dataset.ai === a.id)) openParties(a);
+});
+
+// ---------- responsible parties: the meeting's attendees (and the project's people), one or more ----------
+let rpPop = null;
+function closeParties() { if (rpPop) { rpPop.remove(); rpPop = null; } }
+function openParties(a) {
+  closeParties();
+  const row = $(`.ai-row[data-ai="${CSS.escape(a.id)}"]`);
+  if (!row || !cur) return;
+  const people = meetingOf(cur).attendees;
+  const more = projectPeople(cur.project).filter((p) => !people.some((x) => personKey(x) === personKey(p)));
+  const pop = el('<div class="rp-pop" role="group" aria-label="Responsible parties"></div>');
+  pop.dataset.ai = a.id;
+  const draw = () => {
+    const on = new Set(partiesOf(a.owner).map((x) => x.toLowerCase()));
+    const chip = (p) => `<button type="button" class="rp-chip" data-name="${esc(p.name)}" aria-pressed="${on.has(p.name.toLowerCase())}">${on.has(p.name.toLowerCase()) ? '✓ ' : ''}${esc(p.name)}${p.company ? ` <i>${esc(p.company)}</i>` : ''}</button>`;
+    pop.innerHTML = (people.length ? `<div class="rp-label">Attendees</div><div class="rp-chips">${people.map(chip).join('')}</div>` : '') +
+      (more.length ? `<div class="rp-label">Also on ${esc(cur.project)}</div><div class="rp-chips">${more.map(chip).join('')}</div>` : '') +
+      (!people.length && !more.length ? '<p class="rp-none">Add the meeting’s attendees to pick them here.</p><button type="button" class="rp-att">＋ Attendees…</button>' : '') +
+      '<div class="rp-foot"><span>Pick one or more, or write names with commas</span><button type="button" class="rp-done">Done</button></div>';
+  };
+  draw();
+  document.body.append(pop);
+  const r = $('.ai-owner', row).getBoundingClientRect(), w = Math.min(340, innerWidth - 16);
+  pop.style.width = w + 'px';
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
+  pop.style.top = r.bottom + 4 + 'px';
+  requestAnimationFrame(() => { const h = pop.offsetHeight; if (r.bottom + 4 + h > innerHeight - 8) pop.style.top = Math.max(8, r.top - h - 4) + 'px'; });
+  pop.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });   // the field keeps the cursor
+  pop.addEventListener('click', (e) => {
+    if (e.target.closest('.rp-done')) return closeParties();
+    if (e.target.closest('.rp-att')) { closeParties(); return editInfo('meeting'); }
+    const c = e.target.closest('[data-name]');
+    if (!c) return;
+    const names = partiesOf(a.owner), k = names.findIndex((x) => x.toLowerCase() === c.dataset.name.toLowerCase());
+    if (k < 0) names.push(c.dataset.name); else names.splice(k, 1);
+    pushUndo();
+    a.owner = names.join(', ');
+    const inp = $(`.ai-row[data-ai="${CSS.escape(a.id)}"] .ai-owner-in`);
+    if (inp) inp.value = a.owner;
+    save();
+    draw();
+  });
+  rpPop = pop;
+}
+document.addEventListener('pointerdown', (e) => {
+  if (rpPop && !rpPop.contains(e.target) && !e.target.closest(`.ai-row[data-ai="${CSS.escape(rpPop.dataset.ai)}"] .ai-owner`)) closeParties();
+}, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && rpPop) { closeParties(); e.stopPropagation(); } }, true);
+addEventListener('resize', closeParties);
+document.addEventListener('focusin', (e) => {        // gone on to another field: the list goes too
+  if (rpPop && !rpPop.contains(e.target) && !e.target.closest(`.ai-row[data-ai="${CSS.escape(rpPop.dataset.ai)}"] .ai-owner`)) closeParties();
+});
+$('#note-scroll').addEventListener('scroll', closeParties, { passive: true });
 $('#note-meeting').addEventListener('click', (e) => {
   const p = e.target.closest('[data-att]'), all_ = e.target.closest('.mt-all');
   if (!p && !all_) { editInfo('meeting'); return; }
@@ -2656,6 +2883,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
         attendees: att,
         actions: mt.actions || [],
         dropped: mt.dropped || [],
+        actionsAt: mt.actionsAt || '',
       };
     })(),
   };
@@ -2793,6 +3021,7 @@ function photoBlockEl(b, k = 0) {
 
 function renderBlocks() {
   const box = $('#blocks');
+  if (box.contains(aiWrap)) $('#note-meeting').after(aiWrap);
   const active = document.activeElement && document.activeElement.closest && document.activeElement.closest('.blk-text');
   const keep = active && { id: active.dataset.id, s: document.activeElement.selectionStart, e: document.activeElement.selectionEnd };
   // Files already on the page stay put while they're in the same order: moved, a PDF would load again.
@@ -2810,6 +3039,7 @@ function renderBlocks() {
   for (const ta of $$('.tb-ta', box)) { setInputMode(ta); autosize(ta); }
   lineUpBlocks();
   showFiles();
+  placeActions();
   if (keep) focusText(keep.id, keep.s, keep.e);
 }
 
@@ -2944,6 +3174,9 @@ async function sectionMenu(b, anchor) {
     { label: '↑ Move up', value: 'up', disabled: k === 0 },
     { label: '↓ Move down', value: 'down', disabled: k === secs.length - 1 },
     '-',
+    ...(isMeeting(cur) ? (actionsAnchor(cur) === b ? [{ label: '↥ Move the action items to the top', value: 'acts-top' }]
+      : [{ label: '☑ Put the action items here', value: 'acts-here' }]) : []),
+    '-',
     { label: 'Remove the heading (keep the writing)', value: 'unhead' },
     { label: '🗑 Delete the section', value: 'delete', danger: true },
   ]);
@@ -2959,7 +3192,13 @@ async function sectionMenu(b, anchor) {
     const name = await askSectionName('Add a section');
     if (name) addSection(name, secs[k].end);
   } else if (v === 'up' || v === 'down') moveSection(k, v === 'up' ? -1 : 1);
-  else if (v === 'unhead') {
+  else if (v === 'acts-here' || v === 'acts-top') {
+    pushUndo();
+    cur.meeting = { ...meetingOf(cur), actionsAt: v === 'acts-top' ? 'top' : b.id };
+    save();
+    renderActions();
+    aiWrap.scrollIntoView({ block: 'nearest' });
+  } else if (v === 'unhead') {
     pushUndo();
     delete b.head;
     delete b.hint;
@@ -3355,7 +3594,7 @@ function runKey(k) {
   const f = document.activeElement;
   // a field of its own (an action item, the Clue notes, the title): the key works there
   const inField = f && f.closest && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date' && f.type !== 'number' &&
-    (f.closest('#note-actions, #clue-side') || (f.id === 'note-title' && (k === 'space' || k === 'bksp')));
+    (f.closest('#note-actions, #clue-side, #ai-side') || (f.id === 'note-title' && (k === 'space' || k === 'bksp')));
   if (inField) {
     lastKeyT = performance.now();
     if (k === 'enter' && f.classList.contains('ai-text')) addAction(f.closest('.ai-row').dataset.ai);
@@ -3550,6 +3789,7 @@ function viewPhoto(b) {
 
 // clicks on blocks
 blocksEl.addEventListener('click', async (e) => {
+  if (e.target.closest('#ai-wrap')) return;          // the action items, in a section: their own
   const blk = e.target.closest('.blk');
   if (!blk) {
     if (e.target === blocksEl) {
@@ -4044,8 +4284,9 @@ async function nextInSeries(src) {
   n.title = lm.series ? `${lm.series} #${no}` : /#\s*\d+/.test(last.title || '') ? last.title.replace(/#\s*\d+/, '#' + no) : `${noteTitle(last)} #${no}`;
   n.project = last.project || '';
   if (last.folder) n.folder = last.folder; else delete n.folder;
-  const carried = carryFrom(last);
-  n.meeting = { ...emptyMeeting(), series: lm.series, number: no, location: lm.location, purpose: lm.purpose,
+  const carried = carryFrom(last), lastAt = actionsAnchor(last);
+  const at = lastAt && lm.actionsAt === lastAt.id ? n.blocks.find((b) => b.head === lastAt.head) : null;
+  n.meeting = { ...emptyMeeting(), ...(at ? { actionsAt: at.id } : lm.actionsAt === 'top' ? { actionsAt: 'top' } : {}), series: lm.series, number: no, location: lm.location, purpose: lm.purpose,
     when: lm.next && Date.parse(lm.next) > Date.now() - 864e5 ? lm.next : '',
     attendees: lm.attendees.map((a) => ({ name: a.name, company: a.company })), actions: carried };
   all.unshift(n);
@@ -4074,9 +4315,9 @@ async function seriesLog(n) {
   }
   const its = [...items.values()];
   const openOnes = its.filter((e) => e.a.status !== 'closed');
-  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
+  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
     `<td><button value="open:${esc(e.lastId)}" class="sl-link">#${e.last}</button></td></tr>`;
-  const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Owner</th><th>Due</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
+  const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Responsible party</th><th>Created</th><th>Target</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
   const r = await dialog({
     title: `${name}${n.project && m.series ? ' · ' + n.project : ''}`,
     cls: 'dlg-wide series-dlg',
@@ -4285,6 +4526,7 @@ const blobToDataURL = (blob) => new Promise((res, rej) => {
 const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'Note';
 
 function noteText(n) {
+  let actStart = 0, actLines = null;
   const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · ')];
   if (isMeeting(n)) {
     const m = meetingOf(n), no = meetingNo(n), sl = seriesLabel(n);
@@ -4294,7 +4536,8 @@ function noteText(n) {
     if (m.location) out.push('Location: ' + m.location);
     if (m.attendees.length) out.push('Attendees: ' + m.attendees.map((a) => personLabel(a) + (a.at ? ` – ${ATTEND[a.at]}` : '')).join(', '));
     if (m.next) out.push('Next meeting: ' + fmtCreated(m.next));
-    const line = (a) => `${itemNum(a, no)}. ${a.text}${a.owner ? ' — ' + a.owner : ''}${a.due ? ' — due ' + fmtDue(a.due) : ''}${a.status !== 'open' ? ` (${STATUSES[a.status].toLowerCase()})` : ''}`;
+    actStart = out.length;
+    const line = (a) => `${itemNum(a, no)}. ${a.text}${a.owner ? ' — ' + a.owner : ''}${a.created ? ' — created ' + fmtDue(a.created) : ''}${a.due ? ' — target ' + fmtDue(a.due) : ''}${a.status !== 'open' ? ` (${STATUSES[a.status].toLowerCase()})` : ''}`;
     const old = m.actions.filter((a) => a.carried && a.text.trim()), fresh = m.actions.filter((a) => !a.carried && a.text.trim());
     if (old.length) {
       out.push('Open items from earlier meetings:');
@@ -4306,6 +4549,8 @@ function noteText(n) {
       }
     }
     if (fresh.length) { out.push(old.length ? 'New action items:' : 'Action items:'); fresh.forEach((a) => out.push(line(a))); }
+    const anchor = actionsAnchor(n);
+    if (anchor) actLines = out.splice(actStart);
   }
   if (typeOf(n).id === 'clue') {
     const s = clueSummary(n);
@@ -4319,7 +4564,9 @@ function noteText(n) {
   let pk = 0, item = 0;
   for (const b of n.blocks) {
     if (b.type === 'text') {
-      if (b.head && (agenda || !empty.has(b.id))) out.push('', agenda ? `${++item}. ${b.head}` : b.head.toUpperCase());
+      const here = actLines && actLines.length && b === actionsAnchor(n);
+      if (b.head && (agenda || !empty.has(b.id) || here)) out.push('', agenda ? `${++item}. ${b.head}` : b.head.toUpperCase());
+      if (here) out.push(...actLines);
       if (b.text.trim()) out.push(b.text.replace(/ /g, ' '));
     } else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
     else if (b.type === 'file') out.push(`[File: ${b.name}]`);
@@ -4346,10 +4593,12 @@ function fileURL(p) {
 async function noteHTML(n, print = false, embed = false) {
   const files = [];
   const parts = [], empty = emptySections(n.blocks), photos = [], agenda = typeOf(n).id === 'agenda';
+  const anchor = J.isOutline(n) ? null : actionsAnchor(n), acts = actionsHTML(n);
   let item = 0;
   for (const b of n.blocks) {
     if (b.type === 'text') {
-      if (b.head && (agenda || !empty.has(b.id))) parts.push(`<h2 class="sec">${agenda ? `${++item}. ` : ''}${esc(b.head)}</h2>`);
+      if (b.head && (agenda || !empty.has(b.id) || (b === anchor && acts))) parts.push(`<h2 class="sec">${agenda ? `${++item}. ` : ''}${esc(b.head)}</h2>`);
+      if (b === anchor) parts.push(acts.replace(/<h2>/g, '<h3>').replace(/<\/h2>/g, '</h3>'));
       if (b.text.trim()) parts.push(`<p class="t">${esc(b.text)}</p>`);
     }
     else if (b.type === 'ink') {
@@ -4377,7 +4626,7 @@ html{background:${pp.bg}}
 body{font:18px/1.7 ${FONTS[st.font].css};color:${st.color};background:${pp.bg};max-width:760px;margin:0 auto;padding:24px 16px 48px 56px;
   background-image:linear-gradient(90deg,transparent 36px,${pp.margin} 36px,${pp.margin} 38px,transparent 38px)}
 h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px;margin:0 0 24px}
-.ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}.ai .hist{margin-top:4px;font-size:13px;opacity:.65}h2{font-size:20px;margin:28px 0 4px}
+.ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}.ai .hist{margin-top:4px;font-size:13px;opacity:.65}h3{font-size:15px;margin:12px 0 2px}h2{font-size:20px;margin:28px 0 4px}
 .m{border-collapse:collapse;margin:0 0 24px;font-size:16px}.m th{text-align:left;vertical-align:top;padding:4px 18px 4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;white-space:nowrap}.m td{padding:4px 0}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px;line-height:1.4}.att a{color:#1a56db}.att .clip{text-decoration:none}.att .where{font-size:12px;color:#6b6b70;padding-left:1.6em}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
@@ -4385,7 +4634,7 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 ${print ? 'html,body{background:#fff;background-image:none;color:#1c1c1e}body{padding:0!important;max-width:none;font-size:15px;line-height:1.55}h1{font-size:26px}h2{font-size:17px;margin-top:20px}.ai,.m,.att,.pl{font-size:14px}tr{break-inside:avoid}h2{break-after:avoid}' : ''}
 ${J.isOutline(n) ? J.JOURNAL_CSS : ''}</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
 ${J.isOutline(n) ? J.journalHTML(n) : parts.join('\n')}
-${actionsHTML(n)}
+${anchor ? '' : acts}
 ${photos.length ? `<h2>Photo log</h2><ul class="pl">${photos.map((b, i) => `<li><b>Photo ${i + 1}</b>${b.desc ? ' — ' + esc(b.desc) : ''}${b.taken ? ` <span>· ${esc(fmtCreated(b.taken))}</span>` : ''}</li>`).join('')}</ul>` : ''}
 ${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detective notes</h2><p>${s.answer.map(esc).join('<br>')}</p>${s.log.length ? `<ol>${s.log.map((l) => `<li>${esc(l.replace(/^T\d+\. /, ''))}</li>`).join('')}</ol>` : ''}${s.notes.length ? `<h3>Notes</h3><ul>${s.notes.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`; })() : ''}
 </body></html>`;
@@ -4591,7 +4840,8 @@ $('#note-menu').addEventListener('click', async (e) => {
     { label: 'ⓘ Document info…', value: 'info' },
     { label: '📁 Move to folder…', value: 'move' },
     ...(typeOf(cur).id === 'agenda' ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
-    ...(isMeeting(cur) ? [{ label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
+    ...(isMeeting(cur) ? [{ label: aiSideOn() ? '⇤ Action items back on the page' : '⇥ Action items in a side pane', value: 'ai-side' },
+      { label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
     '-',
     { label: '📎 Add a file…', value: 'file-add' },
     { label: typeOf(cur).id === 'agenda' ? '＋ Add an agenda item…' : '＋ Add a section…', value: 'sec-add' },
@@ -4610,6 +4860,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   else if (v === 'move') moveToFolder($('#note-menu'), cur);
   else if (v === 'to-minutes') toMinutes();
   else if (v === 'next-meeting') nextInSeries(cur);
+  else if (v === 'ai-side') setAiSide(!aiSideOn());
   else if (v === 'series-log') seriesLog(cur);
   else if (v === 'file-add') addFiles(await F.pickFiles());
   else if (v === 'sec-add') { const name = await askSectionName(typeOf(cur).id === 'agenda' ? 'Add an agenda item' : 'Add a section'); if (name) addSection(name); }
