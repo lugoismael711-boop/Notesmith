@@ -31,8 +31,10 @@
       <div class="search"><input id="search" type="search" placeholder="Search notes, photo descriptions…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"></div>
       <div class="list-tools">
         <button type="button" id="sort-btn" aria-haspopup="menu" aria-label="Sort the list">⇅ <span id="sort-label">Date created</span> ▾</button>
+        <button type="button" id="new-folder" aria-label="New folder">＋ Folder</button>
         <span id="note-count"></span>
       </div>
+      <nav id="folder-bar" aria-label="Folders" hidden></nav>
       <!-- a reminder to back up, once a week -->
       <div id="backup-nag" role="status" hidden>
         <b>Back up your notes</b>
@@ -65,6 +67,7 @@
             <input id="note-title" type="text" placeholder="Title" autocomplete="off" aria-label="Title">
             <button type="button" id="note-info" aria-label="Document info: type and date"><span id="note-type" class="type-pill"></span><span id="note-project" hidden></span><span id="note-date"></span></button>
           </div>
+          <button type="button" id="note-folder" hidden></button>
           <div id="note-meeting" role="button" tabindex="0" aria-label="Meeting details: tap to edit" hidden></div>
           <section id="note-actions" aria-label="Action items" hidden></section>
           <section id="note-clue" aria-label="Clue tracker" hidden></section>

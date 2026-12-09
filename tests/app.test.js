@@ -1334,6 +1334,73 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await dp.waitForFunction(() => !window.__notesmith.current);
   const d3 = await dp.evaluate(() => window.__drop(['notes.txt'], 900, 400));
   ok(d3.prevented && (await dp.textContent('#toast')).includes('Open a note'), 'no note open: a dropped file goes nowhere, and says why');
+
+  // folders: file documents away
+  {
+    const folderOf = (t) => dp.evaluate((t) => window.__notesmith.notes.find((n) => n.title === t).folder || '', t);
+    const names = () => dp.$$eval('#note-list .folder-item', (l) => l.map((x) => x.dataset.folder));
+    const cards = () => dp.$$eval('#note-list .note-item b', (l) => l.map((x) => x.textContent));
+    const typeName = async (v) => { await dp.fill('.dlg input[name="folder"]', v); await dp.click('.dlg button[value="ok"]'); await dp.waitForSelector('.dlg', { state: 'detached' }); };
+    ok(await dp.isHidden('#folder-bar') && !(await names()).length, 'no folders yet: the list as it was');
+    await dp.click('#new-folder');
+    await typeName('Jobs / NHSQ');
+    await dp.click('#new-folder');
+    await typeName('Personal');
+    ok((await names()).join() === 'Jobs,Personal' && await dp.isVisible('#folder-bar'), '＋ Folder: “Jobs / NHSQ” makes NHSQ inside Jobs; folders at the top of the list');
+    const before = (await cards()).length;
+    await dp.locator('#note-list .note-item:has-text("OAC meeting #13")').dragTo(dp.locator('.folder-item[data-folder="Jobs"]'));
+    ok(await folderOf('OAC meeting #13') === 'Jobs' && (await cards()).length === before - 1 && (await dp.textContent('#toast')).includes('Moved to “Jobs”'),
+      'drag a document onto a folder: filed there, off the top of the list');
+    await dp.click('.folder-item[data-folder="Jobs"] .fo-open');
+    ok((await cards()).join() === 'OAC meeting #13' && (await names()).join() === 'Jobs/NHSQ' && (await dp.textContent('#folder-bar')).includes('All›Jobs'),
+      'open a folder: its folders and documents, and where you are (📁 All › Jobs)');
+    await dp.click('#note-list .note-item');
+    await dp.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.title === 'OAC meeting #13');
+    ok((await dp.textContent('#note-folder')) === '📁 Jobs', 'the document shows its folder');
+    await dp.click('#note-folder');
+    await dp.click('.menu [data-v="f:Jobs/NHSQ"]');
+    ok(await folderOf('OAC meeting #13') === 'Jobs/NHSQ' && (await dp.textContent('#note-folder')) === '📁 Jobs › NHSQ', 'tap it: move to another folder');
+    await dp.click('.folder-item[data-folder="Jobs/NHSQ"] .fo-open');
+    await newDoc(dp, 'note', 'Punch L3');
+    ok(await folderOf('Punch L3') === 'Jobs/NHSQ', 'a new document starts in the folder you’re in');
+    await dp.click('#note-menu');
+    await dp.click('.menu [data-v="move"]');
+    await dp.click('.menu [data-v="f:"]');
+    ok(await folderOf('Punch L3') === '' && (await cards()).join() === 'OAC meeting #13', '⋯ › Move to folder › No folder');
+    await dp.click('#toast button');
+    ok(await folderOf('Punch L3') === 'Jobs/NHSQ', 'Undo');
+    await dp.locator('#note-list .note-item:has-text("Punch L3")').dragTo(dp.locator('.fb-crumb[data-folder=""]'));
+    ok(await folderOf('Punch L3') === '', 'drag onto 📁 All: out of its folder');
+    await dp.fill('#search', 'oac meeting #13');
+    ok((await dp.textContent('#note-list .note-item .ni-folder')) === '📁 Jobs › NHSQ' && await dp.isHidden('#folder-bar'), 'search looks in every folder, and says where each one is');
+    await dp.fill('#search', 'nhsq');
+    ok((await cards()).includes('OAC meeting #13'), 'search finds a folder’s documents by its name');
+    await dp.fill('#search', '');
+    await dp.goto(URL_ + '#/');
+    await dp.waitForSelector('#folder-bar:not([hidden])');
+    ok((await dp.textContent('#folder-bar')).includes('All›Jobs›NHSQ'), 'opened again: the folder you were in');
+    await files(dp);
+    await dp.click('.fb-crumb[data-folder=""]');
+    await dp.click('.folder-item[data-folder="Jobs"] .fo-more');
+    await dp.click('.menu [data-v="rename"]');
+    await typeName('Projects');
+    ok(await folderOf('OAC meeting #13') === 'Projects/NHSQ' && (await names()).join() === 'Personal,Projects', 'rename a folder: what’s in it goes with it');
+    await dp.click('#sort-btn');
+    await dp.click('.menu [data-v="flat"]');
+    ok(await dp.isHidden('#folder-bar') && (await cards()).includes('OAC meeting #13'), 'Sort › every folder’s documents together');
+    await dp.click('#sort-btn');
+    await dp.click('.menu [data-v="flat"]');
+    await dp.click('.folder-item[data-folder="Projects"] .fo-more');
+    await dp.click('.menu [data-v="delete"]');
+    ok((await dp.textContent('.dlg')).includes('1 document move to the top of the list'), 'delete a folder: it says where its documents go');
+    await dp.click('.dlg button[value="ok"]');
+    await dp.waitForFunction(() => !document.querySelector('.folder-item[data-folder="Projects"]'));
+    ok(await folderOf('OAC meeting #13') === '' && (await names()).join() === 'Personal', '…they’re at the top, and the folder’s gone');
+    await dp.click('#toast button');
+    ok(await folderOf('OAC meeting #13') === 'Projects/NHSQ' && (await names()).join() === 'Personal,Projects', 'Undo: the folder and its documents are back');
+    const bk = await dp.evaluate(() => JSON.parse(localStorage.getItem('folders')));
+    ok(bk.includes('Personal') && bk.includes('Projects/NHSQ'), 'folders kept, empty ones too');
+  }
   await desk.close();
   ok(!(await page.isVisible('#add-file')), 'iPad: no File button (files can still be dropped, or added from ⋯)');
   }
