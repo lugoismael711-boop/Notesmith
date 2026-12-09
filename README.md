@@ -114,7 +114,8 @@ What the program adds:
 - **Files are links, not copies.** Drop a file on the page (or 📎 **File**) and Notesmith keeps where it is on the computer, shown under its name. Nothing is copied into Notesmith.
 - **Click a file's name to open it** in its own program (Word, Excel, Bluebeam…). Change it and save it where it is: the page shows the new version within seconds. ⋯ on a file: *Show in its folder*, *Copy where it is*. If a file is moved or renamed, the page says so, with **Find it…**.
 - **Email the minutes (or the agenda), with their files:** the note's ⋯ menu › *Email the minutes, with their files…*. The minutes are made into a PDF (kept in *Documents › Notesmith › Minutes*), and a new Outlook email opens with the PDF and every linked file attached as it is now, a short note with the action items, and your signature. Add who it's to and send. Without classic Outlook, a draft email file opens in your email program instead.
-- **Save as a PDF…** for any note.
+- **Save as a PDF…** for any note. In the PDF each file's name links to the file where it is, and the line under it to its folder; the 📎 opens a copy of the file kept inside the PDF, so whoever gets it can open or save the file too (they're also in the PDF's attachments list).
+- **Files start folded** (just the name and where it is): ▸ shows the preview, ▾ hides it again.
 - **Updates by itself:** a new version downloads in the background and Notesmith says *A new version of Notesmith is ready · Update* (closing the program installs it too).
 
 The program keeps its own notes, apart from the browser's: in the browser, ⋯ › *Back up all notes*, then in the program ⋯ › *Restore from a backup*.

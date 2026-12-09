@@ -78,6 +78,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     for (const type of ['dragenter', 'dragover', 'drop']) t.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
   }, at);
   await page.waitForFunction(() => document.querySelectorAll('.blk-file').length === 2, null, { timeout: 5000 });
+  ok(await page.evaluate(() => [...document.querySelectorAll('.blk-file')].every((n) => n.dataset.view === 'name')), 'folded: just the name and where it is');
+  for (const k of ['sheet', 'doc']) await page.click(`.blk-file[data-kind="${k}"] .fl-toggle`);
   await page.waitForSelector('.blk-file[data-kind="sheet"] .xl-grid', { timeout: 5000 });
   const recs = await page.evaluate(async () => {
     const db = await new Promise((res) => { const r = indexedDB.open('notesmith'); r.onsuccess = () => res(r.result); });
@@ -114,6 +116,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await main((_e, p) => { global.__pick = p; }, [csv]);
   await page.click('#add-file');
   await page.waitForFunction(() => document.querySelectorAll('.blk-file').length === 3, null, { timeout: 5000 });
+  await page.click('.blk-file[data-kind="csv"] .fl-toggle');
   await page.waitForSelector('.blk-file[data-kind="csv"] table', { timeout: 5000 });
   ok((await page.textContent('.blk-file[data-kind="csv"] .fl-path')) === csv, 'picked: kept by where it is');
   fs.writeFileSync(csv, 'Activity,Start\nL4 embeds,12/10\nCurtain wall east,12/14\n');
@@ -158,6 +161,24 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.click('.menu [data-v="pdf"]');
   await page.waitForFunction(() => /PDF/.test(document.querySelector('#toast').textContent), null, { timeout: 15000 }).catch(() => {});
   ok(fs.existsSync(path.join(docs, 'saved.pdf')) && fs.readFileSync(path.join(docs, 'saved.pdf')).subarray(0, 4).toString() === '%PDF', 'Save as a PDF: where you pick');
+  {
+    const { PDFDocument, PDFName, PDFDict, PDFArray } = require(path.join(ROOT, 'desktop', 'node_modules', 'pdf-lib'));
+    const doc = await PDFDocument.load(fs.readFileSync(path.join(docs, 'saved.pdf')));
+    const uris = [], clips = [];
+    for (const pg of doc.getPages()) {
+      const an = pg.node.lookup(PDFName.of('Annots'), PDFArray);
+      for (let k = 0; an && k < an.size(); k++) {
+        const a = an.lookup(k, PDFDict), st = a.lookup(PDFName.of('Subtype')).toString();
+        if (st === '/Link') { const u = a.lookup(PDFName.of('A'), PDFDict).lookup(PDFName.of('URI')); uris.push(decodeURIComponent((u.decodeText ? u.decodeText() : String(u)).replace(/^file:\/\//, ''))); }
+        if (st === '/FileAttachment') clips.push(a.lookup(PDFName.of('FS'), PDFDict).lookup(PDFName.of('UF')).decodeText());
+      }
+    }
+    const names = doc.catalog.lookup(PDFName.of('Names'), PDFDict).lookup(PDFName.of('EmbeddedFiles'), PDFDict).lookup(PDFName.of('Names'), PDFArray);
+    console.log('    links:', uris.join(' | '));
+    ok([xlsx, docx, moved].every((p) => uris.includes(p)) && uris.includes(path.dirname(xlsx)), 'in the PDF: each file’s name links to the file, and the line under it to its folder');
+    ok(clips.length === 3 && clips.includes('RFI log.xlsx') && names.size() === 6, 'and a copy of each file kept in the PDF (📎 opens it; the attachments list has them)');
+    ok(!uris.some((u) => /notesmith\.attach/.test(u)), 'no placeholder links left');
+  }
   await main((_e, p) => { global.__saveTo = p; }, path.join(docs, 'backup.json'));
   await page.click('#app-menu');
   await page.click('.menu [data-v="backup"]');

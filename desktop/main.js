@@ -133,10 +133,63 @@ async function writeOut(name, data) {
   throw new Error('The minutes folder can’t be written to.');
 }
 
-ipcMain.handle('pdf', async (_e, { html, name }) => {
+const EMBED_MAX = 100 * 1024 * 1024;     // files kept in one PDF, all together
+/**
+ * Keep a copy of each linked file inside the PDF, so whoever gets it can open or save the file: the 📎 beside
+ * each one opens its copy (Acrobat, Bluebeam, Edge…), and they're all in the PDF's attachments list too.
+ * The page marks each 📎 with a link to https://notesmith.attach/<n>; that link becomes the attachment.
+ */
+async function embedFiles(pdfBytes, files) {
+  const { PDFDocument, PDFName, PDFDict, PDFArray, PDFString, PDFHexString } = require('pdf-lib');
+  const doc = await PDFDocument.load(pdfBytes);
+  const ctx = doc.context, specs = new Map();
+  let total = 0;
+  const specFor = async (i) => {
+    if (specs.has(i)) return specs.get(i);
+    let spec = null;
+    const p = files[i], st = p ? await stat(p) : { error: 'missing' };
+    if (!st.error && total + st.size <= EMBED_MAX) {
+      total += st.size;
+      const data = await fsp.readFile(p), name = path.basename(p);
+      const ef = ctx.register(ctx.flateStream(data, { Type: 'EmbeddedFile', Params: { Size: data.length, ModDate: PDFString.fromDate(new Date(st.mtime)) } }));
+      spec = { name, ref: ctx.register(ctx.obj({ Type: 'Filespec', F: PDFString.of(name.replace(/[^\x20-\x7e]/g, '_')), UF: PDFHexString.fromText(name), EF: { F: ef, UF: ef }, Desc: PDFHexString.fromText(p) })) };
+    }
+    specs.set(i, spec);
+    return spec;
+  };
+  for (const page of doc.getPages()) {
+    const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    if (!annots) continue;
+    for (let k = annots.size() - 1; k >= 0; k--) {
+      const a = annots.lookupMaybe(k, PDFDict), act = a && a.lookupMaybe(PDFName.of('A'), PDFDict), uri = act && act.lookupMaybe(PDFName.of('URI'), PDFString, PDFHexString);
+      const m = uri && /^https:\/\/notesmith\.attach\/(\d+)/.exec(uri.decodeText ? uri.decodeText() : String(uri));
+      if (!m) continue;
+      const spec = await specFor(+m[1]);
+      if (!spec) { annots.remove(k); continue; }
+      const rect = a.lookup(PDFName.of('Rect'), PDFArray), [x1, y1, x2, y2] = rect.asArray().map((v) => v.asNumber());
+      // drawn by the page itself (the 📎): the annotation only makes it open the file
+      const ap = ctx.register(ctx.formXObject([], { BBox: [0, 0, Math.abs(x2 - x1), Math.abs(y2 - y1)] }));
+      annots.set(k, ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'FileAttachment', Rect: rect, FS: spec.ref, Name: 'Paperclip', F: 4,
+        Contents: PDFHexString.fromText(`${spec.name} (a copy kept in this PDF: open or save it)`), AP: { N: ap } })));
+    }
+  }
+  // the attachments list
+  const all = [...specs.values()].filter(Boolean).sort((a, b) => (a.name < b.name ? -1 : 1));
+  if (all.length) {
+    const names = [];
+    const seen = new Map();      // keys must be different: a second “a.pdf” is “a.pdf (2)”
+    for (const sp of all) { const n = (seen.get(sp.name) || 0) + 1; seen.set(sp.name, n); names.push(PDFHexString.fromText(n > 1 ? `${sp.name} (${n})` : sp.name), sp.ref); }
+    doc.catalog.set(PDFName.of('Names'), ctx.obj({ EmbeddedFiles: ctx.obj({ Names: names }) }));
+  }
+  return { bytes: await doc.save(), kept: all.length, skipped: files.length - all.length };
+}
+
+ipcMain.handle('pdf', async (_e, { html, name, files }) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), safeName(name) + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
   if (r.canceled || !r.filePath) return '';
-  await fsp.writeFile(r.filePath, await makePDF(html));
+  let pdf = await makePDF(html);
+  if (files && files.length) pdf = (await embedFiles(pdf, files.map(String))).bytes;
+  await fsp.writeFile(r.filePath, pdf);
   return r.filePath;
 });
 

@@ -7,7 +7,7 @@ import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photo
 import * as F from './files.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.20.0';
+export const VERSION = '1.21.0';
 
 // ---------- state ----------
 
@@ -2766,6 +2766,7 @@ blocksEl.addEventListener('click', async (e) => {
   const grip = e.target.closest('.ph-grip');
   if (grip) { if (performance.now() - gripT > 250) pickSize(b, await menu(grip, photoSizeItems(b))); return; }
   if (b.type === 'file') {
+    if (e.target.closest('.fl-toggle')) return setFileView(b, fileView(b) === 'name' ? b.open || 'm' : 'name');
     if (e.target.closest('.fl-name')) return openFile(b);
     if (e.target.closest('.fl-big')) return openBig(b);
     if (e.target.closest('.fl-path')) return revealFile(b);
@@ -2806,8 +2807,9 @@ blocksEl.addEventListener('click', async (e) => {
 // A file shows on the page where it was dropped: in an agenda, under its item. In Edge or Chrome it's linked:
 // each time the file is saved (in Excel, Word, Bluebeam…), the page shows the new version within seconds.
 
-const FILE_VIEWS = [['Small', 's'], ['Medium', 'm'], ['Large', 'l'], ['Just its name', 'name']];
-const fileView = (b) => (FILE_VIEWS.some((v) => v[1] === b.view) ? b.view : 'm');
+const FILE_VIEWS = [['Small', 's'], ['Medium', 'm'], ['Large', 'l'], ['Folded: just its name', 'name']];
+/** A file starts folded (just its name, like a drop-down): ▸ opens its preview, at the size it was last open. */
+const fileView = (b) => (FILE_VIEWS.some((v) => v[1] === b.view) ? b.view : 'name');
 const filePvs = new Map();      // what each file's box shows: node → { key, viewKey, free, state, busy, pending, flash }
 let bigFile = null;             // the file open big: { b, el }
 
@@ -2815,6 +2817,7 @@ function fileBlockEl(b) {
   const e = el(`<div class="blk blk-file" data-id="${esc(b.id)}" data-view="${fileView(b)}" data-kind="${F.kindOf(b.name)}">
     <div class="fl-card">
       <div class="fl-bar">
+        <button type="button" class="fl-toggle" aria-label="Show or hide the preview" title="Show or hide the preview"></button>
         <span class="fl-badge" aria-hidden="true">${esc(F.badge(b.name))}</span>
         <button type="button" class="fl-name" title="${F.IN_PROGRAM ? `Open in ${esc(F.appFor(b.name))}` : 'Open it big'}">${esc(b.name)}</button>
         <span class="fl-meta"></span>
@@ -3061,7 +3064,7 @@ function pickFileItem(b, v) {
 function setFileView(b, v) {
   if (fileView(b) === v) return;
   pushUndo();
-  if (v === 'm') delete b.view; else b.view = v;
+  if (v === 'name') delete b.view; else b.view = b.open = v;
   renderBlocks();
   save();
 }
@@ -3442,8 +3445,19 @@ async function exportHTML(n) {
   const { title, html } = await noteHTML(n);
   await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
 }
-/** The note as a web page (`print`: plain, for a PDF to send: white paper, no margin line, dark ink). */
-async function noteHTML(n, print = false) {
+/** A file's place on the computer as a link: C:\\Jobs\\a b.pdf → file:///C:/Jobs/a%20b.pdf (\\\\server\\share → file://server/share). */
+function fileURL(p) {
+  const s = String(p).replace(/\\/g, '/');
+  const enc = (x) => x.split('/').map((seg, i) => (i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg))).join('/');
+  return s.startsWith('//') ? 'file://' + enc(s.slice(2)) : 'file:///' + enc(s.replace(/^\/+/, ''));
+}
+/**
+ * The note as a web page (`print`: plain, for a PDF to send: white paper, no margin line, dark ink).
+ * In the Windows program a file's name links to the file where it is, the line under it to its folder, and
+ * with `embed` the 📎 is a placeholder link the program turns into a copy of the file kept in the PDF.
+ */
+async function noteHTML(n, print = false, embed = false) {
+  const files = [];
   const parts = [], empty = emptySections(n.blocks), photos = [], agenda = typeOf(n).id === 'agenda';
   let item = 0;
   for (const b of n.blocks) {
@@ -3454,7 +3468,12 @@ async function noteHTML(n, print = false) {
     else if (b.type === 'ink') {
       parts.push(`<figure class="ink">${inkSVG(b, 30 * (SIZES[b.size] || 1.4))}${b.recognized ? `<figcaption>${esc(b.recognized)}</figcaption>` : ''}</figure>`);
     } else if (b.type === 'file') {
-      parts.push(`<p class="att">📎 ${esc(b.name)}</p>`);
+      const rec = F.IN_PROGRAM ? await media.load(b.media) : null;
+      if (rec && rec.path) {
+        const i = files.push(rec.path) - 1, dir = F.folderOf(rec.path);
+        parts.push(`<p class="att">${embed ? `<a class="clip" href="https://notesmith.attach/${i}" title="Open the copy kept in this PDF">📎</a>` : '📎'} ` +
+          `<a href="${esc(fileURL(rec.path))}">${esc(b.name)}</a>${dir ? `<br><a class="where" href="${esc(fileURL(dir))}">${esc(dir)}</a>` : ''}</p>`);
+      } else parts.push(`<p class="att">📎 ${esc(b.name)}</p>`);
     } else {
       const rec = await media.load(b.media);
       const src = rec && rec.blob ? await blobToDataURL(rec.blob) : '';
@@ -3474,7 +3493,7 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .ai{border-collapse:collapse;width:100%;margin:8px 0 24px;font-size:16px}.ai th,.ai td{border:1px solid rgba(0,0,0,.25);padding:6px 8px;text-align:left;vertical-align:top}.ai th{font-size:12px;letter-spacing:.06em;text-transform:uppercase}h2{font-size:20px;margin:28px 0 4px}
 .m{border-collapse:collapse;margin:0 0 24px;font-size:16px}.m th{text-align:left;vertical-align:top;padding:4px 18px 4px 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.7;white-space:nowrap}.m td{padding:4px 0}
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
-.ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
+.ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px;line-height:1.4}.att a{color:#1a56db}.att .clip{text-decoration:none}.att .where{font-size:12px;color:#6b6b70;padding-left:1.6em}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
 ${print ? 'html,body{background:#fff;background-image:none;color:#1c1c1e}body{padding:0!important;max-width:none;font-size:15px;line-height:1.55}h1{font-size:26px}h2{font-size:17px;margin-top:20px}.ai,.m,.att,.pl{font-size:14px}tr{break-inside:avoid}h2{break-after:avoid}' : ''}
 </style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
@@ -3483,16 +3502,16 @@ ${actionsHTML(n)}
 ${photos.length ? `<h2>Photo log</h2><ul class="pl">${photos.map((b, i) => `<li><b>Photo ${i + 1}</b>${b.desc ? ' — ' + esc(b.desc) : ''}${b.taken ? ` <span>· ${esc(fmtCreated(b.taken))}</span>` : ''}</li>`).join('')}</ul>` : ''}
 ${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detective notes</h2><p>${s.answer.map(esc).join('<br>')}</p>${s.log.length ? `<ol>${s.log.map((l) => `<li>${esc(l.replace(/^T\d+\. /, ''))}</li>`).join('')}</ol>` : ''}${s.notes.length ? `<h3>Notes</h3><ul>${s.notes.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`; })() : ''}
 </body></html>`;
-  return { title, html };
+  return { title, html, files };
 }
 
 // ---------- the Windows program: a PDF, and email with the files attached ----------
 
 async function savePDF(n) {
   await flush();
-  const { title, html } = await noteHTML(n, true);
+  const { title, html, files } = await noteHTML(n, true, true);
   try {
-    const p = await window.notesmithDesktop.pdf(html, title);
+    const p = await window.notesmithDesktop.pdf(html, title, files);
     if (p) toast('Saved as a PDF', 'Show', () => window.notesmithDesktop.reveal(p));
   } catch (e) { toast('The PDF couldn’t be made: ' + ((e && e.message) || e)); }
 }

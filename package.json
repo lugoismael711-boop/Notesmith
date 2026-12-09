@@ -1,6 +1,6 @@
 {
   "name": "notesmith",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "private": true,
   "description": "Note-taking web app for iPhone, iPad and the computer, with handwriting, photo descriptions and files on the page",
   "scripts": {

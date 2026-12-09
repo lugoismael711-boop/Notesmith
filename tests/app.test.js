@@ -1101,7 +1101,12 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   if (OUT) await dp.screenshot({ path: OUT + '/desk-dragging.png' });
   const d1 = await dp.evaluate(({ x, y }) => window.__drop(['log.xlsx'], x, y), rfis);
   ok(d1.prevented, 'dropped: the window never opens the file in Notesmith’s place');
+  await dp.waitForSelector('.blk-file .fl-meta:not(:empty)');
+  ok(await dp.evaluate(() => { const n = document.querySelector('.blk-file'); return n.dataset.view === 'name' && !n.querySelector('.fl-view').offsetHeight && !n.querySelector('.fl-view').childElementCount; }),
+    'a new file comes folded, like a drop-down: just its name');
+  await dp.click('.blk-file .fl-toggle');
   await dp.waitForSelector('.blk-file .xl-grid');
+  ok(await dp.evaluate(() => document.querySelector('.blk-file').dataset.view === 'm'), '▸ opens its preview');
   let dn = await dnote();
   const fi = dn.blocks.findIndex((b) => b.type === 'file');
   ok(fi > 0 && dn.blocks.slice(0, fi).filter((b) => b.head).pop().head === 'RFIs' && dn.blocks[fi].name === 'log.xlsx', 'it lands under the RFIs item');
@@ -1114,7 +1119,9 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   // five at once, on Schedule
   const d2 = await dp.evaluate(({ x, y }) => window.__drop(['rfi.docx', 'items.csv', 'notes.txt', 'red.png', 'plan.pdf'], x, y), await under(dp, 'Schedule'));
   ok(d2.label === 'Add to “Schedule”', 'five files at once, on Schedule');
-  await dp.waitForFunction(() => document.querySelectorAll('.blk-file').length === 6 && document.querySelector('.blk-file[data-kind="pdf"] iframe'));
+  await dp.waitForFunction(() => document.querySelectorAll('.blk-file').length === 6);
+  for (const k of ['doc', 'csv', 'text', 'image', 'pdf']) await dp.click(`.blk-file[data-kind="${k}"] .fl-toggle`);
+  await dp.waitForFunction(() => document.querySelector('.blk-file[data-kind="pdf"] iframe'));
   dn = await dnote();
   ok(dn.blocks.filter((b) => b.type === 'file').map((b) => b.name).join() === 'rfi.docx,items.csv,notes.txt,red.png,plan.pdf,log.xlsx', 'in the order dropped, each where it was dropped');
   await dp.waitForTimeout(300);
@@ -1153,7 +1160,13 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(!(await dp.isVisible('.file-viewer')), 'Esc closes it');
   await dp.click('.blk-file[data-kind="csv"] .blk-more');
   await dp.click('.menu [data-v="fv:name"]');
-  ok(await dp.evaluate(() => { const n = document.querySelector('.blk-file[data-kind="csv"]'); return n.dataset.view === 'name' && !n.querySelector('.fl-view').offsetHeight; }), '⋯ › Just its name');
+  ok(await dp.evaluate(() => { const n = document.querySelector('.blk-file[data-kind="csv"]'); return n.dataset.view === 'name' && !n.querySelector('.fl-view').offsetHeight; }), '⋯ › Folded: just its name');
+  await dp.click('.blk-file[data-kind="csv"] .blk-more');
+  await dp.click('.menu [data-v="fv:s"]');
+  await dp.click('.blk-file[data-kind="csv"] .fl-toggle');
+  await dp.click('.blk-file[data-kind="csv"] .fl-toggle');
+  ok(await dp.evaluate(() => document.querySelector('.blk-file[data-kind="csv"]').dataset.view === 's'), '▾ folds it, ▸ opens it again at the size it was');
+  await dp.click('.blk-file[data-kind="csv"] .fl-toggle');
   await dp.click('.blk-file[data-kind="image"] .blk-more');
   await dp.click('.menu [data-v="delete"]');
   ok((await dnote()).blocks.filter((b) => b.type === 'file').length === 5 && (await dp.textContent('#toast')).includes('the file itself isn’t touched'), 'take one off the page (the file itself isn’t touched)');
