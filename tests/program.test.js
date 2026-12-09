@@ -192,7 +192,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     }
     const names = doc.catalog.lookup(PDFName.of('Names'), PDFDict).lookup(PDFName.of('EmbeddedFiles'), PDFDict).lookup(PDFName.of('Names'), PDFArray);
     console.log('    links:', uris.join(' | '));
-    ok([xlsx, docx, moved, proof].every((p) => uris.includes(p)) && uris.includes(path.dirname(xlsx)), 'in the PDF: each file’s name links to the file, and the line under it to its folder');
+    if (OUT) fs.copyFileSync(path.join(docs, 'saved.pdf'), path.join(OUT, 'program-minutes.pdf'));
+    const sz = doc.getPages()[0].getSize();
+    ok(sz.width === 792 && sz.height === 612, `the minutes are landscape Letter (${sz.width} × ${sz.height})`);
+    ok(fs.readFileSync(path.join(docs, 'saved.pdf')).length > 0 && !uris.some((u) => u.startsWith('C:') || /RFIs/.test(u)), 'no links to files on this computer (they’d go nowhere for whoever gets it)');
     ok(clips.length === 4 && clips.includes('RFI log.xlsx') && clips.includes('Door hardware transmittal.pdf') && names.size() === 8, 'and a copy of each file kept in the PDF, the action item’s too (📎 opens it; the attachments list has them) — ' + clips.join(' | '));
     ok(!uris.some((u) => /notesmith\.attach/.test(u)), 'no placeholder links left');
   }
