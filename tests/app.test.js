@@ -704,7 +704,10 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(await page.isVisible('.ai-review') && (await page.textContent('.ai-review')).includes('Review first') && await page.locator('.ai-review .ai-row').count() === 2,
     'tap the bar: it drops down, the items from before first');
   ok((await page.$$eval('.ai-review .ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.02', 'they keep their numbers');
-  ok((await page.textContent('.ai-review .ai-hist')).includes('Raised at #1'), 'each shows where it came from');
+  ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-notes-btn')).includes('Notes') && !(await page.isVisible('.ai-review .ai-note')), 'each item has its notes, folded under it');
+  await page.click('.ai-review .ai-row >> nth=0 >> .ai-notes-btn');
+  await page.click('.ai-review .ai-row >> nth=1 >> .ai-notes-btn');
+  ok((await page.textContent('.ai-review .ai-hist')).includes('Raised'), 'drop them down: where it came from');
   await page.selectOption('.ai-review .ai-row >> nth=0 >> .ai-status', 'hold');
   await page.fill('.ai-review .ai-row >> nth=0 >> .ai-note', 'Waiting on architect');
   await page.click('.ai-review .ai-row >> nth=1 >> .ai-check');
@@ -731,7 +734,10 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#ai-fold .aif-toggle');
   ok(s3.meeting.actions.map((a) => a.text).join() === 'Submit shop drawings,Order rebar' && s3.meeting.actions[1].from === 2,
     'open and on-hold items carry on; closed ones stop');
-  ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('#2: On hold, Waiting on architect'), 'the history of each item, meeting by meeting');
+  ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-peek')).includes('Waiting on architect'), 'folded, the last note shows');
+  await page.click('.ai-review .ai-row >> nth=0 >> .ai-notes-btn');
+  ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('#2') && (await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('On hold: Waiting on architect'),
+    'the history of each item, meeting by meeting');
 
   // take one off, and it isn't offered again; reopen one in the minutes before, and it is
   await page.click('.ai-review .ai-row >> nth=1 >> .ai-del');

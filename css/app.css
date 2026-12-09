@@ -825,14 +825,23 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
 .ai-bring { display: block; margin: 6px 0 8px; padding: 8px 12px; border-radius: 8px; background: rgba(217, 119, 6, 0.14); color: #92400e; font-size: 14px; font-weight: 600; text-align: left; }
 .ai-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ai-row.carried .ai-num { font-size: 13px; }
-.ai-sub { grid-column: 3 / -1; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 6px; padding: 0 0 4px; }
+.ai-sub { grid-column: 3 / -1; min-width: 0; padding: 0 0 3px; }
+.ai-notes-btn { display: flex; align-items: baseline; gap: 4px; max-width: 100%; padding: 1px 6px; border-radius: 6px; color: var(--muted); font: 600 12px/1.4 var(--font); text-align: left; }
+.ai-notes-btn:active { background: rgba(0, 0, 0, 0.06); }
+.ai-nb-arrow { flex: none; width: 10px; }
+.ai-peek { min-width: 0; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; font-style: italic; }
+.ai-row.hold .ai-notes-btn { color: #b45309; }
+.ai-notes { margin: 2px 0 4px 6px; padding: 6px 8px; border-left: 2px solid var(--rule); border-radius: 0 6px 6px 0; background: rgba(255, 255, 255, 0.3); }
+.ai-now { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 6px; }
+.ai-hist { list-style: none; margin: 0 0 6px; padding: 0; color: var(--note-ink); font-size: 13px; line-height: 1.35; }
+.ai-hist li { margin: 0 0 2px; }
+.ai-hist b { margin-right: 6px; color: var(--muted); font: 600 11px/1.35 var(--font); }
 .ai-status { flex: none; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--rule); background: rgba(255, 255, 255, 0.5); color: var(--note-ink); font: 600 14px/1 var(--font); }
 .ai-row.hold .ai-status { color: #b45309; }
 .ai-row.done .ai-status { color: #16803d; }
 .ai-note { flex: 1 1 140px; min-width: 0; min-height: 30px; margin: 0; padding: 4px 8px; border: 0; outline: 0; border-radius: 6px; resize: none; overflow: hidden;
   background: rgba(255, 255, 255, 0.35); box-shadow: inset 0 0 0 1px var(--rule); color: var(--note-ink); font-family: var(--note-font); font-size: max(15px, calc(var(--fs) * 0.8)); line-height: 1.35; }
 .ai-note::placeholder { color: var(--note-ink); opacity: 0.4; font-style: italic; }
-.ai-hist { flex-basis: 100%; color: var(--muted); font-size: 12px; line-height: 1.3; }
 .ai-row.hold .ai-text { color: #92400e; }
 html.aged .ai-review { background: rgba(138, 75, 31, 0.08); }
 

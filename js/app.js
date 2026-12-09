@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.26.0';
+export const VERSION = '1.27.0';
 
 // ---------- state ----------
 
@@ -401,7 +401,7 @@ function actionTables(n, td = '') {
     (notes ? `<td${st}>${[a.note.trim() ? esc(a.note) : '', esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
   const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Responsible party</th><th${st}>Created</th><th${st}>Target</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
   return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
-    (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(false)}${now_.map((a) => row(a, false)).join('')}</table>` : '');
+    (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(now_.some((a) => a.note.trim()))}${now_.map((a) => row(a, now_.some((x) => x.note.trim()))).join('')}</table>` : '');
 }
 const actionsHTML = (n) => actionTables(n);
 const personLabel = (a) => (a.company ? `${a.name} (${a.company})` : a.name);
@@ -1396,6 +1396,8 @@ function noteActions() {
   if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || !a.seq || !a.created)) cur.meeting = meetingOf(cur);
   return cur.meeting.actions;
 }
+/** The action items with their notes dropped down. */
+const aiNotesOpen = new Set();
 const setStatus = (a, s) => { a.status = STATUSES[s] ? s : 'open'; a.done = a.status === 'closed'; };
 function fitCell(t) { if (!t.offsetParent) return; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
 let aiW = 0;
@@ -1505,7 +1507,11 @@ function renderActions() {
   const miss = missingCarry(cur), prev = miss.length ? prevMeeting(cur) : null;
   const head = '<div class="ai-head" aria-hidden="true"><span class="c"></span><span class="n">#</span><span class="t">Action item</span><span class="o">Responsible party</span><span class="r">Created</span><span class="u">Target</span><span class="d"></span></div>';
   const row = (a) => {
-    const num = itemNum(a, no), hist = a.carried ? historyText(itemHistory(a.id, cur)) : '';
+    const num = itemNum(a, no), h = a.carried ? itemHistory(a.id, cur) : [], down = aiNotesOpen.has(cur.id + ':' + a.id);
+    // the notes, folded: the latest one (this meeting's, or the last meeting's) and the status, at a glance
+    const lastNote = a.note.trim() || ([...h].reverse().find((e) => e.note) || {}).note || '';
+    const peek = [a.status !== 'open' ? STATUSES[a.status] : '', lastNote.split('\n')[0]].filter(Boolean).join(' · ');
+    const count = h.filter((e) => e.note).length + (a.note.trim() ? 1 : 0);
     return `<div class="ai-row ${a.done ? 'done' : ''} ${a.status === 'hold' ? 'hold' : ''} ${isOverdue(a) ? 'overdue' : ''} ${a.carried ? 'carried' : ''}" data-ai="${esc(a.id)}">
       <button type="button" class="ai-check" aria-pressed="${a.done}" aria-label="Closed">✓</button>
       <span class="ai-num">${esc(num)}</span>
@@ -1514,11 +1520,17 @@ function renderActions() {
       <label class="ai-date ai-cr"><span class="ai-dl">Created</span><input class="ai-created" value="${esc(fmtDue(a.created))}" placeholder="—" autocomplete="off" inputmode="${im}" aria-label="Created"></label>
       <span class="ai-date ai-du"><span class="ai-dl">Target</span><textarea class="ai-due" rows="1" placeholder="Target" autocomplete="off" inputmode="${im}" aria-label="Target">${esc(fmtDue(a.due))}</textarea><button type="button" class="ai-tpick" aria-label="Target: pick a date, TBD, prior to the next meeting…">▾</button><input class="ai-dpick" type="date" tabindex="-1" aria-hidden="true" value="${isISODay(a.due) ? a.due : ''}"></span>
       <button type="button" class="ai-del" aria-label="${a.carried ? 'Take' : 'Delete'} action item ${esc(num)}${a.carried ? ' off this meeting' : ''}">×</button>
-      ${a.carried ? `<div class="ai-sub">
-        <select class="ai-status" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <textarea class="ai-note" rows="1" placeholder="Update…" inputmode="${im}" aria-label="Update on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
-        ${hist ? `<div class="ai-hist">${esc(hist)}</div>` : ''}
-      </div>` : ''}
+      <div class="ai-sub ${down ? 'open' : ''}">
+        <button type="button" class="ai-notes-btn" aria-expanded="${down}" aria-label="Notes on ${esc(num)}">
+          <span class="ai-nb-arrow">${down ? '▾' : '▸'}</span>Notes${count ? ` (${count})` : ''}${!down && peek ? `<span class="ai-peek">${esc(peek)}</span>` : ''}</button>
+        ${down ? `<div class="ai-notes">
+          ${h.length ? `<ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}</li>`).join('')}</ol>` : ''}
+          <div class="ai-now">
+            <select class="ai-status" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+            <textarea class="ai-note" rows="1" placeholder="${h.length ? 'Status update at this meeting…' : 'Notes, status…'}" inputmode="${im}" aria-label="Notes on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
+          </div>
+        </div>` : ''}
+      </div>
     </div>`;
   };
   const m = meetingOf(cur);
@@ -1618,6 +1630,15 @@ actionsEl.addEventListener('keydown', (e) => {
 });
 actionsEl.addEventListener('click', async (e) => {
   if (e.target.closest('.ai-add')) return addAction();
+  const nb = e.target.closest('.ai-notes-btn');
+  if (nb) {
+    const id = nb.closest('.ai-row').dataset.ai, k = cur.id + ':' + id;
+    if (aiNotesOpen.has(k)) aiNotesOpen.delete(k); else aiNotesOpen.add(k);
+    renderActions();
+    const t = aiNotesOpen.has(k) && $(`.ai-row[data-ai="${CSS.escape(id)}"] .ai-note`);
+    if (t && kbdOn()) t.focus({ preventScroll: true });
+    return;
+  }
   if (e.target.closest('.ai-log')) return seriesLog(cur);
   if (e.target.closest('.ai-bring')) {
     const miss = missingCarry(cur);
@@ -4548,7 +4569,10 @@ function noteText(n) {
         if (h) out.push('   ' + h);
       }
     }
-    if (fresh.length) { out.push(old.length ? 'New action items:' : 'Action items:'); fresh.forEach((a) => out.push(line(a))); }
+    if (fresh.length) {
+      out.push(old.length ? 'New action items:' : 'Action items:');
+      for (const a of fresh) { out.push(line(a)); if (a.note.trim()) out.push('   Notes: ' + a.note.trim()); }
+    }
     const anchor = actionsAnchor(n);
     if (anchor) actLines = out.splice(actStart);
   }
