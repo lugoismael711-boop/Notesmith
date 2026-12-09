@@ -110,6 +110,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Ink color:** navy, blue, black, red, green, purple, brown, sepia or iron gall.
   - **Paper:** classic cream, white, legal pad yellow, engineer green, pale blue or aged parchment.
   - **Lines:** ruled, grid, dots or plain.
+  - **Line spacing:** Compact (the usual: lines close together, so more fits on the screen), Normal or Roomy.
 
   New notes start with the last look you picked. Change the cover color in the list's ⋯ menu.
 - **Forms use the keyboard.** In Document info and New document, tapping a field brings up the keyboard (you can still write in it with the Pencil).
@@ -139,6 +140,8 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 - **Files on the page.** Drag files from the computer onto a page (or 📎 **File**, or ⋯ › *Add a file*). A line shows where they'll go, and which section or agenda item they'll be in. Each file shows right there, in a box of its own:
   - **PDF** in the browser's viewer (click into it to scroll and zoom; until then the wheel scrolls the page), **Excel** (.xlsx) as a grid with its sheets, column letters, row numbers, number and date formats and merged cells, **Word** (.docx) with its headings, lists, tables and pictures, **CSV**, **text**, **pictures**, **video** and **sound**. Other files show their name.
   - **Live, in Edge or Chrome.** A dropped file stays linked to the file on the computer. Edit it in its own app (Excel, Word, Bluebeam…) and save: within a couple of seconds the page shows the new version and says *Updated*. The sheet you were on and where you'd scrolled stay put. After the browser is closed and opened again, it may ask once to **Allow** Notesmith to open the file (Chrome and Edge can remember that: *Allow on every visit*).
+  - **A file hangs under its line.** Drop a file after a line and it sits indented under it, in line with that line's text (under *• Open items on the G703 Review Notes*, say); the line shows *Under “Open items on the G703…”* as you drag. Dropped on an empty bullet, the file takes its place. Drag a file already on the page by its colored badge (XLS, PDF…) to move it under another line. ⋯ › *Line up with the margin* (or *Indent under the line above*) changes it. The export and copy keep it under its line.
+  - The box is compact: folded to its name, it takes one line of the page.
   - Moved, renamed or deleted: the page says so and shows the last version it kept; **Find it…** links it again.
   - Other browsers, and iPhone and iPad, keep a copy of the file instead. ⋯ › *Replace with a newer version* puts in a new one.
   - **⤢** (or the file's name) opens it big, over the whole window; Esc closes it. The ⋯ menu sets its size on the page (Small, Medium, Large, or just its name), links it to a different file, saves a copy, moves it, or takes it off the page (the file itself isn't touched).
