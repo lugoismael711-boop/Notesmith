@@ -6,9 +6,10 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import * as F from './files.js';
 import * as J from './journal.js';
+import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.23.0';
+export const VERSION = '1.24.0';
 
 // ---------- state ----------
 
@@ -171,6 +172,7 @@ export const TYPES = [
   { id: 'site', label: 'Site visit notes' },
   { id: 'note', label: 'Note' },
   { id: 'clue', label: 'Clue tracker', game: true },
+  { id: 'page', label: 'Page' },                              // written as lines, like a journal day; [[Its title]] links to it
   { id: 'journal', label: 'Daily journal', hidden: true },     // a day's page: opened from 📅 Today, not ＋ New
 ];
 const CUSTOM = 'custom:';                 // a type you added: 'custom:Punch list'
@@ -341,7 +343,7 @@ function seedRosters() {
 
 function newNote(type = 'note') {
   const t = now(), secs = templateFor(type), f = type === 'journal' ? '' : folderForNew();
-  return { id: uid('n'), title: '', type, project: '', ...(f ? { folder: f } : {}), created: t, updated: t, style: defaultStyle(),
+  return { id: uid('n'), title: '', type, project: '', ...(f ? { folder: f } : {}), ...(type === 'page' || type === 'journal' ? { items: [J.newItem()] } : {}), created: t, updated: t, style: defaultStyle(),
     blocks: secs && secs.length ? sectionBlocks(secs) : [{ id: uid('b'), type: 'text', text: '' }] };
 }
 
@@ -405,6 +407,7 @@ function autoTitle(n) {
 }
 function noteTitle(n) {
   if (J.isJournal(n)) return J.dayLabel(n.day);
+  if (J.isPage(n)) return (n.title || '').trim() || 'Untitled page';
   if (n.title && n.title.trim()) return n.title.trim();
   const t = autoTitle(n);
   if (t) return t;
@@ -416,7 +419,7 @@ function noteTitle(n) {
 const plainLine = (s) => s.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
 
 function snippet(n) {
-  if (J.isJournal(n)) return J.journalLines(n).map((l) => l.trim().replace(/^- /, '')).join(' · ').slice(0, 160);
+  if (J.isOutline(n)) return J.journalLines(n).map((l) => lineText(l.trim().replace(/^- /, ''))).join(' · ').slice(0, 160);
   const parts = [];
   let skip = !(n.title && n.title.trim());
   for (const b of n.blocks) {
@@ -438,7 +441,7 @@ function searchText(n) {
   return [n.title, typeOf(n).label, n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
     ...(n.clue ? clueTexts(n.clue) : []),
-    ...(J.isJournal(n) ? J.journalLines(n) : []),
+    ...(J.isOutline(n) ? J.journalLines(n) : []),
     ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
@@ -503,6 +506,7 @@ function save() {
   saveT = setTimeout(() => flush(n), 400);
   clearTimeout(listT);
   listT = setTimeout(renderList, 1500);
+  if (J.isOutline(n)) syncSoon();
 }
 function flush(n = cur) {
   clearTimeout(saveT);
@@ -869,11 +873,306 @@ const journalCtx = () => ({
   note: cur, all: () => all, today: () => J.dayKey(),
   change: (coalesce) => pushUndo(coalesce), saved: () => save(),
   openDay: (day) => openDay(day), openPage: (title) => openPage(title), searchTag: (tag) => searchFor('#' + tag),
-  saveOther: (n) => { noteStore.put(JSON.parse(JSON.stringify(n))); renderList(); },
+  saveOther: (n) => { noteStore.put(JSON.parse(JSON.stringify(n))); renderList(); syncSoon(); },
+  syncBadge, openSync: () => syncDialog(),
+  pageNames, findLines, openLine, renamePage, openFile: openLinkedFile,
+  showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch(),
 });
 const journalUI = J.wireJournal(journalBox, journalCtx);
+/** ((id)): the line with that id, anywhere. */
+function lineById(id) {
+  for (const n of all) if (J.isOutline(n) && Array.isArray(n.items)) { const it = n.items.find((x) => x.id === id); if (it) return { note: n, item: it }; }
+  return null;
+}
+J.setLineFinder((id) => { const r = lineById(id); return r ? r.item.text : null; });
+/** [[ suggestions: pages, documents and tags whose names have what's typed. */
+function pageNames(q) {
+  const t = q.trim().toLowerCase(), seen = new Set(), out = [];
+  const add = (name, note) => { const k = name.toLowerCase(); if (!name || seen.has(k) || (t && !k.includes(t))) return; seen.add(k); out.push({ value: name, label: name, note }); };
+  for (const n of [...all].sort((a, b) => (b.updated > a.updated ? 1 : -1))) {
+    if (J.isPage(n)) add(n.title.trim(), 'Page');
+    else if (!J.isJournal(n) && (n.title || '').trim()) add(n.title.trim(), typeOf(n).label);
+  }
+  for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) for (const m of it.text.matchAll(/\[\[([^\]]+)\]\]|(?:^|\s)#([\p{L}\p{N}_\-/]+)/gu)) add((m[1] || m[2]).trim(), 'Linked to');
+  out.sort((a, b) => (t ? a.value.toLowerCase().indexOf(t) - b.value.toLowerCase().indexOf(t) : 0));
+  return out.slice(0, 12);
+}
+const whereName = (n) => (J.isJournal(n) ? J.dayDate(n.day).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : noteTitle(n));
+/** (( suggestions: lines with every word typed, the latest first (not the line being written). */
+function findLines(q, skip) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), out = [];
+  const notes = all.filter(J.isOutline).sort((a, b) => (b.updated > a.updated ? 1 : -1));
+  for (const n of notes) for (const it of J.itemsOf(n)) {
+    if (it.id === skip || !it.text.trim() || /^\(\([^()]+\)\)$/.test(it.text.trim())) continue;
+    const l = it.text.toLowerCase();
+    if (words.every((w) => l.includes(w))) { const tk = J.taskOf(it.text); out.push({ value: it.id, label: (tk ? (tk.done ? '☑ ' : '☐ ') + tk.rest : it.text).replace(J.REF_RE, '…'), note: whereName(n) }); }
+    if (out.length >= 12) return out;
+  }
+  return out;
+}
+/** Open a page or day at one of its lines (by note id, by line id, or both). */
+function openLine(noteId, itemId) {
+  const r = itemId ? lineById(itemId) : null;
+  const n = r ? r.note : all.find((x) => x.id === noteId);
+  if (!n) return toast('That line isn’t here any more');
+  if (!cur || cur.id !== n.id) location.hash = '#/n/' + n.id;
+  if (itemId) requestAnimationFrame(() => requestAnimationFrame(() => journalUI.flash(itemId)));
+}
+/** A page's new title: the links to it ([[Old]], #Old) change with it. */
+function renamePage(title) {
+  if (!cur || !J.isPage(cur)) return;
+  const old = (cur.title || '').trim(), t = title.replace(/[[\]]/g, '').replace(/\s+/g, ' ').trim();
+  if (!t) { renderDay(); return; }
+  if (t === old) return;
+  if (all.some((n) => n !== cur && J.isPage(n) && n.title.trim().toLowerCase() === t.toLowerCase())) { toast(`There’s a page called “${t}” already`); renderDay(); return; }
+  pushUndo();
+  cur.title = t;
+  let k = 0;
+  if (old) {
+    const esc1 = old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const link = new RegExp(`\\[\\[${esc1}\\]\\]`, 'gi'), tag = new RegExp(`(^|\\s)#(?:\\[\\[${esc1}\\]\\]|${esc1})(?=$|[\\s,.;:!?)])`, 'giu');
+    const tagTo = /^[\p{L}\p{N}_\-/]+$/u.test(t) ? '#' + t : `#[[${t}]]`;
+    for (const n of all) {
+      if (!J.isOutline(n)) continue;
+      let changed = false;
+      for (const it of J.itemsOf(n)) {
+        const v = it.text.replace(link, `[[${t}]]`).replace(tag, (_, a) => a + tagTo);
+        if (v !== it.text) { it.text = v; changed = true; k++; }
+      }
+      if (changed && n !== cur) { n.updated = now(); noteStore.put(JSON.parse(JSON.stringify(n))); }
+    }
+  }
+  save();
+  renderDay();
+  renderList();
+  if (k) toast(`Renamed: ${k} link${k === 1 ? '' : 's'} to it changed too`);
+}
+// ---------- syncing the journal and pages through OneDrive (js/sync.js) ----------
+
+const syncKey = (n) => (J.isJournal(n) ? (n.day ? 'day-' + n.day : null) : J.isPage(n) ? 'page-' + n.id : null);
+S.initSync({
+  notes: () => all.filter(J.isOutline),
+  keyOf: syncKey,
+  busy: (n) => n === cur && !!journalUI.editing,
+  apply(key, data, n) {
+    if (!n) {
+      n = newNote(data.type === 'page' ? 'page' : 'journal');
+      delete n.folder;
+      if (key.startsWith('page-')) n.id = key.slice(5);
+      if (data.day) n.day = data.day;
+      if (data.created) n.created = data.created;
+      all.push(n);
+    }
+    n.title = data.title || '';
+    if (data.folder) n.folder = data.folder; else delete n.folder;
+    n.items = data.items.length ? data.items : [J.newItem()];
+    n.updated = (data.updated || '') > (n.updated || '') ? data.updated : now();
+    noteStore.put(JSON.parse(JSON.stringify(n)));
+    if (n === cur) renderDay();
+    clearTimeout(listT);
+    listT = setTimeout(renderList, 300);
+    return n;
+  },
+  drop(n) {
+    all = all.filter((x) => x !== n);
+    noteStore.delete(n.id).catch(() => {});
+    if (cur === n) location.hash = '';
+    renderList();
+  },
+  /** A page made on both devices before they synced: one page, with both's lines. */
+  mergeDup(n) {
+    if (!J.isPage(n)) return false;
+    const t = n.title.trim().toLowerCase(), m = all.find((x) => x !== n && J.isPage(x) && x.title.trim().toLowerCase() === t);
+    if (!m) return false;
+    m.items = [...J.itemsOf(m).filter((x) => x.text.trim()), ...J.itemsOf(n).filter((x) => x.text.trim())];
+    m.updated = now();
+    noteStore.put(JSON.parse(JSON.stringify(m)));
+    all = all.filter((x) => x !== n);
+    noteStore.delete(n.id).catch(() => {});
+    if (cur === n) location.hash = '#/n/' + m.id;
+    return true;
+  },
+});
+let syncT = null;
+function syncSoon(ms = 3000) {
+  if (!S.signedIn()) return;
+  clearTimeout(syncT);
+  syncT = setTimeout(() => S.syncNow(), ms);
+}
+document.addEventListener('visibilitychange', () => { if (S.signedIn()) S.syncNow(); });
+addEventListener('online', () => syncSoon(500));
+setInterval(() => { if (!document.hidden && S.signedIn()) S.syncNow(); }, 60 * 1000);     // the other device's changes
+const startedAt = Date.now();
+let syncState = { state: 'off' };
+S.onStatus((st) => {
+  syncState = st;
+  for (const b of $$('.jn-sync')) b.outerHTML = syncBadge();
+  // the iPad, after a day or so away: Microsoft wants the sign-in again. Right after opening, that's a quick trip there and back.
+  if (st.state === 'signin') setTimeout(() => {          // (after the app has loaded)
+    if (!F.IN_PROGRAM && !IS_DESKTOP && Date.now() - startedAt < 20000 && pref('msSilent', '') !== J.dayKey() && !/[?&](code|error)=/.test(location.search)) {
+      setPref('msSilent', J.dayKey());
+      flush().then(() => S.signIn({ silent: true })).catch(() => {});
+    }
+  }, 0);
+});
+function syncBadge() {
+  const st = syncState.state;
+  if (st === 'off' && !S.needsSignInAgain()) return `<button type="button" class="jn-sync jn-sync-off" title="Sync with your other devices: sign in with Microsoft">☁ Sync</button>`;
+  const t = st === 'syncing' ? ['⟳', 'Syncing…'] : st === 'idle' ? ['☁ ✓', `Synced ${S.lastSync() ? sinceTime(S.lastSync()) : ''}`] : st === 'signin' ? ['☁ !', 'Sign in again to keep syncing'] : ['☁ !', 'Couldn’t sync: ' + (syncState.error || 'no connection') + ' (it tries again)'];
+  return `<button type="button" class="jn-sync jn-sync-${esc(st)}" title="${esc(t[1])}" aria-label="${esc(t[1])}">${esc(t[0])}</button>`;
+}
+const sinceTime = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : sinceText(t); };
+async function syncDialog() {
+  const acct = S.account(), again = S.needsSignInAgain();
+  if (acct) {
+    const r = await dialog({
+      title: 'Sync',
+      body: `<p>Signed in as <b>${esc(acct.name || acct.email)}</b>${acct.name && acct.email ? ` (${esc(acct.email)})` : ''}.</p>
+        <p>Your journal and pages are kept in your OneDrive (Apps › Notesmith) and synced with your other devices.</p>
+        <p class="dlg-hint">Last synced: ${S.lastSync() ? esc(sinceTime(S.lastSync())) : 'not yet'}${syncState.state === 'error' ? ` · ${esc(syncState.error || '')}` : ''}. Documents (agendas, minutes…) stay on each device: back those up.</p>`,
+      buttons: [{ label: 'Sign out', value: 'out' }, { label: 'Close', value: 'close' }, { label: 'Sync now', value: 'sync', primary: true }],
+    });
+    if (r.value === 'sync') { await S.syncNow(); toast(syncState.state === 'idle' ? 'Synced' : 'Couldn’t sync: ' + (syncState.error || 'try again')); }
+    else if (r.value === 'out' && await confirmBox('Sign out? Your notes stay on this device; they just stop syncing.', 'Sign out', false)) { await S.signOut(); syncState = { state: 'off' }; for (const b of $$('.jn-sync')) b.outerHTML = syncBadge(); toast('Signed out'); }
+    return;
+  }
+  const needId = !S.BUILT_IN_CLIENT_ID;
+  const r = await dialog({
+    title: again ? 'Sign in again' : 'Sync with your other devices',
+    body: `<p>Sign in with your Microsoft account (Outlook.com, Hotmail, Live) to keep your <b>journal and pages</b> the same on this ${F.IN_PROGRAM ? 'computer' : 'device'} and your others.</p>
+      <p class="dlg-hint">They're kept in your OneDrive, in Apps › Notesmith. Notesmith can't see anything else in your OneDrive. Documents (agendas, minutes…) stay on each device.</p>
+      ${needId ? `<label class="lbl" for="ms-id">Notesmith’s app ID from Microsoft</label><input id="ms-id" name="msid" class="info-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" value="${esc(S.clientId())}" autocomplete="off" spellcheck="false">
+      <p class="dlg-hint">From portal.azure.com › App registrations (see “Sync” in the README). Needed once on each device.</p>` : ''}`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Sign in with Microsoft', value: 'ok', primary: true }],
+  });
+  if (r.value !== 'ok') return;
+  if (needId) {
+    const id = String(r.form.elements.namedItem('msid').value || '').trim();
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return toast('That isn’t an app ID (it looks like 1a2b3c4d-…, 36 characters)');
+    localStorage.setItem('msClientId', id);
+  }
+  await flush();
+  try {
+    if (F.IN_PROGRAM) toast('Sign in in your browser, then come back here', null, null, 60000);
+    await S.signIn();
+    await setSynced();
+  } catch (e) { toast('Couldn’t sign in: ' + (e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+}
+/** Signed in (the program): sync at once. */
+async function setSynced() {
+  for (const b of $$('.jn-sync')) b.outerHTML = syncBadge();
+  toast('Signed in: syncing your journal and pages');
+  await S.syncNow();
+  if (syncState.state === 'idle') toast('Synced');
+}
+
+// ---------- search everything (Ctrl+K), like Logseq: pages, lines, documents ----------
+
+const hiWords = (text, words) => {
+  let h = esc(text);
+  for (const w of words) if (w.length > 1) h = h.replace(new RegExp(esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (m) => `<mark>${m}</mark>`);
+  return h;
+};
+const lineText = (t) => t.replace(J.REF_RE, (_, id) => { const r = lineById(id); return r ? '“' + r.item.text + '”' : '…'; })
+  .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|__|~~|==/g, '');
+function searchResults(q) {
+  const ref = /^\(\(([^()]+)\)\)$/.exec(q.trim()), out = [];
+  if (ref) {                     // where a line is referred to
+    for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) if (it.text.includes(`((${ref[1]}))`)) out.push({ kind: 'line', n, it, html: esc(lineText(it.text)), where: whereName(n) });
+    return out;
+  }
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) {           // nothing typed: the latest pages and days
+    for (const n of [...all].filter((x) => !(J.isOutline(x) && !J.journalLines(x).length)).sort((a, b) => (b.updated > a.updated ? 1 : -1)).slice(0, 10)) out.push({ kind: 'page', n, html: esc(noteTitle(n)), where: J.isOutline(n) ? (J.isPage(n) ? 'Page' : 'Journal') : typeOf(n).label });
+    return out;
+  }
+  const has = (t) => { const l = t.toLowerCase(); return words.every((w) => l.includes(w)); };
+  const titled = all.filter((n) => !J.isJournal(n) && has(noteTitle(n))).sort((a, b) => noteTitle(a).length - noteTitle(b).length).slice(0, 8);
+  for (const n of titled) out.push({ kind: 'page', n, html: hiWords(noteTitle(n), words), where: J.isPage(n) ? 'Page' : typeOf(n).label });
+  let k = 0;
+  for (const n of all.filter(J.isOutline).sort((a, b) => (J.isJournal(a) && J.isJournal(b) ? (a.day < b.day ? 1 : -1) : b.updated > a.updated ? 1 : -1))) {
+    for (const it of J.itemsOf(n)) if (it.text.trim() && has(lineText(it.text))) { out.push({ kind: 'line', n, it, html: hiWords(lineText(it.text), words), where: whereName(n) }); if (++k >= 40) break; }
+    if (k >= 40) break;
+  }
+  for (const n of all.filter((x) => !J.isOutline(x) && !titled.includes(x) && words.every((w) => searchText(x).includes(w))).slice(0, 8)) {
+    out.push({ kind: 'doc', n, html: hiWords(noteTitle(n), words), where: typeOf(n).label + ' · in its text' });
+  }
+  return out;
+}
+let qsOpen = null;
+function quickSearch(initial = '') {
+  if (qsOpen) { qsOpen.querySelector('input').value = initial; qsOpen.querySelector('input').dispatchEvent(new Event('input')); return; }
+  const d = document.createElement('dialog');
+  d.className = 'qs';
+  d.setAttribute('aria-label', 'Search');
+  d.innerHTML = `<div class="qs-box"><input type="search" class="qs-in" placeholder="Search pages, days, lines and documents" aria-label="Search" autocomplete="off" spellcheck="false"><ul class="qs-list" role="listbox"></ul>
+    <p class="qs-help">↑↓ to choose · Enter to open · Esc to close</p></div>`;
+  document.body.append(d);
+  qsOpen = d;
+  const input = d.querySelector('input'), ul = d.querySelector('.qs-list');
+  let res = [], sel = 0;
+  const draw = () => {
+    res = searchResults(input.value);
+    sel = 0;
+    const ref = /^\(\(/.test(input.value.trim());
+    ul.innerHTML = res.length ? res.map((r, i) => `<li class="qs-i qs-${r.kind} ${i === 0 ? 'qs-on' : ''}" role="option" data-i="${i}">
+        <span class="qs-ic" aria-hidden="true">${r.kind === 'line' ? '•' : r.kind === 'doc' ? '🗒' : J.isJournal(r.n) ? '📅' : J.isPage(r.n) ? '📄' : '🗒'}</span>
+        <span class="qs-t">${r.html}</span><span class="qs-w">${esc(r.where)}</span></li>`).join('')
+      : `<li class="qs-none">${ref ? 'Nothing refers to that line' : input.value.trim() ? 'Nothing found' : 'Nothing written yet'}</li>`;
+  };
+  const pick = (i) => {
+    const r = res[i];
+    if (!r) return;
+    d.close();
+    if (r.kind === 'line') openLine(r.n.id, r.it.id);
+    else location.hash = '#/n/' + r.n.id;
+  };
+  const move = (k) => { if (!res.length) return; sel = (sel + k + res.length) % res.length; for (const x of ul.children) x.classList.toggle('qs-on', +x.dataset.i === sel); const on = ul.querySelector('.qs-on'); if (on) on.scrollIntoView({ block: 'nearest' }); };
+  input.addEventListener('input', draw);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(sel); }
+    else if (e.key === 'Escape') { e.preventDefault(); d.close(); }
+  });
+  ul.addEventListener('click', (e) => { const li = e.target.closest('.qs-i'); if (li) pick(+li.dataset.i); });
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  d.addEventListener('close', () => { d.remove(); qsOpen = null; });
+  input.value = initial;
+  draw();
+  d.showModal();
+  input.focus();
+}
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); quickSearch(); }
+});
+
+/** A file or folder on the computer, from a link on a page: opened in its own program (Shift: shown in its folder). */
+async function openLinkedFile(path, reveal = false) {
+  if (!F.IN_PROGRAM) {
+    try { await navigator.clipboard.writeText(path); } catch { /* not allowed: just say */ }
+    return toast(`It opens in the Notesmith program on your computer. Its path is copied: ${path}`, null, null, 7000);
+  }
+  if (reveal) return window.notesmithDesktop.reveal(path);
+  if (/\.(exe|bat|cmd|com|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|lnk|hta|cpl|reg|jar)$/i.test(path) &&
+    !(await confirmBox(`This link runs a program: ${path}. Run it?`, 'Run it', false))) return;
+  const r = await window.notesmithDesktop.open(path);
+  if (r === 'missing') toast(`It isn’t there any more (moved, renamed or deleted): ${path}`, null, null, 7000);
+  else if (r) toast(r);
+}
+/** Files or folders dropped on a page or a day, in the program: links to them, on the line they're dropped on. */
+function dropLinks(e) {
+  const dt = e.dataTransfer, out = [];
+  for (const it of dt && dt.items ? [...dt.items] : []) {
+    if (it.kind !== 'file') continue;
+    const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null, file = it.getAsFile(), path = file ? window.notesmithDesktop.pathOf(file) : '';
+    if (path) out.push({ path, dir: !!(entry && entry.isDirectory) });
+  }
+  if (!out.length && dt && dt.files) for (const f of dt.files) { const path = window.notesmithDesktop.pathOf(f); if (path) out.push({ path, dir: false }); }
+  if (!out.length) return toast('Those can’t be linked: drop files or folders from the computer');
+  journalUI.addLinks(out, journalUI.lineAt(e.clientX, e.clientY));
+}
 function renderDay() {
-  if (!cur || !J.isJournal(cur)) { journalBox.hidden = true; journalBox.innerHTML = ''; return; }
+  if (!cur || !J.isOutline(cur)) { journalBox.hidden = true; journalBox.innerHTML = ''; return; }
   journalBox.hidden = false;
   J.renderJournal(journalBox, journalCtx());
 }
@@ -889,12 +1188,16 @@ async function openDay(day = J.dayKey()) {
   }
   location.hash = '#/n/' + n.id;
 }
-/** [[A page]]: the note with that title, or a new note with it. */
+/** [[A page]] or #a-page: the page (or document) with that title, or a new page (kept once it's written on). */
 async function openPage(title) {
-  const t = String(title).trim().toLowerCase();
-  const n = all.find((x) => !J.isJournal(x) && noteTitle(x).trim().toLowerCase() === t);
+  const name = String(title).trim(), t = name.toLowerCase();
+  const n = all.find((x) => J.isPage(x) && x.title.trim().toLowerCase() === t) || all.find((x) => !J.isOutline(x) && noteTitle(x).trim().toLowerCase() === t);
   if (n) { location.hash = '#/n/' + n.id; return; }
-  await createNote('note', { title: String(title).trim(), project: '', created: now() });
+  const p = newNote('page');
+  p.title = name;
+  delete p.folder;
+  all.unshift(p);
+  location.hash = '#/n/' + p.id;
 }
 function searchFor(q) {
   $('#search').value = q;
@@ -902,10 +1205,10 @@ function searchFor(q) {
   if (document.body.classList.contains('list-hidden')) { setPref('listHidden', 'false'); applyListHidden(); }
   if (IS_PHONE) location.hash = '';
 }
-/** Days with nothing written (but today) aren't kept. */
+/** Days with nothing written (but today) aren't kept, nor pages with nothing on them. */
 function dropEmptyDays() {
   const today = J.dayKey();
-  for (const n of all.filter((x) => J.isJournal(x) && x.day !== today && (!cur || cur.id !== x.id) && !J.journalLines(x).length)) {
+  for (const n of all.filter((x) => J.isOutline(x) && (J.isPage(x) || x.day !== today) && (!cur || cur.id !== x.id) && !J.journalLines(x).length)) {
     all = all.filter((x) => x !== n);
     noteStore.delete(n.id).catch(() => {});
   }
@@ -2151,7 +2454,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
 }
 
 async function editInfo(focus) {
-  if (!cur || J.isJournal(cur)) return;
+  if (!cur || J.isOutline(cur)) return;
   const v = await infoForm({ title: cur.title || autoTitle(cur), type: typeOf(cur).id, project: cur.project || '', created: cur.created, updated: cur.updated,
     meeting: meetingOf(cur), id: cur.id, focus: focus === 'meeting' ? 'meeting' : '' });
   if (!v) return;
@@ -2185,7 +2488,7 @@ function openNote(id) {
   const n = all.find((x) => x.id === id);
   const left = cur;
   cur = n || null;
-  if (left && J.isJournal(left) && left !== cur && left.day !== J.dayKey() && !J.journalLines(left).length) dropEmptyDays();
+  if (left && J.isOutline(left) && left !== cur && (J.isPage(left) || left.day !== J.dayKey()) && !J.journalLines(left).length) dropEmptyDays();
   hist = { undo: [], redo: [], lastT: 0 };
   lastFocus = null;
   syncUndo();
@@ -2201,8 +2504,8 @@ function openNote(id) {
   renderList();
   $('#note-scroll').scrollTop = 0;
   // a new, empty note: ready to write in
-  if (J.isJournal(cur)) {
-    if (!J.journalLines(cur).length && IS_DESKTOP) requestAnimationFrame(() => journalUI.focusEnd());
+  if (J.isOutline(cur)) {
+    if (!J.journalLines(cur).length && IS_DESKTOP) requestAnimationFrame(() => { if (J.isPage(cur) && !cur.title) $('.jn-title').focus(); else journalUI.focusEnd(); });
     return;
   }
   if (!cur.title && cur.blocks.length === 1 && !cur.blocks[0].text) requestAnimationFrame(() => { const ta = $('.tb-ta'); if (ta && matchMedia('(pointer: fine)').matches) ta.focus(); });
@@ -3459,7 +3762,7 @@ document.addEventListener('dragover', (e) => {
   e.preventDefault();                  // a file dropped anywhere in Notesmith must never open in its place
   const ok = !innerDrag && dropOK(e);
   e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
-  showDrop(ok ? dropTarget(e) : null);
+  showDrop(ok && !J.isOutline(cur) ? dropTarget(e) : null);
   clearTimeout(dropT);
   dropT = setTimeout(endDrop, 1500);   // in case the window never hears it was dragged away
 });
@@ -3475,6 +3778,10 @@ document.addEventListener('drop', (e) => {
   const t = dropAt, ok = dropOK(e);
   endDrop();
   if (innerDrag) return;               // a picture on the page, dragged: it stays where it was
+  if (ok && J.isOutline(cur)) {        // a page or a day: links to the files (in the program), not copies
+    if (F.IN_PROGRAM) dropLinks(e); else toast('Drop files here in the Notesmith program on your computer: they’re linked, and open from the page');
+    return;
+  }
   if (!ok) { toast(cur ? 'Drop files on the page' : 'Open a note, then drop files on its page'); return; }
   addFiles(F.droppedItems(e.dataTransfer), t);     // read now: what was dropped is only there during the event
 });
@@ -3708,7 +4015,7 @@ function noteText(n) {
     if (s.notes.length) out.push('Notes:', ...s.notes);
   }
   out.push('');
-  if (J.isJournal(n)) return out.concat(J.journalLines(n)).join('\n').trim() + '\n';
+  if (J.isOutline(n)) return out.concat(J.journalLines(n)).join('\n').trim() + '\n';
   const empty = emptySections(n.blocks), agenda = typeOf(n).id === 'agenda';
   let pk = 0, item = 0;
   for (const b of n.blocks) {
@@ -3777,8 +4084,8 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px;line-height:1.4}.att a{color:#1a56db}.att .clip{text-decoration:none}.att .where{font-size:12px;color:#6b6b70;padding-left:1.6em}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
 ${print ? 'html,body{background:#fff;background-image:none;color:#1c1c1e}body{padding:0!important;max-width:none;font-size:15px;line-height:1.55}h1{font-size:26px}h2{font-size:17px;margin-top:20px}.ai,.m,.att,.pl{font-size:14px}tr{break-inside:avoid}h2{break-after:avoid}' : ''}
-${J.isJournal(n) ? J.JOURNAL_CSS : ''}</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
-${J.isJournal(n) ? J.journalHTML(n) : parts.join('\n')}
+${J.isOutline(n) ? J.JOURNAL_CSS : ''}</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
+${J.isOutline(n) ? J.journalHTML(n) : parts.join('\n')}
 ${actionsHTML(n)}
 ${photos.length ? `<h2>Photo log</h2><ul class="pl">${photos.map((b, i) => `<li><b>Photo ${i + 1}</b>${b.desc ? ' — ' + esc(b.desc) : ''}${b.taken ? ` <span>· ${esc(fmtCreated(b.taken))}</span>` : ''}</li>`).join('')}</ul>` : ''}
 ${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detective notes</h2><p>${s.answer.map(esc).join('<br>')}</p>${s.log.length ? `<ol>${s.log.map((l) => `<li>${esc(l.replace(/^T\d+\. /, ''))}</li>`).join('')}</ol>` : ''}${s.notes.length ? `<h3>Notes</h3><ul>${s.notes.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`; })() : ''}
@@ -3941,6 +4248,8 @@ $('#app-menu').addEventListener('click', async (e) => {
   const fm = fingersMode();
   const v = await menu(e.currentTarget, [
     ...(installPrompt ? [{ label: '🖥 Install Notesmith on this computer', value: 'install' }, '-'] : []),
+    { label: S.signedIn() ? '☁ Sync: on' : '☁ Sync with your other devices…', value: 'sync' },
+    '-',
     { label: '⇪ Back up all notes', value: 'backup' },
     { label: '⤓ Restore from a backup…', value: 'restore' },
     { note: `Last backup: ${sinceText(lastBackupAt())}` },
@@ -3967,6 +4276,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   if (v === 'install') installApp();
   else if (v === 'minutes-folder') window.notesmithDesktop.info().then((i) => window.notesmithDesktop.reveal(i.minutesFolder));
   else if (v === 'backup') backupAll();
+  else if (v === 'sync') syncDialog();
   else if (v === 'restore') $('#restore-input').click();
   else if (v === 'remind') { setPref('backupRemind', pref('backupRemind', 'on') === 'on' ? 'off' : 'on'); syncBackupNag(); }
   else if (v === 'start-day') setPref('startDay', pref('startDay', 'on') === 'on' ? 'off' : 'on');
@@ -4079,6 +4389,10 @@ async function start() {
   }
   seedRosters();
   dropEmptyDays();
+  const back = await S.finishSignIn().catch((e) => 'error: ' + e.message);      // back from signing in to Microsoft
+  if (back === 'in') setTimeout(setSynced, 0);
+  else if (back && back !== 'error: sign-in') setTimeout(() => toast('Couldn’t sign in: ' + back.slice(7)), 0);
+  if (S.signedIn() && back !== 'in') setTimeout(() => S.syncNow(), 0);
   if (!location.hash && IS_DESKTOP && pref('startDay', 'on') === 'on') { await openDay(); return finishStart(); }
   route();
   finishStart();
@@ -4120,6 +4434,6 @@ function finishStart() {
 }
 
 // for tests
-window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), shown: agedColor, VERSION };
+window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), sync: () => S.syncNow(), get syncState() { return syncState; }, shown: agedColor, VERSION };
 
 start();

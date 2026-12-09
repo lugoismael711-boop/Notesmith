@@ -1116,6 +1116,53 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await dp.click('.jn-page');
     await dp.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.title === 'RFI 105');
     ok(true, '[[RFI 105]] opens (makes) the note with that title');
+
+    // a knowledge base, like Logseq: pages, links both ways, lines shown elsewhere, search
+    ok((await dp.inputValue('.jn-title')) === 'RFI 105' && (await dp.textContent('.jn-refs')).includes('drywall ahead'), 'a page: its title, and the lines that link to it (Linked references)');
+    await dp.click('.jn-items .jn-item');
+    await dp.keyboard.type('Answer due Friday, for ((glazing');
+    ok((await dp.$$eval('.jn-ac-i', (l) => l.map((x) => x.textContent))).some((t) => t.startsWith('☐ Call the glazing sub')), '(( suggests lines from other days as you type');
+    await dp.keyboard.press('Enter');
+    await dp.keyboard.press('Escape');
+    const refId = await dp.evaluate(() => window.__notesmith.notes.find((n) => n.type === 'journal' && n.items.some((i) => i.text.includes('glazing sub'))).items.find((i) => i.text.includes('glazing sub')).id);
+    ok((await jitems())[0] === `Answer due Friday, for ((${refId}))` && (await dp.textContent('.jn-bref')) === 'Call the glazing sub', '((a line)): the line itself shows here');
+    await dp.click('.jn-bref');
+    await dp.waitForSelector('.jn-today-pill');
+    await dp.waitForSelector(`.jn-item[data-id="${refId}"].jn-flash`);
+    ok((await dp.textContent(`.jn-item[data-id="${refId}"] .jn-refn`)) === '1', 'click it: its day, the line lit up, and how many places refer to it');
+    await dp.click('.jn-items .jn-item:last-child .jn-md');
+    await dp.keyboard.press('End');
+    await dp.keyboard.type(' [[rfi');
+    ok((await dp.$$eval('.jn-ac-i .jn-ac-t', (l) => l.map((x) => x.textContent)))[0] === 'RFI 105', '[[ suggests pages as you type');
+    await dp.keyboard.press('Enter');
+    await dp.keyboard.press('Escape');
+    ok((await jitems())[4].endsWith('#safety [[RFI 105]]'), '…Enter puts in the link');
+    await dp.keyboard.press('Control+k');
+    await dp.keyboard.type('drywall');
+    ok((await dp.$$eval('.qs-i', (l) => l.map((x) => x.textContent))).some((t) => t.includes('drywall ahead')), 'Ctrl+K: search every page and day, line by line');
+    await dp.keyboard.press('Escape');
+    await dp.click('.jn-items .jn-page >> nth=0');
+    await dp.waitForSelector('.jn-pagehead');
+    await dp.fill('.jn-title', 'RFI 105 - Drywall');
+    await dp.press('.jn-title', 'Enter');
+    await dp.keyboard.press('Escape');
+    await dp.click('#new-day');
+    await dp.waitForSelector('.jn-today-pill');
+    ok((await jitems())[4] === '  **L2** drywall ahead, see [[RFI 105 - Drywall]] #safety [[RFI 105 - Drywall]]', 'rename a page: every link to it changes too');
+    await dp.click('.jn-tag');
+    await dp.waitForSelector('.jn-pagehead');
+    ok((await dp.inputValue('.jn-title')) === 'safety' && (await dp.$$eval('.jn-rl', (l) => l.length)) === 1, 'a #tag is a page too, with the lines tagged');
+    await dp.click('#new-day');
+    await dp.waitForSelector('.jn-today-pill');
+    await dp.click('.jn-items .jn-item:last-child .jn-md', { position: { x: 3, y: 5 } });
+    await dp.keyboard.press('End');
+    await dp.keyboard.press('Enter');
+    await dp.evaluate(() => { const ta = document.querySelector('.jn-ta'), dt = new DataTransfer(); dt.setData('text/plain', '"C:\\Jobs\\NHSQ\\RFIs\\RFI 105.pdf"'); ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); });
+    await dp.keyboard.press('Escape');
+    ok((await jitems())[5] === '  [RFI 105.pdf](file:///C:/Jobs/NHSQ/RFIs/RFI%20105.pdf)' && (await dp.getAttribute('.jn-file', 'data-path')) === 'C:\\Jobs\\NHSQ\\RFIs\\RFI 105.pdf', 'paste a path (Explorer: Copy as path): a link to the file');
+    await dp.click('.jn-file');
+    await dp.waitForFunction(() => /opens in the Notesmith program/.test(document.querySelector('#toast').textContent));
+    ok(true, 'in a browser: it says the link opens in the program on the computer');
     await dp.goto(URL_);
     await dp.waitForSelector('#note-journal:not([hidden])');
     ok((await dp.evaluate(() => window.__notesmith.notes.filter((n) => n.type === 'journal').length)) === 2 && (await jitems())[0] === '# Plan', 'opened again: today’s page, as it was');
@@ -1227,6 +1274,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await dp.click('#toast button');
   ok((await dnote()).blocks.filter((b) => b.type === 'file').length === 6, 'Undo puts it back');
   // a picture on the page, dragged about and let go: still one picture, not a new file
+  await dp.waitForSelector('.blk-file[data-kind="image"] img');
   await dp.evaluate(async () => {
     const img = document.querySelector('.blk-file[data-kind="image"] img');
     img.scrollIntoView({ block: 'center' });

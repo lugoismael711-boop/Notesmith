@@ -74,13 +74,72 @@ const fileError = (e) => (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? '
 async function stat(p) {
   try {
     const s = await fsp.stat(p);
-    return s.isFile() ? { size: s.size, mtime: Math.round(s.mtimeMs) } : { error: 'missing' };
+    return s.isFile() ? { size: s.size, mtime: Math.round(s.mtimeMs) } : s.isDirectory() ? { dir: true, size: 0, mtime: Math.round(s.mtimeMs) } : { error: 'missing' };
   } catch (e) { return { error: fileError(e) }; }
 }
 ipcMain.handle('stat', (_e, p) => stat(String(p)));
+
+// ---------- signing in to Microsoft, for OneDrive sync ----------
+// The computer's own browser signs in (where Microsoft already knows you), then comes back to a page this
+// program serves on 127.0.0.1 for a moment, with a code that's swapped for tokens here (PKCE: no secret).
+// Tests: NOTESMITH_MS_MOCK=http://127.0.0.1:<port> stands in for Microsoft.
+const http = require('http');
+const crypto = require('crypto');
+const MS_MOCK = process.env.NOTESMITH_MS_MOCK || '';
+const MS_HOSTS = ['login.microsoftonline.com', 'graph.microsoft.com', '1drv.com', '1drv.ms', 'onedrive.com', 'live.com', 'live.net', 'sharepoint.com', 'microsoft.com'];
+function msURL(u) {
+  if (MS_MOCK) u = u.replace('https://login.microsoftonline.com', MS_MOCK + '/login').replace('https://graph.microsoft.com', MS_MOCK + '/graph');
+  const x = new URL(u);
+  const ok = (x.protocol === 'https:' && MS_HOSTS.some((h) => x.hostname === h || x.hostname.endsWith('.' + h))) || (MS_MOCK && u.startsWith(MS_MOCK));
+  if (!ok) throw new Error('Not a Microsoft address');
+  return u;
+}
+async function msPost(auth, params) {
+  const r = await net.fetch(msURL(auth + '/token'), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString() });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) { const e = new Error(j.error_description || j.error || 'Sign-in failed'); if (j.error === 'invalid_grant' || j.error === 'interaction_required') e.message = 'invalid_grant: ' + e.message; throw e; }
+  return j;
+}
+const b64u = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+let signingIn = null;
+ipcMain.handle('ms-signin', async (_e, { clientId, scope, auth }) => {
+  if (signingIn) signingIn.close();
+  const verifier = b64u(crypto.randomBytes(48)), state = b64u(crypto.randomBytes(16));
+  const challenge = b64u(crypto.createHash('sha256').update(verifier).digest());
+  const got = await new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://localhost');
+      if (!u.searchParams.has('code') && !u.searchParams.has('error')) { res.writeHead(404); res.end(); return; }
+      const ok = u.searchParams.get('state') === state && u.searchParams.get('code');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><meta charset="utf-8"><title>Notesmith</title><body style="font:18px system-ui;padding:40px;text-align:center">${ok ? '✓ Signed in. You can close this tab and go back to Notesmith.' : 'Sign-in didn’t finish. Close this tab and try again in Notesmith.'}</body>`);
+      server.close();
+      signingIn = null;
+      if (ok) resolve({ code: u.searchParams.get('code'), redirect: server.redirect });
+      else reject(new Error(u.searchParams.get('error_description') || u.searchParams.get('error') || 'Sign-in didn’t finish'));
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', async () => {
+      const redirect = `http://localhost:${server.address().port}`;
+      server.redirect = redirect;
+      const q = new URLSearchParams({ client_id: clientId, response_type: 'code', redirect_uri: redirect, scope, state, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account' });
+      const url = msURL(`${auth}/authorize?${q}`);
+      try { if (MS_MOCK) await net.fetch(url); else await shell.openExternal(url); } catch (e) { server.close(); reject(e); }
+    });
+    signingIn = { close: () => { server.close(); reject(new Error('cancelled')); } };
+    setTimeout(() => { server.close(); reject(new Error('Sign-in took too long: try again')); }, 5 * 60 * 1000);
+  });
+  return msPost(auth, { client_id: clientId, scope, grant_type: 'authorization_code', code: got.code, redirect_uri: got.redirect, code_verifier: verifier });
+});
+ipcMain.handle('ms-token', (_e, { clientId, scope, refresh, auth }) => msPost(auth, { client_id: clientId, scope, grant_type: 'refresh_token', refresh_token: refresh }));
+ipcMain.handle('ms-fetch', async (_e, { url, method = 'GET', headers = {}, body }) => {
+  const r = await net.fetch(msURL(url), { method, headers, body });
+  return { status: r.status, text: await r.text() };
+});
 ipcMain.handle('read', async (_e, p) => {
   const s = await stat(String(p));
   if (s.error) throw new Error(s.error);
+  if (s.dir) throw new Error('missing');
   if (s.size > READ_MAX) throw new Error('too big');
   return fsp.readFile(String(p));
 });
