@@ -88,8 +88,21 @@ export function menu(anchor, items) {
 }
 
 /** Share a file through the iOS share sheet (Save to Files, AirDrop, Mail…), or download it. Resolves to false if cancelled. */
+/**
+ * A computer: Windows, a Mac, Linux or a Chromebook, touch screen or not (an iPad says it's a Mac, but has touch points).
+ * It has its own keyboard, and files are saved where you pick, not shared.
+ */
+export const IS_COMPUTER = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 export async function shareFile(file) {
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  if (IS_COMPUTER && window.showSaveFilePicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: file.name });
+      const w = await h.createWritable();
+      await w.write(file);
+      await w.close();
+      return true;
+    } catch (e) { if (e && e.name === 'AbortError') return false; }      // otherwise: downloaded
+  } else if (!IS_COMPUTER && navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
   }
   const a = document.createElement('a');

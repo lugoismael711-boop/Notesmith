@@ -310,7 +310,7 @@ body.show-note #note-pane { display: flex; }
 .ph-frame { position: relative; max-width: 100%; }
 .ph-open { position: relative; display: block; width: 100%; }
 .ph-open img {
-  display: block; width: 100%; height: auto; background: #f0ece0;
+  display: block; width: 100%; height: auto; background: #f0ece0; -webkit-user-drag: none;
   border: 8px solid #fff; border-bottom-width: 10px; border-radius: 2px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 4px 12px rgba(0, 0, 0, 0.18);
 }
@@ -1097,3 +1097,160 @@ html.aged .cl-pitem.on .cl-pbtn { background: rgba(138, 75, 31, 0.12); }
 .bn-later:active { background: rgba(0, 0, 0, 0.08); }
 .bn-go { background: #6b4a00; color: #fff8dc; }
 html.aged #backup-nag { background-color: #f1dc9a; background-image: var(--paper-grain, none); }
+
+/* ---------- files on the page: dropped in from the computer, shown as they are now ---------- */
+
+.blk-file { margin: 0; padding-top: 12px; }
+.fl-card {
+  position: relative; overflow: hidden; border-radius: 8px; background: #fff; color: #1c1c1e;
+  border: 1px solid rgba(0, 0, 0, 0.16); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 4px 14px rgba(0, 0, 0, 0.1);
+}
+.fl-bar {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 4px 4px 10px;
+  background: #f5f3ec; border-bottom: 1px solid rgba(0, 0, 0, 0.1); font: 14px/1.3 var(--font);
+}
+.blk-file[data-view="name"] .fl-bar { border-bottom: 0; }
+.fl-badge {
+  flex: none; min-width: 38px; height: 22px; padding: 0 6px; border-radius: 4px; text-align: center;
+  font: 700 11px/22px var(--font); letter-spacing: 0.04em; color: #fff; background: #6b6b70;
+}
+[data-kind="pdf"] .fl-badge { background: #c62828; }
+[data-kind="sheet"] .fl-badge, [data-kind="csv"] .fl-badge { background: #1e7b45; }
+[data-kind="doc"] .fl-badge { background: #1a56db; }
+[data-kind="image"] .fl-badge { background: #7b4fa8; }
+[data-kind="video"] .fl-badge, [data-kind="audio"] .fl-badge { background: #b25b00; }
+.fl-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; text-align: left; }
+.fl-name:hover { text-decoration: underline; }
+.fl-meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
+.fl-meta.fl-new { color: #1e7b45; font-weight: 700; }
+.fl-big { flex: none; width: 36px; height: 36px; border-radius: 18px; font-size: 18px; color: var(--muted); }
+.fl-big:hover, .blk-file .blk-more:hover { background: rgba(0, 0, 0, 0.07); }
+.blk-file .blk-more { position: static; flex: none; background: transparent; box-shadow: none; }
+html.aged .blk-file .blk-more { background: transparent; box-shadow: none; }
+
+/* what a file needs from you: to let Notesmith open it, or to find where it went */
+.fl-ask {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px;
+  background: #fff4cf; border-bottom: 1px solid #ead68c; font: 14px/1.35 var(--font); color: #4a3a06;
+}
+.fl-ask span { flex: 1 1 220px; }
+.fl-ask button { flex: none; height: 34px; padding: 0 16px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; }
+
+/* the file itself: a box of its own, that scrolls (a size from the ⋯ menu) */
+.fl-view {
+  position: relative; display: flex; flex-direction: column; height: 480px; overflow: auto; background: #fff;
+  -webkit-user-select: text; user-select: text; touch-action: pan-x pan-y; overscroll-behavior: contain;
+}
+.fl-view > * { flex: none; }
+.blk-file[data-view="s"] .fl-view { height: 260px; }
+.blk-file[data-view="l"] .fl-view { height: max(480px, calc(100vh - 220px)); }
+.blk-file[data-view="name"] .fl-view { display: none; }
+/* pictures, video and sound: as tall as they need, up to the size */
+.blk-file[data-kind="image"] .fl-view, .blk-file[data-kind="video"] .fl-view, .blk-file[data-kind="audio"] .fl-view { height: auto; background: #f1efe8; }
+.fl-img, .fl-video { display: block; max-width: 100%; max-height: 480px; margin: 0 auto; object-fit: contain; }
+.blk-file[data-view="s"] .fl-img, .blk-file[data-view="s"] .fl-video { max-height: 260px; }
+.blk-file[data-view="l"] .fl-img, .blk-file[data-view="l"] .fl-video { max-height: max(480px, calc(100vh - 220px)); }
+.fl-audio { display: block; width: calc(100% - 24px); margin: 14px 12px; }
+.fl-pdf { display: block; width: 100%; border: 0; background: #525659; }
+.fl-view > .fl-pdf { flex: 1 1 0; min-height: 0; }
+.fl-say { margin: 0; padding: 16px; font: 15px/1.45 var(--font); color: var(--muted); }
+.fl-text {
+  margin: 0; padding: 12px 14px; font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #1c1c1e;
+  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+}
+/* a PDF on the page: the wheel scrolls the page, until you click into it */
+.fl-shield { position: absolute; inset: 0; z-index: 2; background: transparent; cursor: pointer; }
+.fl-shield span {
+  position: absolute; right: 12px; bottom: 12px; padding: 5px 12px; border-radius: 14px; pointer-events: none;
+  background: rgba(0, 0, 0, 0.66); color: #fff; font: 600 13px/1.3 var(--font); opacity: 0; transition: opacity 0.15s;
+}
+.fl-shield:hover span, .fl-shield:focus-visible span { opacity: 1; }
+.blk-file.fl-on .fl-shield { display: none; }
+body.dragging-files iframe { pointer-events: none; }        /* files dragged over a PDF still land on the page */
+
+/* Excel and CSV: a grid with column letters and row numbers */
+.xl { font: 13px/1.35 var(--font); color: #1c1c1e; }
+.xl-book { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.xl-book > .xl-holder { flex: 1 1 auto; min-height: 0; overflow: auto; touch-action: pan-x pan-y; overscroll-behavior: contain; }
+.xl-tabs { flex: none; display: flex; gap: 2px; padding: 4px 6px 0; overflow-x: auto; background: #e9ede6; border-bottom: 1px solid #c9d1c3; }
+.xl-tab {
+  flex: none; height: 28px; padding: 0 12px; border-radius: 6px 6px 0 0; white-space: nowrap;
+  font: 600 13px/28px var(--font); color: #44503f;
+}
+.xl-tab:hover { background: rgba(0, 0, 0, 0.06); }
+.xl-tab[aria-pressed="true"] { background: #fff; color: #1e7b45; box-shadow: 0 -2px 0 #1e7b45 inset; }
+.xl-grid { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.xl-grid th, .xl-grid td {
+  padding: 3px 8px; border-right: 1px solid #e1e3de; border-bottom: 1px solid #e1e3de;
+  white-space: pre-wrap; vertical-align: top; text-align: left; max-width: 420px; overflow-wrap: anywhere;
+}
+.xl-grid td.n { text-align: right; white-space: nowrap; }
+.xl-grid td.b { font-weight: 700; }
+.xl-grid td.i { font-style: italic; }
+.xl-grid td[style*="text-align"] { white-space: pre-wrap; }
+.xl-grid thead th {
+  position: sticky; top: 0; z-index: 2; background: #f1f3ef; color: #5d6659; font-weight: 600; text-align: center;
+  border-bottom: 1px solid #c9d1c3; white-space: nowrap;
+}
+.xl-grid .xl-row { position: sticky; left: 0; z-index: 1; min-width: 36px; background: #f1f3ef; color: #5d6659; font-weight: 600; text-align: right; }
+.xl-grid .xl-corner { left: 0; z-index: 3; min-width: 36px; }
+.xl-grid.csv thead th { text-align: left; color: #1c1c1e; font-weight: 700; }
+
+/* Word: the document's words, headings, lists, tables and pictures */
+.dx { padding: 18px 22px 24px; font: 15px/1.5 Calibri, Carlito, "Segoe UI", var(--font); color: #1c1c1e; max-width: 860px; }
+.dx p { margin: 0 0 8px; }
+.dx h2, .dx h3, .dx h4, .dx h5, .dx h6 { margin: 16px 0 6px; line-height: 1.25; color: #1f3763; }
+.dx .dx-title { margin: 0 0 12px; font-size: 26px; font-weight: 400; color: #1c1c1e; }
+.dx h3 { font-size: 19px; } .dx h4 { font-size: 17px; } .dx h5, .dx h6 { font-size: 15px; }
+.dx-li { display: flex; gap: 8px; margin: 0 0 4px; }
+.dx-num { flex: none; min-width: 18px; }
+.dx-table { border-collapse: collapse; margin: 6px 0 12px; }
+.dx-table td, .dx-table th { border: 1px solid #a9adb3; padding: 4px 8px; vertical-align: top; }
+.dx-table p { margin: 0; }
+.dx-img { display: block; max-width: 100%; height: auto; margin: 6px 0; }
+.dx a { color: var(--accent); }
+
+/* a file open big, over the whole window (Esc closes it) */
+.file-viewer { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: #e9e6dc; color: #1c1c1e; }
+.fv-top {
+  flex: none; display: flex; align-items: center; gap: 10px; min-height: 52px;
+  padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+  background: var(--cover); color: var(--cover-ink); font: 15px/1.3 var(--font);
+}
+.fv-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+.fv-top .fl-meta { color: rgba(246, 239, 217, 0.75); }
+.fv-top .fl-meta.fl-new { color: #9fe0b4; }
+.fv-close { flex: none; margin-left: auto; height: 38px; padding: 0 14px; border-radius: 8px; background: rgba(255, 255, 255, 0.14); font-weight: 600; }
+.fv-close:hover { background: rgba(255, 255, 255, 0.22); }
+.file-viewer .fl-ask { flex: none; }
+.file-viewer .fl-view { flex: 1 1 auto; height: auto; min-height: 0; margin: 12px; border-radius: 6px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); }
+.file-viewer[data-kind="image"] .fl-view, .file-viewer[data-kind="video"] .fl-view { justify-content: center; background: #2b2b2e; }
+.file-viewer .fl-img, .file-viewer .fl-video { max-height: 100%; }
+
+/* dropping files: where they'll go, and the section (agenda item) they'll be in */
+.drop-line {
+  position: absolute; z-index: 6; height: 0; pointer-events: none;
+  left: calc(var(--pl) + env(safe-area-inset-left) - 12px); right: calc(max(var(--pr), env(safe-area-inset-right)) - 8px);
+  border-top: 3px solid var(--accent); margin-top: -1.5px;
+}
+.drop-line::before { content: ""; position: absolute; left: -6px; top: -7.5px; width: 12px; height: 12px; border-radius: 6px; background: var(--accent); }
+.drop-line span {
+  position: absolute; left: 24px; top: -13px; max-width: calc(100% - 48px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px 10px; border-radius: 11px; background: var(--accent); color: #fff; font: 700 13px/19px var(--font);
+}
+.drop-sec {
+  position: absolute; z-index: 5; pointer-events: none; border-radius: 8px;
+  left: calc(var(--pl) + env(safe-area-inset-left) - 18px); right: calc(max(var(--pr), env(safe-area-inset-right)) - 12px);
+  background: color-mix(in srgb, var(--accent) 6%, transparent); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* ---------- meeting agendas: numbered items ---------- */
+.t-agenda { background: #d4eef0; color: #0d5c63; }
+html.aged .t-agenda { background: #c5d8d0; color: #24504a; }
+#note-pane[data-type="agenda"] #blocks { counter-reset: agenda-item; }
+#note-pane[data-type="agenda"] .tb-head-btn::before { counter-increment: agenda-item; content: counter(agenda-item) ". "; }
+
+/* ---------- on a computer: its own keyboard, so no Backspace, space, Enter or ⌨ keys; a File button ---------- */
+html.desktop #keybar [data-key="bksp"], html.desktop #keybar [data-key="space"], html.desktop #keybar [data-key="enter"], html.desktop #kbd-key { display: none; }
+html:not(.desktop) #add-file { display: none; }
+html.desktop #bottombar button:hover { background: rgba(0, 0, 0, 0.06); }

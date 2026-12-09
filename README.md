@@ -1,12 +1,12 @@
 # Notesmith
 
-Note-taking app for iPhone and iPad with handwriting and photo descriptions.
+Note-taking app for iPhone, iPad and the computer, with handwriting, photo descriptions and files on the page.
 
-It's a free web app that you install to the Home Screen. There's no account, no server and no subscription: your notes and photos stay on your device.
+It's a free web app that you install to the Home Screen, or as an app on a Windows or Mac computer. There's no account, no server and no subscription: your notes, photos and files stay on your device.
 
 ## What it does
 
-- **Document types.** Every document has a type: Scratch pad, Meeting minutes, Daily stand-up, Site visit notes, Note, or one you add (Punch list, say).
+- **Document types.** Every document has a type: Scratch pad, Meeting agenda, Meeting minutes, Daily stand-up, Site visit notes, Note, or one you add (Punch list, say).
   - The list of notes shows each document's type, title and date created.
   - **Document info** (tap the type and date at the top of a page, or ⋯ › Document info) has the title, type, project and date created. Title, type and date are required; the project is optional.
   - A project you type is kept, so next time you pick it instead of typing it.
@@ -18,6 +18,11 @@ It's a free web app that you install to the Home Screen. There's no account, no 
     - An **Action items** table under the details: number, done ✓, action item, **owner** (write it, or pick an attendee with ▾) and **due date**.
       - Enter starts the next one, and × deletes one (with Undo). Overdue dates show in red.
       - The card shows how many are still open. Search, copy and the export include them.
+  - **Meeting agendas** start with numbered items: **Safety, Schedule, RFIs, Submittals, Change orders, Open items** and **New business** (rename, add, move or remove them like any section, and ⋯ › *Start new “Meeting agenda” with these sections* makes your own list the usual one).
+    - An agenda has the meeting's details too, with its **date and time**. Pick a project and the date is filled in from the next meeting its last minutes set.
+    - Drop the files for each item under it (see *Files on the page*), so they're there when the item comes up.
+    - After the meeting, ⋯ › **Turn into meeting minutes** makes the same document the minutes: its items, notes, files, attendees and action items stay (Undo takes it back).
+    - The copy and the export number the items, and list every one, even those with nothing written under them.
   - The type, project and meeting details are saved with the document, for the Word / PDF export.
 - **Clue tracker** (＋ New › Games): a detective's sheet for the board game.
   - Every suspect, weapon and room against each player, in seating order. Tap a box to cycle ✗ / ✓ / ? / blank.
@@ -78,6 +83,13 @@ It's a free web app that you install to the Home Screen. There's no account, no 
   - Tap a heading to rename it, add a section below, move it up or down, or remove it (the heading alone, or the section with what's in it, with Undo).
   - ⋯ › **Add a section** works in any document. **Start new “…” with these sections** makes a document's sections the ones every new document of its type starts with, for any type, your own included. **Start new “…” with the usual sections** goes back.
   - The export and the copy show the headings, and leave out sections with nothing in them.
+- **Files on the page.** Drag files from the computer onto a page (or 📎 **File**, or ⋯ › *Add a file*). A line shows where they'll go, and which section or agenda item they'll be in. Each file shows right there, in a box of its own:
+  - **PDF** in the browser's viewer (click into it to scroll and zoom; until then the wheel scrolls the page), **Excel** (.xlsx) as a grid with its sheets, column letters, row numbers, number and date formats and merged cells, **Word** (.docx) with its headings, lists, tables and pictures, **CSV**, **text**, **pictures**, **video** and **sound**. Other files show their name.
+  - **Live, in Edge or Chrome.** A dropped file stays linked to the file on the computer. Edit it in its own app (Excel, Word, Bluebeam…) and save: within a couple of seconds the page shows the new version and says *Updated*. The sheet you were on and where you'd scrolled stay put. After the browser is closed and opened again, it may ask once to **Allow** Notesmith to open the file (Chrome and Edge can remember that: *Allow on every visit*).
+  - Moved, renamed or deleted: the page says so and shows the last version it kept; **Find it…** links it again.
+  - Other browsers, and iPhone and iPad, keep a copy of the file instead. ⋯ › *Replace with a newer version* puts in a new one.
+  - **⤢** (or the file's name) opens it big, over the whole window; Esc closes it. The ⋯ menu sets its size on the page (Small, Medium, Large, or just its name), links it to a different file, saves a copy, moves it, or takes it off the page (the file itself isn't touched).
+  - Notesmith only ever reads the files: a preview is built from the file's contents and nothing in a file runs. The copy and export list the files by name, and a backup carries each file's last version, up to 25 MB each.
 - **Search** covers note text, photo descriptions and the text added to handwriting.
 - **Undo / Redo** for every change. Deleting a photo or a note offers **Undo**.
 - **A reminder to back up.** Your notes are only on this device. When something has changed and the last backup is a week old, a note on the list says so: **Back up now** saves a copy (to Files, say), and **Later** asks again tomorrow. The ⋯ menu says when the last backup was, and turns the reminder off.
@@ -92,6 +104,14 @@ It's a free web app that you install to the Home Screen. There's no account, no 
 3. **Back up now and then.** Use ⋯ › *Back up all notes* and save the file to iCloud Drive or Files. Safari keeps the app's data on the device, but a backup is your safety net if the app or Safari's website data gets deleted. Each device keeps its own notes; use backup and restore to move them between devices.
 
 GitHub Pages is free for public repositories.
+
+## Put it on your computer (Windows or Mac)
+
+1. Open the same address in **Microsoft Edge** or **Google Chrome**.
+2. **Install it:** the install button at the right end of the address bar, or the list's ⋯ menu › **Install Notesmith on this computer** (in Edge: ⋯ › Apps › Install this site as an app; in Chrome: ⋯ › Cast, save and share › Install page as app). No administrator rights are needed.
+3. It opens in its own window, from the Start menu, the taskbar, the Dock or Launchpad, and works offline. Typing uses the computer's keyboard, so the key bar keeps only the list and indent keys, and there's a 📎 **File** button.
+
+The computer keeps its own notes, apart from the iPad's: use backup and restore to move them. Files only stay linked (and update by themselves) in Edge and Chrome; Safari and Firefox keep copies.
 
 **A new icon** (or a fresh install) only shows on the Home Screen once Notesmith is added to it again, and taking the old icon off the Home Screen can delete the notes kept in it. So: ⋯ › *Back up all notes* to Files first, then remove the icon, open the address in Safari and **Add to Home Screen** again, open it, and ⋯ › *Restore from a backup*. Settings such as the notebook cover go back to their defaults.
 
@@ -108,22 +128,24 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/lists.js` | Bullets, numbering and indenting |
 | `js/ink.js` | The handwriting pad, palm rejection, stroke smoothing, and drawing ink as SVG |
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
+| `js/files.js` | Files on the page: linking or copying them, keeping up with changes, and the previews (PDF, Excel, Word, CSV, text, pictures, video, sound) |
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
 | `js/ui.js` | Dialogs, menus, the Undo note |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline use and the Home Screen icon |
 
 ## How notes are stored
 
-A note is a list of blocks: `text`, `ink` and `photo`. Text blocks sit between the other blocks.
+A note is a list of blocks: `text`, `ink`, `photo` and `file`. Text blocks sit between the other blocks.
 
-Each note also has a `type`: `scratch`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for meeting minutes, `meeting`: `{ attendees: [{ name, company }], purpose, location, next, actions: [{ id, text, owner, due, done }] }`.
+Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ attendees: [{ name, company }], purpose, location, when, next, actions: [{ id, text, owner, due, done }] }`.
 
 - **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
 - **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
+- **Files** live in the same store: `{ kind: 'file', name, type, size, modified, handle, blob }`. `handle` is the browser's link to the file on the computer (Edge and Chrome); `blob` is the last version read, kept when it's 25 MB or less (for a copy, it's the file itself). A file block is `{ type: 'file', media, name, view }`.
 
 ## Tests
 
-The tests use Playwright with Chromium emulating an iPad and an iPhone, and send Apple Pencil strokes and finger touches through the DevTools protocol.
+The tests use Playwright with Chromium emulating an iPad, an iPhone and a computer, and send Apple Pencil strokes and finger touches through the DevTools protocol. Files are dropped and changed in the browser's own private file system, with the test files in `tests/fixtures/`.
 
 ```sh
 python3 -m http.server 8765 &

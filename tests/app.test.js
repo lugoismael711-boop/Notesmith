@@ -1,4 +1,4 @@
-// End-to-end checks on an emulated iPad (Chromium). Run: node tests/app.test.js  (with the app served on URL)
+// End-to-end checks on an emulated iPad, iPhone and computer (Chromium). Run: node tests/app.test.js  (with the app served on URL)
 // Scribble can't be automated: try it by hand on a real iPad before each release.
 const { chromium, devices } = require('playwright');
 const path = require('path');
@@ -1010,6 +1010,266 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   if (OUT) await pp.screenshot({ path: OUT + '/phone.png' });
   await pp.click('#back');
   ok(await pp.isVisible('#list-pane'), 'back to the list');
+
+  console.log('A computer: agendas and files');
+  {
+  const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  await desk.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(URL_).origin });
+  // stand-ins for the computer: files in the browser's own private file system (real files, that can change),
+  // what a drop gives (the file and a handle to it), and the pickers
+  await desk.addInitScript(() => {
+    window.__perm = 'granted';
+    const q = FileSystemHandle.prototype.queryPermission;
+    FileSystemHandle.prototype.queryPermission = function (o) { return window.__perm === 'granted' ? q.call(this, o) : Promise.resolve(window.__perm); };
+    FileSystemHandle.prototype.requestPermission = function () { window.__asked = (window.__asked || 0) + 1; window.__perm = 'granted'; return Promise.resolve('granted'); };
+    DataTransferItem.prototype.getAsFileSystemHandle = function () {
+      const f = this.getAsFile();
+      return Promise.resolve(window.__noLink ? null : (f && window.__handles && window.__handles[f.name]) || null);
+    };
+    window.showOpenFilePicker = async () => [window.__pick];
+    window.showSaveFilePicker = async (o) => (await navigator.storage.getDirectory()).getFileHandle('saved-' + o.suggestedName, { create: true });
+  });
+  const dp = await desk.newPage();
+  dp.on('pageerror', (e) => errs.push(e.message));
+  const fixtures = ['log.xlsx', 'rfi.docx', 'items.csv', 'notes.txt', 'red.png', 'plan.pdf']
+    .map((n) => [n, fs.readFileSync(path.join(__dirname, 'fixtures', n)).toString('base64')]);
+  const files = (pg) => pg.evaluate(async (list) => {
+    const root = await navigator.storage.getDirectory();
+    window.__handles = {};
+    for (const [name, b64] of list) {
+      const h = await root.getFileHandle(name, { create: true }), w = await h.createWritable();
+      await w.write(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+      await w.close();
+      window.__handles[name] = h;
+    }
+    window.__write = async (name, text) => { const w = await window.__handles[name].createWritable(); await w.write(text); await w.close(); };
+    // drag files from the computer and drop them at x, y
+    window.__drop = async (names, x, y, drop = true) => {
+      const dt = new DataTransfer();
+      for (const n of names) dt.items.add(await window.__handles[n].getFile());
+      const t = document.elementFromPoint(x, y) || document.body;
+      const ev = (type) => t.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
+      ev('dragenter');
+      ev('dragover');
+      const line = document.querySelector('.drop-line'), r = { line: !line.hidden, label: line.textContent, sec: !document.querySelector('.drop-sec').hidden };
+      if (drop) r.prevented = !ev('drop');
+      return r;
+    };
+  }, fixtures);
+  const under = (pg, head) => pg.evaluate((h) => {      // a point in a section's writing room
+    const n = [...document.querySelectorAll('.tb-head-btn')].find((x) => x.textContent.includes(h)).closest('.blk');
+    n.scrollIntoView({ block: 'center' });
+    const b = n.getBoundingClientRect();
+    return { x: b.left + 200, y: b.top + b.height * 0.75 };
+  }, head);
+  const dnote = () => dp.evaluate(() => JSON.parse(JSON.stringify(window.__notesmith.current)));
+  const meta = (kind) => dp.textContent(`.blk-file[data-kind="${kind}"] .fl-meta`);
+  await dp.goto(URL_);
+  await files(dp);
+  ok(await dp.evaluate(() => document.documentElement.classList.contains('desktop')), 'a computer (a mouse, no touch screen): desktop mode');
+
+  // minutes that set the next meeting: the project's next agenda is for then
+  await newDoc(dp, 'meeting', 'OAC meeting #13');
+  await dp.click('#note-info');
+  await dp.waitForSelector('.info-dlg');
+  await dp.fill('#info-project', 'Building B');
+  await dp.fill('#info-next', '2030-01-10T10:00');
+  await dp.click('.dlg button[value="ok"]');
+  await dp.waitForSelector('.info-dlg', { state: 'detached' });
+  await dp.click('#new-note');
+  ok((await dp.$$eval('.menu button[data-v^="t:"]', (b) => b.map((x) => x.textContent))).includes('Meeting agenda'), '＋ New › Meeting agenda');
+  await dp.click('.menu [data-v="t:agenda"]');
+  await dp.waitForSelector('.info-dlg');
+  ok(await dp.isVisible('#info-when'), 'an agenda has the meeting’s date and time');
+  await dp.fill('#info-title', 'OAC meeting #14');
+  await dp.fill('#info-project', 'Building B');
+  await dp.dispatchEvent('#info-project', 'input');
+  ok((await dp.inputValue('#info-when')) === '2030-01-10T10:00', 'the project’s last minutes set the next meeting: the agenda is for then');
+  await dp.click('.dlg button[value="ok"]');
+  await dp.waitForSelector('.info-dlg', { state: 'detached' });
+  const items = await dp.$$eval('.tb-head-btn', (b) => b.map((x) => [getComputedStyle(x, '::before').content, x.textContent.trim()]));
+  ok(items.map((x) => x[1]).join() === 'Safety,Schedule,RFIs,Submittals,Change orders,Open items,New business' &&
+    items.every((x) => x[0].startsWith('counter(')), 'numbered items: Safety, Schedule, RFIs, Submittals, Change orders, Open items, New business');
+  ok((await dp.textContent('#note-meeting')).includes('Jan 10, 2030'), 'the meeting’s date and time on the page');
+  ok(await dp.isVisible('#add-file') && !(await dp.isVisible('[data-key="enter"]')) && !(await dp.isVisible('[data-key="space"]')) &&
+    !(await dp.isVisible('#kbd-key')) && await dp.isVisible('[data-key="bullets"]'), 'the computer’s own keyboard: no Enter, space or ⌨ keys, and a 📎 File button');
+
+  // drag a file onto the RFIs item
+  const rfis = await under(dp, 'RFIs');
+  const over = await dp.evaluate(({ x, y }) => window.__drop(['log.xlsx'], x, y, false), rfis);
+  ok(over.line && over.label === 'Add to “RFIs”' && over.sec, 'dragging a file: a line shows where it goes, “Add to RFIs”, and the item lights up');
+  if (OUT) await dp.screenshot({ path: OUT + '/desk-dragging.png' });
+  const d1 = await dp.evaluate(({ x, y }) => window.__drop(['log.xlsx'], x, y), rfis);
+  ok(d1.prevented, 'dropped: the window never opens the file in Notesmith’s place');
+  await dp.waitForSelector('.blk-file .xl-grid');
+  let dn = await dnote();
+  const fi = dn.blocks.findIndex((b) => b.type === 'file');
+  ok(fi > 0 && dn.blocks.slice(0, fi).filter((b) => b.head).pop().head === 'RFIs' && dn.blocks[fi].name === 'log.xlsx', 'it lands under the RFIs item');
+  ok(/^Live · saved .+ · 6 KB$/.test(await meta('sheet')), 'linked to the file on the computer: ' + (await meta('sheet')));
+  const sheet = await dp.evaluate(() => ({ tabs: [...document.querySelectorAll('.blk-file .xl-tab')].map((t) => t.textContent),
+    cells: [...document.querySelectorAll('.blk-file .xl-grid td')].map((t) => t.textContent) }));
+  ok(sheet.tabs.join() === 'RFI Log,Submittals' && sheet.cells.includes('RFI Log — Building B') && sheet.cells.includes('$1,250.50'),
+    'Excel: its sheets (not the hidden one), cells and number formats');
+
+  // five at once, on Schedule
+  const d2 = await dp.evaluate(({ x, y }) => window.__drop(['rfi.docx', 'items.csv', 'notes.txt', 'red.png', 'plan.pdf'], x, y), await under(dp, 'Schedule'));
+  ok(d2.label === 'Add to “Schedule”', 'five files at once, on Schedule');
+  await dp.waitForFunction(() => document.querySelectorAll('.blk-file').length === 6 && document.querySelector('.blk-file[data-kind="pdf"] iframe'));
+  dn = await dnote();
+  ok(dn.blocks.filter((b) => b.type === 'file').map((b) => b.name).join() === 'rfi.docx,items.csv,notes.txt,red.png,plan.pdf,log.xlsx', 'in the order dropped, each where it was dropped');
+  await dp.waitForTimeout(300);
+  const pv = await dp.evaluate(() => {
+    const q = (k, s) => document.querySelector(`.blk-file[data-kind="${k}"] ${s}`);
+    return {
+      doc: !!q('doc', '.dx .dx-title') && q('doc', '.dx').textContent.includes('Merged down') && !!q('doc', '.dx-li .dx-num'),
+      csv: !!q('csv', 'table.csv') && q('csv', 'table.csv').textContent.includes('She said "yes"'),
+      text: q('text', 'pre').textContent.includes('Line two'),
+      img: q('image', 'img').complete && q('image', 'img').naturalWidth > 0,
+      pdf: q('pdf', 'iframe').src.startsWith('blob:') && !!q('pdf', '.fl-shield'),
+    };
+  });
+  ok(pv.doc && pv.csv && pv.text && pv.img && pv.pdf, 'on the page: Word, CSV, text, a picture and a PDF ' + JSON.stringify(pv));
+  await dp.click('.blk-file[data-kind="pdf"] .fl-shield');
+  ok(await dp.evaluate(() => document.querySelector('.blk-file[data-kind="pdf"]').classList.contains('fl-on')), 'a PDF: click into it to scroll and zoom it (until then the wheel scrolls the page)');
+
+  // the file is changed and saved on the computer
+  const t0 = Date.now();
+  await dp.evaluate(() => window.__write('notes.txt', 'Line one\nLine two\nLine three, just saved'));
+  await dp.waitForFunction(() => document.querySelector('.blk-file[data-kind="text"] pre').textContent.includes('just saved'), null, { timeout: 4000 }).catch(() => {});
+  ok(await dp.evaluate(() => document.querySelector('.blk-file[data-kind="text"] pre').textContent.includes('just saved')), `saved on the computer: the page shows the new version (${Date.now() - t0} ms)`);
+  ok((await meta('text')).startsWith('Updated'), 'and says so: ' + (await meta('text')));
+  await dp.click('.blk-file[data-kind="sheet"] .xl-tab:nth-child(2)');
+  await dp.evaluate(async () => { const f = await window.__handles['log.xlsx'].getFile(); const w = await window.__handles['log.xlsx'].createWritable(); await w.write(await f.arrayBuffer()); await w.close(); });
+  await dp.waitForFunction(() => /^Updated/.test(document.querySelector('.blk-file[data-kind="sheet"] .fl-meta').textContent), null, { timeout: 4000 }).catch(() => {});
+  ok((await meta('sheet')).startsWith('Updated') && (await dp.textContent('.blk-file[data-kind="sheet"] .xl-tab[aria-pressed="true"]')) === 'Submittals',
+    'a new version of the workbook: still on the sheet you were looking at');
+  if (OUT) { await dp.evaluate(() => document.querySelector('.blk-file[data-kind="sheet"]').scrollIntoView({ block: 'center' })); await dp.screenshot({ path: OUT + '/desk-files.png' }); }
+
+  // big, sizes, off the page
+  await dp.click('.blk-file[data-kind="doc"] .fl-big');
+  ok(await dp.waitForSelector('.file-viewer .dx').then(() => true, () => false), '⤢ opens it big');
+  if (OUT) await dp.screenshot({ path: OUT + '/desk-big.png' });
+  await dp.keyboard.press('Escape');
+  ok(!(await dp.isVisible('.file-viewer')), 'Esc closes it');
+  await dp.click('.blk-file[data-kind="csv"] .blk-more');
+  await dp.click('.menu [data-v="fv:name"]');
+  ok(await dp.evaluate(() => { const n = document.querySelector('.blk-file[data-kind="csv"]'); return n.dataset.view === 'name' && !n.querySelector('.fl-view').offsetHeight; }), '⋯ › Just its name');
+  await dp.click('.blk-file[data-kind="image"] .blk-more');
+  await dp.click('.menu [data-v="delete"]');
+  ok((await dnote()).blocks.filter((b) => b.type === 'file').length === 5 && (await dp.textContent('#toast')).includes('the file itself isn’t touched'), 'take one off the page (the file itself isn’t touched)');
+  await dp.click('#toast button');
+  ok((await dnote()).blocks.filter((b) => b.type === 'file').length === 6, 'Undo puts it back');
+  // a picture on the page, dragged about and let go: still one picture, not a new file
+  await dp.evaluate(async () => {
+    const img = document.querySelector('.blk-file[data-kind="image"] img');
+    img.scrollIntoView({ block: 'center' });
+    const r = img.getBoundingClientRect(), x = r.left + 5, y = r.top + 5, dt = new DataTransfer();
+    dt.items.add(new File([await (await fetch(img.src)).blob()], 'c2b1e0aa-picture.png', { type: 'image/png' }));
+    img.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt, clientX: x, clientY: y }));
+    const t = document.elementFromPoint(x, y + 150) || document.body;
+    for (const type of ['dragenter', 'dragover', 'drop']) t.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y + 150 }));
+    img.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+  });
+  await dp.waitForTimeout(300);
+  ok((await dnote()).blocks.filter((b) => b.type === 'file').length === 6, 'a picture on the page dragged about: no new file');
+
+  // the copy and the export
+  await dp.click('#note-menu');
+  await dp.click('.menu [data-v="copy"]');
+  const copied = await dp.evaluate(() => navigator.clipboard.readText());
+  ok(copied.includes('1. Safety') && copied.includes('3. RFIs') && copied.includes('[File: log.xlsx]') && copied.includes('When: Jan 10, 2030'),
+    'Copy as text: the items numbered, every one, and the files by name');
+  await dp.click('#note-menu');
+  await dp.click('.menu [data-v="html"]');
+  await dp.waitForTimeout(500);
+  const html = await dp.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('saved-OAC meeting #14.html')).getFile()).text()).catch(() => '');
+  ok(html.includes('7. New business') && html.includes('📎 rfi.docx'), 'Export: saved where you pick (not shared), with the items numbered and the files listed');
+
+  // after the browser is opened again: allowed to read the file?
+  await dp.evaluate(() => window.__notesmith.flush());
+  await dp.evaluate(() => { localStorage.setItem('testPerm', 'prompt'); });
+  await desk.addInitScript(() => { if (localStorage.getItem('testPerm')) window.__perm = localStorage.getItem('testPerm'); });
+  await dp.reload();
+  await files(dp);
+  await dp.waitForSelector('.blk-file .fl-ask:not([hidden])');
+  ok((await dp.textContent('.blk-file[data-kind="text"] .fl-ask')).includes('let Notesmith open it') && (await meta('text')).startsWith('The copy from'),
+    'opened again: it shows the copy it kept, and asks to be allowed to open the file');
+  ok(await dp.evaluate(() => document.querySelector('.blk-file[data-kind="text"] pre').textContent.includes('just saved')), 'the copy is the last version seen');
+  await dp.evaluate(() => localStorage.removeItem('testPerm'));
+  await dp.click('.blk-file[data-kind="text"] .fl-allow');
+  await dp.waitForFunction(() => document.querySelectorAll('.blk-file .fl-ask:not([hidden])').length === 0, null, { timeout: 4000 }).catch(() => {});
+  ok((await dp.evaluate(() => window.__asked)) === 1 && /^(Live|Updated)/.test(await meta('text')) && /^(Live|Updated)/.test(await meta('sheet')),
+    'Allow: live again, every file (one Allow): ' + (await meta('text')));
+
+  // moved or deleted on the computer
+  await dp.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('items.csv'));
+  await dp.waitForTimeout(1600);
+  ok(await dp.evaluate(() => document.querySelector('.blk-file[data-kind="csv"] .fl-ask').hidden) && /^(Live|Updated)/.test(await meta('csv')),
+    'gone for a moment (Excel and Word write a file anew to save it): what’s shown stays');
+  await dp.waitForSelector('.blk-file[data-kind="csv"] .fl-find', { timeout: 8000 }).catch(() => {});
+  ok((await dp.textContent('.blk-file[data-kind="csv"] .fl-ask')).includes('moved, renamed or deleted'), 'still gone: the page says it was moved, renamed or deleted');
+  await dp.evaluate(async () => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('items v2.csv', { create: true }), w = await h.createWritable();
+    await w.write('Item,Owner\n3,Cat\n');
+    await w.close();
+    window.__pick = h;
+  });
+  await dp.click('.blk-file[data-kind="csv"] .fl-find');
+  await dp.waitForFunction(() => document.querySelector('.blk-file[data-kind="csv"] .fl-name').textContent === 'items v2.csv', null, { timeout: 4000 }).catch(() => {});
+  dn = await dnote();
+  ok(dn.blocks.filter((b) => b.type === 'file').map((b) => b.name).join() === 'rfi.docx,items v2.csv,notes.txt,red.png,plan.pdf,log.xlsx' && /^Live/.test(await meta('csv')),
+    'Find it…: linked again, in the same place');
+
+  // a browser that can't link: a copy
+  await dp.evaluate(() => { window.__noLink = true; });
+  await dp.evaluate(({ x, y }) => window.__drop(['notes.txt'], x, y), await under(dp, 'New business'));
+  await dp.waitForFunction(() => document.querySelectorAll('.blk-file').length === 7);
+  ok((await dp.evaluate(() => [...document.querySelectorAll('.blk-file .fl-meta')].pop().textContent)).startsWith('A copy · '), 'where files can’t be linked, a copy is kept');
+
+  // after the meeting: the agenda becomes the minutes
+  await dp.click('#note-menu');
+  await dp.click('.menu [data-v="to-minutes"]');
+  dn = await dnote();
+  ok(dn.type === 'meeting' && (await dp.textContent('#note-type')) === 'Meeting minutes' && dn.blocks.filter((b) => b.type === 'file').length === 7 &&
+    (await dp.evaluate(() => getComputedStyle(document.querySelector('.tb-head-btn'), '::before').content)) === 'none',
+    '⋯ › Turn into meeting minutes: the same items, notes and files');
+  await dp.click('#toast button');
+  ok((await dnote()).type === 'agenda', 'Undo: an agenda again');
+
+  // backed up, and restored on another computer
+  await dp.click('#app-menu');
+  await dp.click('.menu [data-v="backup"]');
+  await dp.waitForTimeout(800);
+  const bk = await dp.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    for await (const [name, h] of root.entries()) if (name.startsWith('saved-') && name.endsWith('.json')) return (await h.getFile()).text();
+    return '';
+  });
+  const bj = bk ? JSON.parse(bk) : { media: [] };
+  ok(bj.media.filter((m) => m.kind === 'file').length >= 7 && bj.media.find((m) => m.name === 'log.xlsx').linked && bj.media.find((m) => m.name === 'log.xlsx').data,
+    'a backup carries the files’ last versions');
+  const other = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  const op = await other.newPage();
+  op.on('pageerror', (e) => errs.push(e.message));
+  await op.goto(URL_);
+  const bkPath = path.join(require('os').tmpdir(), 'notesmith-desk-backup.json');
+  fs.writeFileSync(bkPath, bk);
+  await op.setInputFiles('#restore-input', bkPath);
+  await op.waitForSelector('#note-list .note-item:has-text("OAC meeting #14")');
+  await op.click('#note-list .note-item:has-text("OAC meeting #14")');
+  await op.waitForSelector('.blk-file[data-kind="sheet"] .xl-grid');
+  ok((await op.textContent('.blk-file[data-kind="sheet"] .fl-meta')).startsWith('A copy, from another computer'), 'restored on another computer: each file’s last version, shown as a copy');
+  await other.close();
+
+  // no note open: a dropped file goes nowhere (and the window doesn't open it)
+  await dp.click('#note-list .note-item:has-text("OAC meeting #13")');
+  await dp.evaluate(() => { location.hash = '#/'; });
+  await dp.waitForFunction(() => !window.__notesmith.current);
+  const d3 = await dp.evaluate(() => window.__drop(['notes.txt'], 900, 400));
+  ok(d3.prevented && (await dp.textContent('#toast')).includes('Open a note'), 'no note open: a dropped file goes nowhere, and says why');
+  await desk.close();
+  ok(!(await page.isVisible('#add-file')), 'iPad: no File button (files can still be dropped, or added from ⋯)');
+  }
 
   ok(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await browser.close();

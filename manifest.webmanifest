@@ -1,7 +1,7 @@
 {
   "name": "Notesmith",
   "short_name": "Notesmith",
-  "description": "Notes for iPhone and iPad: type, write with Apple Pencil, and add photos with descriptions.",
+  "description": "Notes for iPhone, iPad and the computer: type, write with Apple Pencil, add photos with descriptions, and put files on the page.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
