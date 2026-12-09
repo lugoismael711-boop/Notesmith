@@ -94,6 +94,9 @@ export function menu(anchor, items) {
  */
 export const IS_COMPUTER = !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 export async function shareFile(file) {
+  if (window.notesmithDesktop) {      // the Windows program: saved where you pick
+    try { return !!(await window.notesmithDesktop.save(file.name, await file.arrayBuffer())); } catch { return false; }
+  }
   if (IS_COMPUTER && window.showSaveFilePicker) {
     try {
       const h = await window.showSaveFilePicker({ suggestedName: file.name });

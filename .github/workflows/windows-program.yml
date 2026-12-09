@@ -1,0 +1,33 @@
+# Builds Notesmith for Windows (the installer) and publishes it as a GitHub release, each time a new version reaches main.
+# The program finds the new release by itself and offers “A new version of Notesmith is ready · Update”.
+name: Windows program
+
+on:
+  push:
+    branches: [main]
+    paths: ['js/**', 'css/**', 'index.html', 'icons/**', 'desktop/**', '.github/workflows/windows-program.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-program
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Build the installer and publish it (only a version not released yet)
+        run: npm run release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

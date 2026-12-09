@@ -7,7 +7,7 @@ import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photo
 import * as F from './files.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.19.0';
+export const VERSION = '1.20.0';
 
 // ---------- state ----------
 
@@ -2291,6 +2291,7 @@ const IS_PHONE = /iPhone|iPod/.test(navigator.userAgent) || matchMedia('(max-wid
 // a computer (Windows, a Mac, a Chromebook), touch screen or not: its keyboard is always there
 const IS_DESKTOP = IS_COMPUTER;
 document.documentElement.classList.toggle('desktop', IS_DESKTOP);
+document.documentElement.classList.toggle('program', F.IN_PROGRAM);     // the Windows program
 const kbdOn = () => kbdPref ?? (IS_PHONE || IS_DESKTOP);
 const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
@@ -2765,7 +2766,9 @@ blocksEl.addEventListener('click', async (e) => {
   const grip = e.target.closest('.ph-grip');
   if (grip) { if (performance.now() - gripT > 250) pickSize(b, await menu(grip, photoSizeItems(b))); return; }
   if (b.type === 'file') {
-    if (e.target.closest('.fl-name, .fl-big')) return openBig(b);
+    if (e.target.closest('.fl-name')) return openFile(b);
+    if (e.target.closest('.fl-big')) return openBig(b);
+    if (e.target.closest('.fl-path')) return revealFile(b);
     if (e.target.closest('.fl-allow')) return allowFile(b);
     if (e.target.closest('.fl-find')) return relinkFile(b);
     if (e.target.closest('.fl-shield')) { blk.classList.add('fl-on'); return; }    // a PDF: now it scrolls and zooms
@@ -2813,11 +2816,12 @@ function fileBlockEl(b) {
     <div class="fl-card">
       <div class="fl-bar">
         <span class="fl-badge" aria-hidden="true">${esc(F.badge(b.name))}</span>
-        <button type="button" class="fl-name" title="Open it big">${esc(b.name)}</button>
+        <button type="button" class="fl-name" title="${F.IN_PROGRAM ? `Open in ${esc(F.appFor(b.name))}` : 'Open it big'}">${esc(b.name)}</button>
         <span class="fl-meta"></span>
         <button type="button" class="fl-big" aria-label="Open ${esc(b.name)} big" title="Open it big">⤢</button>
         <button type="button" class="blk-more" aria-label="File options">⋯</button>
       </div>
+      <div class="fl-where" hidden><button type="button" class="fl-path" title="Show in its folder"></button></div>
       <div class="fl-ask" hidden></div>
       <div class="fl-view"></div>
     </div>
@@ -2846,14 +2850,14 @@ async function drawFile(b, node, pv, force) {
   if (!node.isConnected) return;
   const rec = await media.load(b.media), r = await F.latest(rec), big = node.classList.contains('file-viewer');
   // gone for a moment (Excel and Word write a file anew when saving it): what's shown stays, unless it's still gone in a few seconds
-  if (rec && rec.handle && (r.why === 'missing' || r.why === 'busy') && pv.key && !force) {
+  if (rec && (rec.handle || rec.path) && (r.why === 'missing' || r.why === 'busy') && pv.key && !force) {
     pv.goneT ||= Date.now();
     if (Date.now() - pv.goneT < 4000) return;
   } else pv.goneT = 0;
   // the version shown: the file itself, or the copy kept of it (the same version, the same key)
   const key = r.file ? `${r.file.size}|${r.live ? r.file.lastModified : rec.modified}` : '';
   if (r.live && pv.key && key !== pv.key) pv.flash = Date.now() + 6000;          // just saved: say so for a moment
-  if (r.live && (rec.modified !== r.file.lastModified || rec.size !== r.file.size || (!rec.blob && r.file.size <= F.CACHE_MAX))) await F.remember(rec, r.file);
+  if (r.live && (rec.modified !== r.file.lastModified || rec.size !== r.file.size || (rec.handle && !rec.blob && r.file.size <= F.CACHE_MAX))) await F.remember(rec, r.file);
   fileSays(node, rec, r, pv);
   const viewKey = big || fileView(b) !== 'name' ? key : '-';
   pv.key = key;
@@ -2891,7 +2895,16 @@ function fileSays(node, rec, r, pv) {
   const size = r.file ? F.fmtSize(r.file.size) : '', fresh = r.live && Date.now() < pv.flash;
   let m = '', say = '', btn = '';
   const find = '<button type="button" class="fl-find">Find it…</button>';
+  const where = node.querySelector('.fl-where');
+  if (where) {
+    const p = rec && rec.path ? rec.path : '';
+    where.hidden = !p;
+    const pb = where.firstElementChild;
+    if (pb.textContent !== p) { pb.textContent = p; pb.title = p ? `${p}\nShow in its folder` : ''; }
+  }
   if (!rec) { say = 'This file isn’t on this device.'; btn = find; }
+  else if (r.why === 'program') { say = 'This file is linked in the Notesmith program on a computer: open this note there to see it.'; }
+  else if (rec.path && r.why === 'missing') { say = 'Can’t find this file where it was: it was moved, renamed or deleted.'; btn = find; }
   else if (r.live) m = `${fresh ? 'Updated' : 'Live · saved'} ${fileWhen(r.file.lastModified)} · ${size}`;
   else if (r.why === 'copy') {
     m = r.file ? `${rec.linked ? 'A copy, from another computer' : 'A copy'} · ${size}` : '';
@@ -2937,8 +2950,8 @@ async function addFiles(items, t = null) {
     try {
       const h = it.handle ? await it.handle : null;
       if (h && h.kind === 'directory') { folders++; continue; }
-      const rec = await F.newRecord(h ? { handle: h } : { file: it.file });
-      if (!rec.handle) copies++;
+      const rec = await F.newRecord(it.path ? { path: it.path } : h ? { handle: h } : { file: it.file });
+      if (!rec.handle && !rec.path) copies++;
       blocks.push({ id: uid('b'), type: 'file', media: rec.id, name: rec.name });
     } catch (e) {
       toast(`${(it.file && it.file.name) || 'A file'}: ${(e && e.message) || e}`);
@@ -2983,6 +2996,22 @@ function afterInsert(newBlocks) {
   if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
+/** The Windows program: open the file in its own program (Word, Excel, Bluebeam…), to change it and save it where it is. */
+async function openFile(b) {
+  const rec = await media.load(b.media);
+  if (!F.IN_PROGRAM || !rec || !rec.path) return openBig(b);
+  const err = await window.notesmithDesktop.open(rec.path);
+  if (err === 'missing') { toast('Can’t find this file where it was: it was moved, renamed or deleted.', 'Find it…', () => relinkFile(b), 8000); return; }
+  if (err) { toast(`${b.name} didn’t open: ${err}`); return; }
+  if (pref('openTold', '') !== 'yes') {
+    setPref('openTold', 'yes');
+    toast(`Opening in ${F.appFor(b.name)}. Save it there: the page shows the new version in a moment.`, null, null, 7000);
+  }
+}
+async function revealFile(b) {
+  const rec = await media.load(b.media);
+  if (F.IN_PROGRAM && rec && rec.path) window.notesmithDesktop.reveal(rec.path);
+}
 async function allowFile(b) {
   const rec = await media.load(b.media);
   if (!rec || !rec.handle) return;
@@ -3011,16 +3040,21 @@ async function saveFileCopy(b) {
   await shareFile(new File([r.file], b.name, { type: r.file.type || 'application/octet-stream' }));
 }
 async function fileItems(b) {
-  const rec = await media.load(b.media), v = fileView(b);
-  return [{ label: '⤢ Open big', value: 'f-open' },
+  const rec = await media.load(b.media), v = fileView(b), linked = F.IN_PROGRAM && rec && rec.path;
+  return [...(linked ? [{ label: `↗ Open in ${F.appFor(b.name)}`, value: 'f-app' }, { label: '📂 Show in its folder', value: 'f-reveal' },
+    { label: '⧉ Copy where it is', value: 'f-copypath' }] : []),
+    { label: '⤢ Open big', value: 'f-open' },
     '-', { note: 'On the page' }, ...FILE_VIEWS.map(([label, x]) => ({ label, value: 'fv:' + x, checked: v === x })),
-    '-', rec && rec.handle ? { label: '🔗 Link to a different file…', value: 'f-relink' } : { label: '⟳ Replace with a newer version…', value: 'f-relink' },
+    '-', rec && (rec.handle || rec.path) ? { label: '🔗 Link to a different file…', value: 'f-relink' } : { label: '⟳ Replace with a newer version…', value: 'f-relink' },
     { label: '⇪ Save a copy…', value: 'f-save' }];
 }
 function pickFileItem(b, v) {
   if (typeof v !== 'string') return;
   if (v.startsWith('fv:')) setFileView(b, v.slice(3));
   else if (v === 'f-open') openBig(b);
+  else if (v === 'f-app') openFile(b);
+  else if (v === 'f-reveal') revealFile(b);
+  else if (v === 'f-copypath') media.load(b.media).then((r) => navigator.clipboard.writeText(r.path)).then(() => toast('Copied where it is'), () => toast('Could not copy'));
   else if (v === 'f-relink') relinkFile(b);
   else if (v === 'f-save') saveFileCopy(b);
 }
@@ -3405,6 +3439,11 @@ function noteText(n) {
 }
 
 async function exportHTML(n) {
+  const { title, html } = await noteHTML(n);
+  await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
+}
+/** The note as a web page (`print`: plain, for a PDF to send: white paper, no margin line, dark ink). */
+async function noteHTML(n, print = false) {
   const parts = [], empty = emptySections(n.blocks), photos = [], agenda = typeOf(n).id === 'agenda';
   let item = 0;
   for (const b of n.blocks) {
@@ -3437,13 +3476,61 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
+${print ? 'html,body{background:#fff;background-image:none;color:#1c1c1e}body{padding:0!important;max-width:none;font-size:15px;line-height:1.55}h1{font-size:26px}h2{font-size:17px;margin-top:20px}.ai,.m,.att,.pl{font-size:14px}tr{break-inside:avoid}h2{break-after:avoid}' : ''}
 </style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
 ${parts.join('\n')}
 ${actionsHTML(n)}
 ${photos.length ? `<h2>Photo log</h2><ul class="pl">${photos.map((b, i) => `<li><b>Photo ${i + 1}</b>${b.desc ? ' — ' + esc(b.desc) : ''}${b.taken ? ` <span>· ${esc(fmtCreated(b.taken))}</span>` : ''}</li>`).join('')}</ul>` : ''}
 ${typeOf(n).id === 'clue' ? (() => { const s = clueSummary(n); return `<h2>Detective notes</h2><p>${s.answer.map(esc).join('<br>')}</p>${s.log.length ? `<ol>${s.log.map((l) => `<li>${esc(l.replace(/^T\d+\. /, ''))}</li>`).join('')}</ol>` : ''}${s.notes.length ? `<h3>Notes</h3><ul>${s.notes.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`; })() : ''}
 </body></html>`;
-  await shareFile(new File([html], safeName(title) + '.html', { type: 'text/html' }));
+  return { title, html };
+}
+
+// ---------- the Windows program: a PDF, and email with the files attached ----------
+
+async function savePDF(n) {
+  await flush();
+  const { title, html } = await noteHTML(n, true);
+  try {
+    const p = await window.notesmithDesktop.pdf(html, title);
+    if (p) toast('Saved as a PDF', 'Show', () => window.notesmithDesktop.reveal(p));
+  } catch (e) { toast('The PDF couldn’t be made: ' + ((e && e.message) || e)); }
+}
+/** The files on a note's page that are links (by where they are): attached as they are now. */
+async function linkedPaths(n) {
+  const out = [];
+  for (const b of n.blocks) if (b.type === 'file') { const r = await media.load(b.media); if (r && r.path) out.push(r.path); }
+  return out;
+}
+/** A new email: the minutes (or agenda) as a PDF, every file on its page attached, a short note, and your signature. */
+async function emailNote(n) {
+  await flush();
+  const { title, html } = await noteHTML(n, true);
+  const m = meetingOf(n), agenda = typeOf(n).id === 'agenda', what = agenda ? 'Agenda' : 'Minutes';
+  const files = await linkedPaths(n), copies = n.blocks.filter((b) => b.type === 'file').length - files.length;
+  const when = m.when ? fmtCreated(m.when) : '';
+  const subject = `${title}${n.project && !title.includes(n.project) ? ' – ' + n.project : ''} – ${what}`;
+  const names = [title + ' – ' + what + '.pdf', ...files.map(F.baseName)];
+  const td = 'border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top';
+  const acts = agenda ? [] : m.actions.filter((a) => a.text.trim());
+  const body = `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">
+<p>Hi all,</p>
+<p>${agenda ? `Attached is the agenda for ${esc(title)}${when ? ` on ${esc(when)}` : ''}${m.location ? ` (${esc(m.location)})` : ''}, with the documents we’ll go over.`
+    : `Attached are the minutes from ${esc(title)}${when ? `, held ${esc(when)}` : ''}, with the documents we went over.`}</p>
+${acts.length ? `<p><b>Action items</b></p><table style="border-collapse:collapse;font-size:10pt"><tr><th style="${td}">#</th><th style="${td}">Action item</th><th style="${td}">Owner</th><th style="${td}">Due</th></tr>${acts.map((a, i) => `<tr><td style="${td}">${i + 1}</td><td style="${td}">${esc(a.text)}</td><td style="${td}">${esc(a.owner)}</td><td style="${td}">${esc(fmtDue(a.due))}</td></tr>`).join('')}</table>` : ''}
+${!agenda && m.next ? `<p>Next meeting: ${esc(fmtCreated(m.next))}</p>` : ''}
+<p>Attached:</p><ul>${names.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+</div>`;
+  toast(`Making the email…`);
+  try {
+    const r = await window.notesmithDesktop.email({ subject, html, body, name: title + ' – ' + what, files });
+    const extra = [r.missing.length ? `${r.missing.length} file${r.missing.length > 1 ? 's' : ''} couldn’t be found and ${r.missing.length > 1 ? 'aren’t' : 'isn’t'} attached` : '',
+      copies ? `${copies} file${copies > 1 ? 's' : ''} kept in Notesmith (not linked) ${copies > 1 ? 'aren’t' : 'isn’t'} attached` : '',
+      r.size > 20 * 1024 * 1024 ? `the attachments add up to ${F.fmtSize(r.size)}, more than most email allows` : ''].filter(Boolean).join('; ');
+    if (r.how === 'outlook') toast(`The email is ready in Outlook: add who it’s to and send.${extra ? ' Note: ' + extra + '.' : ''}`, null, null, 9000);
+    else if (r.how === 'eml') toast(`The email opened in your email program.${extra ? ' Note: ' + extra + '.' : ''}`, 'Show files', () => window.notesmithDesktop.reveal(r.pdf), 9000);
+    else toast('Your email program couldn’t be opened: the PDF and the email are in the Notesmith folder in Documents.', 'Show', () => window.notesmithDesktop.reveal(r.pdf), 12000);
+  } catch (e) { toast('The email couldn’t be made: ' + ((e && e.message) || e)); }
 }
 
 async function backupAll() {
@@ -3456,7 +3543,7 @@ async function backupAll() {
     const r = await media.load(id);
     if (!r) continue;
     list.push({ id: r.id, name: r.name, type: r.type, w: r.w, h: r.h, added: r.added, taken: r.taken,
-      ...(r.kind === 'file' ? { kind: 'file', size: r.size, modified: r.modified, linked: !!(r.handle || r.linked) } : {}),
+      ...(r.kind === 'file' ? { kind: 'file', size: r.size, modified: r.modified, linked: !!(r.handle || r.linked || r.path), ...(r.path ? { path: r.path } : {}) } : {}),
       data: r.blob ? await blobToDataURL(r.blob) : null, thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
   const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), projectPeople: loadRosters() || {}, templates: savedTemplates(), media: list };
@@ -3528,7 +3615,7 @@ async function restoreFrom(file) {
     if (!blob && m.kind !== 'file') continue;
     const thumb = m.thumb ? await (await fetch(m.thumb)).blob() : null;
     await media.put({ id: m.id, blob, thumb, name: m.name, type: m.type || 'image/jpeg', w: m.w, h: m.h, added: m.added, taken: m.taken,
-      size: blob ? blob.size : m.size || 0, ...(m.kind === 'file' ? { kind: 'file', modified: m.modified || 0, linked: !!m.linked } : {}) });
+      size: blob ? blob.size : m.size || 0, ...(m.kind === 'file' ? { kind: 'file', modified: m.modified || 0, linked: !!m.linked, ...(typeof m.path === 'string' && m.path ? { path: m.path } : {}) } : {}) });
   }
   let added = 0, updated = 0;
   for (const n of data.notes) {
@@ -3572,9 +3659,11 @@ $('#app-menu').addEventListener('click', async (e) => {
     { note: 'Notebook cover' },
     ...Object.entries(COVERS).map(([k, c]) => ({ label: c[0], value: 'c-' + k, checked: coverKey() === k })),
     '-',
-    { note: `Notesmith ${VERSION} · notes stay on this device` },
+    ...(F.IN_PROGRAM ? [{ label: '📂 Open the minutes folder', value: 'minutes-folder' }, '-'] : []),
+    { note: `Notesmith ${VERSION} · notes stay on this ${F.IN_PROGRAM ? 'computer' : 'device'}` },
   ]);
   if (v === 'install') installApp();
+  else if (v === 'minutes-folder') window.notesmithDesktop.info().then((i) => window.notesmithDesktop.reveal(i.minutesFolder));
   else if (v === 'backup') backupAll();
   else if (v === 'restore') $('#restore-input').click();
   else if (v === 'remind') { setPref('backupRemind', pref('backupRemind', 'on') === 'on' ? 'off' : 'on'); syncBackupNag(); }
@@ -3597,6 +3686,8 @@ $('#note-menu').addEventListener('click', async (e) => {
     ...(secs.length ? [{ label: `Start new “${tl}” with these sections`, value: 'sec-save' }] : []),
     ...(own ? [{ label: TEMPLATES[cur.type] ? `Start new “${tl}” with the usual sections` : `Start new “${tl}” with no sections`, value: 'sec-reset' }] : []),
     '-',
+    ...(F.IN_PROGRAM && isMeeting(cur) ? [{ label: typeOf(cur).id === 'agenda' ? '✉ Email the agenda, with its files…' : '✉ Email the minutes, with their files…', value: 'email' }] : []),
+    ...(F.IN_PROGRAM ? [{ label: '⇩ Save as a PDF…', value: 'pdf' }] : []),
     { label: '⇪ Export as a web page', value: 'html' },
     { label: '⧉ Copy as text', value: 'copy' },
     '-',
@@ -3623,6 +3714,8 @@ $('#note-menu').addEventListener('click', async (e) => {
     toast(TEMPLATES[cur.type] ? `New “${tl}” documents start with the usual sections` : `New “${tl}” documents start with no sections`);
   }
   else if (v === 'html') exportHTML(cur);
+  else if (v === 'email') emailNote(cur);
+  else if (v === 'pdf') savePDF(cur);
   else if (v === 'copy') {
     try { await navigator.clipboard.writeText(noteText(cur)); toast('Copied'); } catch { toast('Could not copy'); }
   } else if (v === 'delete') {
@@ -3688,7 +3781,10 @@ async function start() {
   for (const n of all) for (const b of n.blocks) { if (b.media) refs.add(b.media); if (b.orig) refs.add(b.orig); }
   setTimeout(() => cleanMedia(refs), 4000);
 
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  if (F.IN_PROGRAM) {
+    // the program downloads a new version by itself; Update restarts into it (closing Notesmith does too)
+    window.notesmithDesktop.onUpdate(() => toast(`A new version of Notesmith is ready`, 'Update', async () => { await flush(); window.notesmithDesktop.installUpdate(); }, 10 * 60 * 1000));
+  } else if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // A new version downloads in the background; a note offers Update, and leaving the app also switches to it.
     const reg = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => null);
     let hadController = !!navigator.serviceWorker.controller;

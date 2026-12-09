@@ -1123,6 +1123,15 @@ html.aged #backup-nag { background-color: #f1dc9a; background-image: var(--paper
 .fl-name:hover { text-decoration: underline; }
 .fl-meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
 .fl-meta.fl-new { color: #1e7b45; font-weight: 700; }
+/* the Windows program: the name is a link that opens the file in its own program; the line under it says where it is */
+html.program .fl-name { color: var(--accent, #1d5fbf); text-decoration: underline; text-underline-offset: 2px; }
+html.program .fl-name::after { content: ' ↗'; font-weight: 400; text-decoration: none; display: inline-block; margin-left: 2px; }
+.fl-where { display: flex; padding: 0 12px 6px 58px; margin-top: -4px; background: #f5f3ec; border-bottom: 1px solid rgba(0, 0, 0, 0.1); }
+.fl-where[hidden] { display: none; }
+.fl-card:has(> .fl-where:not([hidden])) > .fl-bar { border-bottom: 0; }
+.blk-file[data-view="name"] .fl-where { border-bottom: 0; }
+.fl-path { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #6b6b70; text-align: left; }
+.fl-path:hover { text-decoration: underline; color: inherit; }
 .fl-big { flex: none; width: 36px; height: 36px; border-radius: 18px; font-size: 18px; color: var(--muted); }
 .fl-big:hover, .blk-file .blk-more:hover { background: rgba(0, 0, 0, 0.07); }
 .blk-file .blk-more { position: static; flex: none; background: transparent; box-shadow: none; }
