@@ -14,7 +14,13 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - Markdown: `#` headings, `**bold**`, `*italic*`, `~~struck~~`, `` `code` ``, links, `[[Page]]` (opens, or makes, the note with that title) and `#tag` (searches for it).
   - **‹ ›** go to the day before or after (or **Alt+←/→**), and the date opens a calendar. A day you didn't write on isn't kept.
   - The days stay out of the list of documents, but search finds them.
-- **Document types.** Every document has a type: Scratch pad, Meeting agenda, Meeting minutes, Daily stand-up, Site visit notes, Note, or one you add (Punch list, say).
+- **Folders** to file documents in, with folders inside folders.
+  - **＋ Folder** makes one in the folder you're in (type `Projects / NHSQ` for a folder inside a folder). Folders show at the top of the list; tap one to open it, and **📁 All › Projects › NHSQ** above the list takes you back up.
+  - File a document: **drag it onto a folder** (on a computer, or onto 📁 All to take it out), or tap **📁** under its date at the top of the page (or ⋯ › *Move to folder*). Undo puts it back.
+  - A new document starts in the folder you're in. Notesmith opens on the folder you were in last.
+  - A folder's **⋯**: a new folder inside it, rename, or delete (its documents move up a level, nothing else is deleted; Undo brings it back).
+  - **Search looks in every folder**, and each card says where it's filed. Sort › *Every folder’s documents together* shows them all in one list.
+ has a type: Scratch pad, Meeting agenda, Meeting minutes, Daily stand-up, Site visit notes, Note, or one you add (Punch list, say).
   - The list of notes shows each document's type, title and date created.
   - **Document info** (tap the type and date at the top of a page, or ⋯ › Document info) has the title, type, project and date created. Title, type and date are required; the project is optional.
   - A project you type is kept, so next time you pick it instead of typing it.
@@ -163,6 +169,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 ## How notes are stored
 
 A note is a list of blocks: `text`, `ink`, `photo` and `file`. Text blocks sit between the other blocks.
+
+Each note can have a `folder`: `'Projects/NHSQ'` (`/` between a folder and the one it's inside; none for the top). The folders made are kept too, empty ones included, and go in backups.
 
 Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ attendees: [{ name, company }], purpose, location, when, next, actions: [{ id, text, owner, due, done }] }`.
 

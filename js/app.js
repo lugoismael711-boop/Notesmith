@@ -8,7 +8,7 @@ import * as F from './files.js';
 import * as J from './journal.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.22.0';
+export const VERSION = '1.23.0';
 
 // ---------- state ----------
 
@@ -340,8 +340,8 @@ function seedRosters() {
 // ---------- the model ----------
 
 function newNote(type = 'note') {
-  const t = now(), secs = templateFor(type);
-  return { id: uid('n'), title: '', type, project: '', created: t, updated: t, style: defaultStyle(),
+  const t = now(), secs = templateFor(type), f = type === 'journal' ? '' : folderForNew();
+  return { id: uid('n'), title: '', type, project: '', ...(f ? { folder: f } : {}), created: t, updated: t, style: defaultStyle(),
     blocks: secs && secs.length ? sectionBlocks(secs) : [{ id: uid('b'), type: 'text', text: '' }] };
 }
 
@@ -435,7 +435,7 @@ function snippet(n) {
 
 function searchText(n) {
   const m = meetingOf(n);
-  return [n.title, typeOf(n).label, n.project || '', m.location, m.purpose, ...m.attendees.map(personLabel),
+  return [n.title, typeOf(n).label, n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
     ...(n.clue ? clueTexts(n.clue) : []),
     ...(J.isJournal(n) ? J.journalLines(n) : []),
@@ -551,30 +551,48 @@ function renderList() {
   const mode = sortMode().id, group = GROUP_BY[mode];
   all.sort(SORT_BY[mode]);
   const words = q.split(/\s+/).filter(Boolean);
-  const shown = all.filter((n) => (words.length ? words.every((w) => searchText(n).includes(w)) : !J.isJournal(n)));
+  const folders = allFolders(), flat = flatList();
+  if (here && !folders.includes(here)) here = '';
+  const inFolders = !words.length && !flat;            // looking in a folder (not searching, not every folder at once)
+  const shown = all.filter((n) => (words.length ? words.every((w) => searchText(n).includes(w)) : !J.isJournal(n) && (flat || (n.folder || '') === here)));
   const ul = $('#note-list');
+  renderFolderBar(inFolders && (here || folders.length));
+  const counts = new Map();
+  if (inFolders) for (const n of all) if (n.folder && !J.isJournal(n)) for (const f of folders) if (within(n.folder, f)) counts.set(f, (counts.get(f) || 0) + 1);
+  const subs = inFolders ? folders.filter((f) => parentOf(f) === here) : [];
+  const drag = IS_DESKTOP ? ' draggable="true"' : '';
   let lastGroup = null;
-  ul.innerHTML = shown.map((n) => {
+  ul.innerHTML = subs.map((f) => `<li class="folder-row"><div class="folder-item" data-folder="${esc(f)}">
+      <button type="button" class="fo-open" aria-label="Folder ${esc(leafOf(f))}"><span class="fo-icon" aria-hidden="true">📁</span><b>${esc(leafOf(f))}</b><span class="fo-count">${counts.get(f) || ''}</span></button>
+      <button type="button" class="fo-more" aria-label="Folder ${esc(leafOf(f))}: more" aria-haspopup="menu">⋯</button></div></li>`).join('') +
+    shown.map((n) => {
     let head = '';
     if (group && group(n) !== lastGroup) { lastGroup = group(n); head = `<li class="group-head">${esc(lastGroup)}</li>`; }
     const p = n.blocks.find((b) => b.type === 'photo');
     const photos = n.blocks.filter((b) => b.type === 'photo').length, files = n.blocks.filter((b) => b.type === 'file').length;
     const st = noteStyle(n), pp = PAPERS[st.paper];
-    return head + `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"
+    return head + `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"${drag}
       style="--card:${agedColor(pp.bg, 'paper')};--card-rule:${agedColor(pp.rule, 'rule')};--card-margin:${agedColor(pp.margin, 'margin')}">
       <span class="ni-text"><span class="ni-top">${typePill(n)}</span>
       <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(agedColor(st.color, 'ink'))}">${esc(noteTitle(n))}</b>
       ${n.project ? `<span class="ni-project">${esc(n.project)}</span>` : ''}
+      ${n.folder && !inFolders ? `<span class="ni-folder">📁 ${esc(folderLabel(n.folder))}</span>` : ''}
       <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}${files ? ` · ${files} file${files > 1 ? 's' : ''}` : ''}${attendeeCount(n)}${clueMeta(n)}</span>
       <span class="ni-snip">${esc(snippet(n))}</span></span>
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
     </button></li>`;
   }).join('');
   const docs = all.filter((n) => !J.isJournal(n)).length;      // the journal's days are kept apart (📅 Today), but found by search
-  $('#list-empty').hidden = docs > 0 || !!words.length;
-  const count = $('#note-count');
-  count.textContent = words.length ? `${shown.length} found` : docs ? `${docs} document${docs === 1 ? '' : 's'}` : '';
+  $('#list-empty').hidden = docs > 0 || !!words.length || !!here || subs.length > 0;
+  const count = $('#note-count'), k = inFolders && folders.length ? shown.length : docs;
+  count.textContent = words.length ? `${shown.length} found` : k ? `${k} document${k === 1 ? '' : 's'}` : '';
+  const fb = $('#folder-bar');                    // with folders, the count goes on their row (the tools row is full)
+  if (!fb.hidden) fb.insertAdjacentHTML('beforeend', `<span class="fb-count">${esc(count.textContent)}</span>`);
+  count.hidden = !fb.hidden;
   if (words.length && !shown.length) ul.innerHTML = `<li class="no-match">No notes match “${esc(q)}”.</li>`;
+  else if (inFolders && here && !shown.length && !subs.length) {
+    ul.innerHTML = `<li class="no-match">Nothing filed here yet. ${IS_DESKTOP ? 'Drag documents onto the folder, or use' : 'Use'} ⋯ › Move to folder on a document, or ＋ New to start one here.</li>`;
+  }
   for (const img of $$('img[data-media]', ul)) {
     media.load(img.dataset.media).then(ensureThumb).then(() => { img.src = media.thumbUrl(img.dataset.media) || ''; });
   }
@@ -583,17 +601,206 @@ function renderList() {
 $('#search').addEventListener('input', renderList);
 $('#sort-btn').addEventListener('click', async (e) => {
   const m = sortMode().id;
-  const v = await menu(e.currentTarget, [{ note: 'Sort by' }, ...SORTS.map((x) => ({ label: x.menu, value: 'sort:' + x.id, checked: x.id === m }))]);
+  const v = await menu(e.currentTarget, [{ note: 'Sort by' }, ...SORTS.map((x) => ({ label: x.menu, value: 'sort:' + x.id, checked: x.id === m })),
+    ...(allFolders().length ? ['-', { label: 'Every folder’s documents together', value: 'flat', checked: flatList() }] : [])]);
   if (!v) return;
+  if (v === 'flat') { setPref('flatList', flatList() ? 'off' : 'on'); renderList(); $('#note-list').scrollTop = 0; return; }
   setPref('sort', v.slice(5));
   syncSortLabel();
   renderList();
   $('#note-list').scrollTop = 0;
 });
 $('#note-list').addEventListener('click', (e) => {
+  const fo = e.target.closest('.folder-item');
+  if (fo) { if (e.target.closest('.fo-more')) folderMenu(e.target.closest('.fo-more'), fo.dataset.folder); else goFolder(fo.dataset.folder); return; }
   const b = e.target.closest('.note-item');
   if (b) location.hash = '#/n/' + b.dataset.id;
 });
+
+// ---------- folders ----------
+// A document can be filed in a folder: n.folder = 'Projects/NHSQ' (folders inside folders, '/' between).
+// Folders made are kept (empty ones too); a document's folder is always there. The list shows the folder
+// you're in: its folders, then its documents. Search looks in every folder.
+
+const folderCmp = (a, b) => {
+  const x = a.split('/'), y = b.split('/');
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const c = x[i].localeCompare(y[i], undefined, { numeric: true, sensitivity: 'base' });
+    if (c) return c;
+  }
+  return x.length - y.length;
+};
+const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+const leafOf = (p) => p.slice(p.lastIndexOf('/') + 1);
+const within = (f, p) => f === p || f.startsWith(p + '/');
+const folderLabel = (p) => p.split('/').join(' › ');
+/** "Projects / NHSQ" typed: folders inside folders. Each name cleaned up; '' if there's nothing. */
+const cleanFolderPath = (s) => String(s || '').split(/[\/\\]/).map((x) => x.replace(/\s+/g, ' ').trim().slice(0, 60)).filter(Boolean).join('/');
+function savedFolders() {
+  try { return (JSON.parse(localStorage.getItem('folders') || '[]') || []).filter((x) => typeof x === 'string' && cleanFolderPath(x) === x); } catch { return []; }
+}
+function setSavedFolders(list) { setPref('folders', JSON.stringify([...new Set(list)].sort(folderCmp))); }
+/** Every folder: the kept ones, the ones documents are in, and the folders they're inside. */
+function allFolders() {
+  const set = new Set();
+  const add = (p) => { while (p) { set.add(p); p = parentOf(p); } };
+  savedFolders().forEach(add);
+  for (const n of all) if (n.folder && !J.isJournal(n)) add(n.folder);
+  return [...set].sort(folderCmp);
+}
+/** A folder by its path, matching one there already in any case. */
+function sameFolder(path) {
+  const l = path.toLowerCase();
+  return allFolders().find((f) => f.toLowerCase() === l) || path;
+}
+let here = pref('folder', '');          // the folder the list shows ('' = the top)
+const flatList = () => pref('flatList', 'off') === 'on';
+const folderForNew = () => (flatList() || $('#search').value.trim() ? '' : here);
+function goFolder(p) {
+  here = p || '';
+  setPref('folder', here);
+  if ($('#search').value) $('#search').value = '';
+  renderList();
+  $('#note-list').scrollTop = 0;
+}
+
+function renderFolderBar(show) {
+  const bar = $('#folder-bar');
+  bar.hidden = !show;
+  if (!show) { bar.innerHTML = ''; return; }
+  const parts = here ? here.split('/') : [];
+  bar.innerHTML = `<button type="button" class="fb-crumb ${here ? '' : 'fb-here'}" data-folder="">📁 All</button>` +
+    parts.map((x, i) => `<span class="fb-sep" aria-hidden="true">›</span><button type="button" class="fb-crumb ${i === parts.length - 1 ? 'fb-here' : ''}" data-folder="${esc(parts.slice(0, i + 1).join('/'))}">${esc(x)}</button>`).join('');
+}
+$('#folder-bar').addEventListener('click', (e) => { const c = e.target.closest('.fb-crumb'); if (c) goFolder(c.dataset.folder); });
+
+async function askFolderName(title, value = '', hint = '') {
+  const r = await dialog({
+    title,
+    body: `<input name="folder" class="info-input" placeholder="e.g. NHSQ" autocomplete="off" value="${esc(value)}">${hint ? `<p class="dlg-hint">${esc(hint)}</p>` : ''}`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: value ? 'Rename' : 'Create', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const i = d.querySelector('input');
+      i.focus(); i.select();
+      i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); } });
+    },
+  });
+  return r.value === 'ok' ? cleanFolderPath(r.form.elements.namedItem('folder').value) : '';
+}
+/** Make a folder (inside `parent`). Returns its path, or '' if none was made. */
+async function newFolder(parent = here) {
+  const name = await askFolderName(parent ? `New folder in “${leafOf(parent)}”` : 'New folder', '', 'A “/” makes a folder inside a folder: Projects / NHSQ');
+  if (!name) return '';
+  const p = sameFolder(parent ? parent + '/' + name : name);
+  setSavedFolders([...savedFolders(), p]);
+  renderList();
+  return p;
+}
+/** File documents in a folder ('' = no folder). Undo puts them back. */
+function moveNotes(list, folder, say = true) {
+  const before = list.map((n) => [n, n.folder || '']);
+  const t = now();
+  for (const n of list) {
+    if (folder) n.folder = folder; else delete n.folder;
+    n.updated = t;
+    if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n)));
+  }
+  if (cur && list.includes(cur)) renderInfo();
+  renderList();
+  if (say) toast(list.length === 1 ? `Moved to ${folder ? '“' + leafOf(folder) + '”' : 'no folder'}` : `${list.length} documents moved`, 'Undo', () => {
+    for (const [n, f] of before) { if (f) n.folder = f; else delete n.folder; if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n))); }
+    if (cur && list.includes(cur)) renderInfo();
+    renderList();
+  });
+}
+/** Pick a folder for a document, from a menu under `anchor`. */
+async function moveToFolder(anchor, n) {
+  const f = n.folder || '';
+  const v = await menu(anchor, [
+    { note: 'Move to folder' },
+    { label: 'No folder', value: 'f:', checked: !f },
+    ...allFolders().map((x) => ({ label: '\u2003'.repeat(x.split('/').length - 1) + '📁 ' + leafOf(x), value: 'f:' + x, checked: x === f })),
+    '-',
+    { label: '＋ New folder…', value: 'new' },
+  ]);
+  if (!v) return;
+  const to = v === 'new' ? await newFolder('') : v.slice(2);
+  if (v === 'new' && !to) return;
+  if (to !== f) moveNotes([n], to);
+}
+async function folderMenu(anchor, p) {
+  const v = await menu(anchor, [
+    { note: folderLabel(p) },
+    { label: '＋ New folder inside…', value: 'new' },
+    { label: '✎ Rename…', value: 'rename' },
+    '-',
+    { label: '🗑 Delete folder', value: 'delete', danger: true },
+  ]);
+  if (v === 'new') newFolder(p);
+  else if (v === 'rename') renameFolder(p);
+  else if (v === 'delete') deleteFolder(p);
+}
+async function renameFolder(p) {
+  const name = (await askFolderName('Rename folder', leafOf(p))).replace(/\//g, ' ');
+  if (!name || name === leafOf(p)) return;
+  const np = parentOf(p) ? parentOf(p) + '/' + name : name;
+  if (np.toLowerCase() !== p.toLowerCase() && allFolders().some((f) => f.toLowerCase() === np.toLowerCase())) return toast(`There’s a folder called “${name}” there already`);
+  const move = (f) => (within(f, p) ? np + f.slice(p.length) : f);
+  setSavedFolders(allFolders().map(move));
+  const t = now();
+  for (const n of all) if (n.folder && within(n.folder, p)) { n.folder = move(n.folder); n.updated = t; if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n))); }
+  if (within(here, p)) { here = move(here); setPref('folder', here); }
+  if (cur) renderInfo();
+  renderList();
+}
+async function deleteFolder(p) {
+  const inside = all.filter((n) => n.folder && within(n.folder, p) && !J.isJournal(n)), up = parentOf(p);
+  const where = up ? `“${leafOf(up)}”` : 'the top of the list';
+  if (!(await confirmBox(inside.length ? `Delete the folder “${leafOf(p)}”? Its ${inside.length} document${inside.length === 1 ? '' : 's'} move to ${where}; nothing is deleted but the folder.` : `Delete the folder “${leafOf(p)}”?`, 'Delete folder'))) return;
+  const kept = savedFolders(), before = inside.map((n) => [n, n.folder]);
+  setSavedFolders(kept.filter((f) => !within(f, p)));
+  if (within(here, p)) { here = up; setPref('folder', here); }
+  moveNotes(inside, up, false);
+  toast(`Folder “${leafOf(p)}” deleted`, 'Undo', () => {
+    setSavedFolders([...savedFolders(), ...kept.filter((f) => within(f, p))]);
+    for (const [n, f] of before) { n.folder = f; if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n))); }
+    if (cur) renderInfo();
+    renderList();
+  });
+}
+$('#new-folder').addEventListener('click', () => newFolder(flatList() ? '' : here));
+$('#note-folder').addEventListener('click', (e) => { if (cur) moveToFolder(e.currentTarget, cur); });
+
+// on a computer: drag a document onto a folder (or onto 📁 All, out of its folder)
+const NOTE_DRAG = 'application/x-notesmith-note';
+$('#note-list').addEventListener('dragstart', (e) => {
+  const b = e.target.closest && e.target.closest('.note-item');
+  if (!b) return;
+  e.dataTransfer.setData(NOTE_DRAG, b.dataset.id);
+  e.dataTransfer.effectAllowed = 'move';
+  document.body.classList.add('dragging-note');
+});
+document.addEventListener('dragend', () => { document.body.classList.remove('dragging-note'); for (const x of $$('.drop-on')) x.classList.remove('drop-on'); });
+const folderUnder = (e) => e.target.closest && e.target.closest('.folder-item, .fb-crumb');
+for (const box of [$('#note-list'), $('#folder-bar')]) {
+  box.addEventListener('dragover', (e) => {
+    const t = folderUnder(e);
+    if (!t || ![...e.dataTransfer.types].includes(NOTE_DRAG)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    for (const x of $$('.drop-on')) if (x !== t) x.classList.remove('drop-on');
+    t.classList.add('drop-on');
+  });
+  box.addEventListener('dragleave', (e) => { const t = folderUnder(e); if (t && !t.contains(e.relatedTarget)) t.classList.remove('drop-on'); });
+  box.addEventListener('drop', (e) => {
+    const t = folderUnder(e), id = e.dataTransfer.getData(NOTE_DRAG);
+    if (!t || !id) return;
+    e.preventDefault();
+    t.classList.remove('drop-on');
+    const n = all.find((x) => x.id === id), to = t.dataset.folder;
+    if (n && (n.folder || '') !== to) moveNotes([n], to);
+  });
+}
 async function createNote(type = 'note', info = null) {
   const n = newNote(type);
   if (info) { n.title = info.title; n.project = info.project; n.created = info.created; n.meeting = info.meeting; }
@@ -644,6 +851,10 @@ function renderInfo() {
   pr.textContent = cur.project || '';
   pr.hidden = !cur.project;
   $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
+  const fo = $('#note-folder');
+  fo.hidden = !(cur.folder || allFolders().length);
+  fo.textContent = '📁 ' + (cur.folder ? folderLabel(cur.folder) : 'No folder');
+  fo.title = 'Move to a folder';
   $('#note-pane').dataset.type = t.id;             // an agenda numbers its items
   renderMeeting();
   renderClue();
@@ -3635,7 +3846,7 @@ async function backupAll() {
       ...(r.kind === 'file' ? { kind: 'file', size: r.size, modified: r.modified, linked: !!(r.handle || r.linked || r.path), ...(r.path ? { path: r.path } : {}) } : {}),
       data: r.blob ? await blobToDataURL(r.blob) : null, thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
-  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), projectPeople: loadRosters() || {}, templates: savedTemplates(), media: list };
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), folders: savedFolders(), projectPeople: loadRosters() || {}, templates: savedTemplates(), media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
   const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
   $('#toast').hidden = true;
@@ -3692,6 +3903,7 @@ async function restoreFrom(file) {
     for (const [k, e] of Object.entries(data.projectPeople)) if (e && Array.isArray(e.people)) rememberProjectPeople(e.name || k, e.people.filter((a) => a && a.name));
   }
   if (Array.isArray(data.projects)) setSavedProjects([...savedProjects(), ...data.projects.filter((x) => typeof x === 'string' && x.trim())]);
+  if (Array.isArray(data.folders)) setSavedFolders([...savedFolders(), ...data.folders.map(cleanFolderPath).filter(Boolean)]);
   if (Array.isArray(data.types)) setSavedTypes([...savedTypes(), ...data.types.filter((x) => typeof x === 'string' && x.trim())]);
   if (data.templates && typeof data.templates === 'object') {     // sections for new documents, unless you've made your own here
     const t = savedTemplates();
@@ -3769,6 +3981,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   const secs = sectionsOf(cur.blocks), tl = typeOf(cur).label, tpl = templateFor(cur.type), own = Array.isArray(savedTemplates()[cur.type]);
   const v = await menu(e.currentTarget, [
     { label: 'ⓘ Document info…', value: 'info' },
+    { label: '📁 Move to folder…', value: 'move' },
     ...(typeOf(cur).id === 'agenda' ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
     '-',
     { label: '📎 Add a file…', value: 'file-add' },
@@ -3785,6 +3998,7 @@ $('#note-menu').addEventListener('click', async (e) => {
     { label: '🗑 Delete note', value: 'delete', danger: true },
   ]);
   if (v === 'info') editInfo();
+  else if (v === 'move') moveToFolder($('#note-menu'), cur);
   else if (v === 'to-minutes') toMinutes();
   else if (v === 'file-add') addFiles(await F.pickFiles());
   else if (v === 'sec-add') { const name = await askSectionName(typeOf(cur).id === 'agenda' ? 'Add an agenda item' : 'Add a section'); if (name) addSection(name); }
