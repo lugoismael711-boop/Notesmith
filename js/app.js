@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.33.0';
+export const VERSION = '1.34.0';
 
 // ---------- state ----------
 
@@ -272,6 +272,7 @@ function meetingOf(n) {
         created: /^\d{4}-\d{2}-\d{2}$/.test(a.created || '') ? a.created : dayOf(m.when || (n && n.created)),
         due: tidy(a.due).slice(0, 80), status, done: status === 'closed',
         seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''), nextAct: String(a.nextAct || ''), nextDue: tidy(a.nextDue).slice(0, 80),
+        nextOwner: String(a.nextOwner || ''),
         ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}),
         // a follow-up of another item (a note on it that became an action item): numbered under it, 1.02.01
         ...(a.parent ? { parent: String(a.parent), pnum: String(a.pnum || ''), sub: Math.max(1, Math.floor(+a.sub || 0)) } : {}) };
@@ -360,12 +361,14 @@ function itemNum(a, no) {
   const f = a.carried ? a.from : no;
   return f ? `${f}.${pad2(a.seq)}` : String(a.seq || '');
 }
+/** Who's responsible for an item's next action: its own party, or the item's. */
+const nextOwnerOf = (a) => partiesOf(a.nextOwner || '').join(', ') || a.owner;
 /** The items of a meeting still to be dealt with, ready to carry over to the next: not closed, with their number and history. */
 function carryFrom(prev) {
   if (!prev) return [];
   const no = meetingNo(prev), acts = meetingOf(prev).actions, open = acts.filter((a) => a.text.trim() && a.status !== 'closed');
   const out = open.map((a) => ({
-    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', nextAct: '', nextDue: '', carried: true, from: a.carried ? a.from : no,
+    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', nextAct: '', nextDue: '', nextOwner: '', carried: true, from: a.carried ? a.from : no,
     ...(a.parent ? { parent: a.parent, pnum: a.pnum, sub: a.sub } : {}) }));
   // an item's next action becomes its next action item: 1.02's → 1.02.01 (and 1.02.01's → 1.02.02); its notes stay its record
   const used = {}, list = seriesMeetings(seriesKey(prev));
@@ -376,7 +379,7 @@ function carryFrom(prev) {
     const had = list.map((x) => meetingOf(x).actions.find((y) => y.id === id)).find(Boolean);
     const sub = had ? had.sub : Math.max(nextSub(pid, prev, id), (used[pid] || 0) + 1);
     used[pid] = Math.max(used[pid] || 0, sub);
-    out.push({ id, text: a.nextAct.trim(), owner: a.owner, created: dayOf(meetingDate(prev)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '',
+    out.push({ id, text: a.nextAct.trim(), owner: nextOwnerOf(a), created: dayOf(meetingDate(prev)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '', nextOwner: '',
       carried: true, from: no, parent: pid, pnum: a.parent ? a.pnum : itemNum(a, no), sub });
   }
   return out;
@@ -410,13 +413,18 @@ function missingCarry(n) {
   const m = meetingOf(n), have = new Set([...m.actions.map((a) => a.id), ...m.dropped]);
   return carryFrom(prev).filter((a) => !have.has(a.id));
 }
+/** “ (Paul · target 12/15/30)” after a next action: who, if not the item's party, and by when. */
+function nextWhoWhen(by, due, plain) {
+  const t = [by, due ? `target ${fmtDue(due)}` : ''].filter(Boolean).join(' · ');
+  return t ? ` (${plain ? t : esc(t)})` : '';
+}
 /** What happened to an item at the meetings of the series before this one: [{ no, date, status, note, raised }]. */
 function itemHistory(id, n) {
   const list = seriesMeetings(seriesKey(n)), out = [];
   for (const x of list) {
     if (x === n) break;
     const a = meetingOf(x).actions.find((y) => y.id === id);
-    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), next: a.nextAct.trim(), nextDue: a.nextDue, raised: !a.carried });
+    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), next: a.nextAct.trim(), nextDue: a.nextDue, nextBy: a.nextOwner.trim() ? nextOwnerOf(a) : '', raised: !a.carried });
   }
   return out;
 }
@@ -440,7 +448,7 @@ function actionTables(n, td = '') {
   const h = (t) => td ? `<p style="margin:14px 0 4px"><b>${t}</b></p>` : `<h2>${t}</h2>`;
   const cls = td ? ' style="border-collapse:collapse;font-size:10pt"' : ' class="ai"';
   const row = (a, notes) => `<tr${isKid(a, m.actions) ? ' class="sub"' : ''}><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
-    (notes ? `<td${st}>${[[a.note.trim() ? esc(a.note) : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}${a.nextDue ? ` (target ${esc(fmtDue(a.nextDue))})` : ''}` : ''].filter(Boolean).join('<br>'), esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
+    (notes ? `<td${st}>${[[a.note.trim() ? esc(a.note.trim()).replace(/\n/g, '<br>') : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}` : ''].filter(Boolean).join('<br>'), esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
   const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Responsible party</th><th${st}>Created</th><th${st}>Target</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
   return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
     (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(now_.some((a) => a.note.trim() || a.nextAct.trim()))}${now_.map((a) => row(a, now_.some((x) => x.note.trim() || x.nextAct.trim()))).join('')}</table>` : '');
@@ -1448,7 +1456,7 @@ function renderMeeting() {
 const actionsBox = document.getElementById('note-actions');
 function noteActions() {
   const m = cur.meeting;
-  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created || typeof a.nextAct !== 'string' || typeof a.nextDue !== 'string')) cur.meeting = meetingOf(cur);
+  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created || typeof a.nextAct !== 'string' || typeof a.nextDue !== 'string' || typeof a.nextOwner !== 'string')) cur.meeting = meetingOf(cur);
   return cur.meeting.actions;
 }
 /** The action items with their notes dropped down. */
@@ -1594,7 +1602,7 @@ function drawActions() {
         <button type="button" class="ai-notes-btn" aria-expanded="${down}" aria-label="Notes on ${esc(num)}">
           <span class="ai-nb-arrow">${down ? '▾' : '▸'}</span>Notes${count ? ` (${count})` : ''}${!down && peek ? `<span class="ai-peek">${esc(peek)}</span>` : ''}</button>
         ${down ? `<div class="ai-notes">
-          ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}${e.nextDue ? ` (target ${esc(fmtDue(e.nextDue))})` : ''}</span>` : ''}</li>`).join('')}</ol>` : ''}
+          ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}${nextWhoWhen(e.nextBy, e.nextDue)}</span>` : ''}</li>`).join('')}</ol>` : ''}
           <div class="ai-form">
             <label class="ai-fl" for="ais-${esc(a.id)}">Status</label>
             <div><select class="ai-status" id="ais-${esc(a.id)}" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
@@ -1606,7 +1614,7 @@ function drawActions() {
               <div class="ai-nmeta">
                 <span class="ai-nm"><span class="ai-dl">Created</span><b>${esc(fmtDue(dayOf(meetingDate(cur)) || todayISO()))}</b></span>
                 <span class="ai-nm ai-ndu"><span class="ai-dl">Target</span><textarea class="ai-ndue" rows="1" placeholder="Target" autocomplete="off" inputmode="${im}" aria-label="Target for the next action">${esc(fmtDue(a.nextDue))}</textarea><button type="button" class="ai-ntpick" aria-label="Target for the next action: pick a date, TBD…">▾</button><input class="ai-ndpick" type="date" tabindex="-1" aria-hidden="true" value="${isISODay(a.nextDue) ? a.nextDue : ''}"></span>
-                <span class="ai-nm"><span class="ai-dl">Responsible</span>${esc(a.owner || 'Same as the item')}</span>
+                <span class="ai-nm ai-nown"><span class="ai-dl">Responsible</span><input class="ai-nowner-in" value="${esc(a.nextOwner)}" placeholder="${esc(a.owner || 'Responsible party')}" autocomplete="off" inputmode="${im}" aria-label="Responsible party for the next action"><button type="button" class="ai-npick" aria-label="Pick who's responsible for the next action">▾</button></span>
               </div>
               <div class="ai-spin-row"><span>Becomes action item <b>${esc(nextNo)}</b> at the next meeting.</span><button type="button" class="ai-spin" ${a.nextAct.trim() ? '' : 'hidden'}>Add it now</button></div>`}
             </div>` : ''}
@@ -1645,7 +1653,7 @@ function addAction(afterId) {
   const acts = noteActions();
   if (!aiSideOn()) setAiOpen(cur, true);
   const after = afterId ? acts.find((x) => x.id === afterId) : null, kid = after && isKid(after, acts);
-  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '', nextDue: '',
+  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '', nextDue: '', nextOwner: '',
     seq: kid ? 0 : Math.max(0, ...acts.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1, note: '',
     ...(kid ? { parent: after.parent, pnum: after.pnum, sub: nextSub(after.parent, cur) } : {}) };
   const i = after && (kid || !after.carried) ? acts.indexOf(after) : -1;
@@ -1702,7 +1710,7 @@ function spinOff(a) {
   if (!note) return;
   pushUndo();
   const acts = noteActions(), pid = a.parent || a.id;
-  const k = { id: uid('a'), text: note, owner: a.owner, created: dayOf(meetingDate(cur)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '',
+  const k = { id: uid('a'), text: note, owner: nextOwnerOf(a), created: dayOf(meetingDate(cur)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '', nextOwner: '',
     parent: pid, pnum: a.parent ? a.pnum : itemNum(a, meetingNo(cur)), sub: nextSub(pid, cur) };
   const sibs = acts.filter((x) => x.id === pid || x.parent === pid);
   acts.splice(sibs.length ? acts.indexOf(sibs[sibs.length - 1]) + 1 : acts.length, 0, k);
@@ -1758,7 +1766,11 @@ actionsEl.addEventListener('input', (e) => {
   if (!a) return;
   if (e.target.classList.contains('ai-text')) { pushUndo(true); a.text = e.target.value; fitCell(e.target); }
   else if (e.target.classList.contains('ai-owner-in')) { pushUndo(true); a.owner = e.target.value; if (rpPop && rpPop.dataset.ai === a.id) closeParties(); }
-  else if (e.target.classList.contains('ai-note')) { pushUndo(true); a.note = e.target.value; fitCell(e.target); }
+  else if (e.target.classList.contains('ai-nowner-in')) { pushUndo(true); a.nextOwner = e.target.value; if (rpPop && rpPop.dataset.ai === a.id) closeParties(); }
+  else if (e.target.classList.contains('ai-note')) {
+    if (!e.isComposing) { autoBullet(e.target); L.tidyLists(e.target); }
+    pushUndo(true); a.note = e.target.value; fitCell(e.target);
+  }
   else if (e.target.classList.contains('ai-next')) {
     pushUndo(true); a.nextAct = e.target.value; fitCell(e.target);
     const b = $('.ai-spin', e.target.closest('.ai-row'));
@@ -1791,11 +1803,12 @@ actionsEl.addEventListener('change', (e) => {
   if (e.target.classList.contains('ai-ndpick')) return setNextTarget(actionOf(e.target), e.target.value);
   if (e.target.classList.contains('ai-ndue')) return setNextTarget(actionOf(e.target), parseTarget(e.target.value));
   if (e.target.classList.contains('ai-due')) return setTarget(actionOf(e.target), parseTarget(e.target.value));
-  if (e.target.classList.contains('ai-owner-in')) {          // written: tidied to “Paul, Jane Doe”
-    const a = actionOf(e.target);
+  if (e.target.classList.contains('ai-owner-in') || e.target.classList.contains('ai-nowner-in')) {   // written: tidied to “Paul, Jane Doe”
+    const a = actionOf(e.target), f = e.target.classList.contains('ai-owner-in') ? 'owner' : 'nextOwner';
     if (!a) return;
-    a.owner = partiesOf(e.target.value).join(', ');
-    e.target.value = a.owner;
+    a[f] = partiesOf(e.target.value).join(', ');
+    e.target.value = a[f];
+    if (f === 'owner') { const n = $('.ai-nowner-in', e.target.closest('.ai-row')); if (n) n.placeholder = a.owner || 'Responsible party'; }
     save();
   }
 });
@@ -1832,6 +1845,40 @@ function setTarget(a, v) {
   $('.ai-dpick', row).value = isISODay(a.due) ? a.due : '';
   row.classList.toggle('overdue', isOverdue(a));
 }
+/** The notes are a bulleted list: an empty box starts with a bullet, and “- ” or “* ” at the start of a line makes one. */
+const BULLET = L.listItem(0, 'bullet', 1, '');
+function autoBullet(ta) {
+  const v = ta.value, s = ta.selectionStart, ls = v.lastIndexOf('\n', s - 1) + 1;
+  const m = /^([\u00a0 ]*)[-*] $/.exec(v.slice(ls, s));
+  if (!m) return;
+  const lvl = Math.floor(m[1].length / 4);
+  ta.setRangeText(L.listItem(lvl, 'bullet', 1, ''), ls, s, 'end');
+}
+actionsEl.addEventListener('focusin', (e) => {
+  const t = e.target;
+  if (!t.classList || !t.classList.contains('ai-note') || t.readOnly || t.value) return;
+  t.value = BULLET;
+  t.setSelectionRange(BULLET.length, BULLET.length);
+});
+actionsEl.addEventListener('focusout', (e) => {
+  const t = e.target;
+  if (!t.classList || !t.classList.contains('ai-note') || t.value.trim() !== BULLET.trim()) return;
+  t.value = '';
+  const a = actionOf(t);
+  if (a && a.note) { a.note = ''; save(); }
+});
+// Enter: the next bullet · Tab: a sub-bullet · Shift+Tab: back out · ⌫ after a bullet: takes it off
+actionsEl.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (!t.classList || !t.classList.contains('ai-note') || e.isComposing) return;
+  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) { if (L.listEnter(t)) e.preventDefault(); }
+  else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    if (e.shiftKey) L.listShift(t, -1);
+    else if (!L.listShift(t, +1)) { L.listToggle(t, 'bullet'); }
+  }
+  else if (e.key === 'Backspace') { if (L.listBackspace(t)) e.preventDefault(); }
+});
 actionsEl.addEventListener('keydown', (e) => {
   // Enter in an action item: the next action item
   if (e.key === 'Enter' && !e.shiftKey && e.target.classList.contains('ai-text')) { e.preventDefault(); addAction(e.target.closest('.ai-row').dataset.ai); }
@@ -1879,8 +1926,9 @@ actionsEl.addEventListener('click', async (e) => {
     renderActions();
     renderList();
     toast(a.carried ? 'Taken off this meeting (it stays in the earlier minutes)' : 'Action item deleted', 'Undo', undo);
-  } else if (e.target.closest('.ai-pick')) {
-    if (rpPop && rpPop.dataset.ai === a.id) closeParties(); else openParties(a);
+  } else if (e.target.closest('.ai-pick') || e.target.closest('.ai-npick')) {
+    const f = e.target.closest('.ai-npick') ? 'nextOwner' : 'owner';
+    if (rpPop && rpPop.dataset.ai === a.id && rpPop.dataset.f === f) closeParties(); else openParties(a, f);
   } else if (e.target.closest('.ai-tpick') || e.target.closest('.ai-ntpick')) {
     const nxt = !!e.target.closest('.ai-ntpick');
     const v = await targetMenu(e.target.closest('.ai-tpick, .ai-ntpick'), nxt ? a.nextDue : a.due);
@@ -1892,15 +1940,15 @@ actionsEl.addEventListener('click', async (e) => {
   }
 });
 actionsEl.addEventListener('focusin', (e) => {          // the meeting's people come up as you go to write who's responsible
-  if (!e.target.classList.contains('ai-owner-in')) return;
-  const a = actionOf(e.target);
-  if (a && !(rpPop && rpPop.dataset.ai === a.id)) openParties(a);
+  if (!e.target.classList.contains('ai-owner-in') && !e.target.classList.contains('ai-nowner-in')) return;
+  const a = actionOf(e.target), f = e.target.classList.contains('ai-owner-in') ? 'owner' : 'nextOwner';
+  if (a && !(rpPop && rpPop.dataset.ai === a.id && rpPop.dataset.f === f)) openParties(a, f);
 });
 
 // ---------- responsible parties: the meeting's attendees (and the project's people), one or more ----------
 let rpPop = null;
 function closeParties() { if (rpPop) { rpPop.remove(); rpPop = null; } }
-function openParties(a) {
+function openParties(a, f = 'owner') {
   closeParties();
   const row = $(`.ai-row[data-ai="${CSS.escape(a.id)}"]`);
   if (!row || !cur) return;
@@ -1908,17 +1956,19 @@ function openParties(a) {
   const more = projectPeople(cur.project).filter((p) => !people.some((x) => personKey(x) === personKey(p)));
   const pop = el('<div class="rp-pop" role="group" aria-label="Responsible parties"></div>');
   pop.dataset.ai = a.id;
+  pop.dataset.f = f;
+  const sel = f === 'owner' ? '.ai-owner' : '.ai-nown', inSel = f === 'owner' ? '.ai-owner-in' : '.ai-nowner-in';
   const draw = () => {
-    const on = new Set(partiesOf(a.owner).map((x) => x.toLowerCase()));
+    const on = new Set(partiesOf(a[f]).map((x) => x.toLowerCase()));
     const chip = (p) => `<button type="button" class="rp-chip" data-name="${esc(p.name)}" aria-pressed="${on.has(p.name.toLowerCase())}">${on.has(p.name.toLowerCase()) ? '✓ ' : ''}${esc(p.name)}${p.company ? ` <i>${esc(p.company)}</i>` : ''}</button>`;
     pop.innerHTML = (people.length ? `<div class="rp-label">Attendees</div><div class="rp-chips">${people.map(chip).join('')}</div>` : '') +
       (more.length ? `<div class="rp-label">Also on ${esc(cur.project)}</div><div class="rp-chips">${more.map(chip).join('')}</div>` : '') +
       (!people.length && !more.length ? '<p class="rp-none">Add the meeting’s attendees to pick them here.</p><button type="button" class="rp-att">＋ Attendees…</button>' : '') +
-      '<div class="rp-foot"><span>Pick one or more, or write names with commas</span><button type="button" class="rp-done">Done</button></div>';
+      `<div class="rp-foot"><span>${f === 'owner' ? 'Pick one or more, or write names with commas' : `For the next action${a.owner ? ` (left empty: ${esc(a.owner)})` : ''}`}</span>` + '<button type="button" class="rp-done">Done</button></div>';
   };
   draw();
   document.body.append(pop);
-  const r = $('.ai-owner', row).getBoundingClientRect(), w = Math.min(340, innerWidth - 16);
+  const r = $(sel, row).getBoundingClientRect(), w = Math.min(340, innerWidth - 16);
   pop.style.width = w + 'px';
   pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
   pop.style.top = r.bottom + 4 + 'px';
@@ -1929,24 +1979,25 @@ function openParties(a) {
     if (e.target.closest('.rp-att')) { closeParties(); return editInfo('meeting'); }
     const c = e.target.closest('[data-name]');
     if (!c) return;
-    const names = partiesOf(a.owner), k = names.findIndex((x) => x.toLowerCase() === c.dataset.name.toLowerCase());
+    const names = partiesOf(a[f]), k = names.findIndex((x) => x.toLowerCase() === c.dataset.name.toLowerCase());
     if (k < 0) names.push(c.dataset.name); else names.splice(k, 1);
     pushUndo();
-    a.owner = names.join(', ');
-    const inp = $(`.ai-row[data-ai="${CSS.escape(a.id)}"] .ai-owner-in`);
-    if (inp) inp.value = a.owner;
+    a[f] = names.join(', ');
+    const inp = $(`.ai-row[data-ai="${CSS.escape(a.id)}"] ${inSel}`);
+    if (inp) inp.value = a[f];
+    if (f === 'owner') { const n = $(`.ai-row[data-ai="${CSS.escape(a.id)}"] .ai-nowner-in`); if (n) n.placeholder = a.owner || 'Responsible party'; }
     save();
     draw();
   });
   rpPop = pop;
 }
 document.addEventListener('pointerdown', (e) => {
-  if (rpPop && !rpPop.contains(e.target) && !e.target.closest(`.ai-row[data-ai="${CSS.escape(rpPop.dataset.ai)}"] .ai-owner`)) closeParties();
+  if (rpPop && !rpPop.contains(e.target) && !e.target.closest(`.ai-row[data-ai="${CSS.escape(rpPop.dataset.ai)}"] ${rpPop.dataset.f === 'owner' ? '.ai-owner' : '.ai-nown'}`)) closeParties();
 }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && rpPop) { closeParties(); e.stopPropagation(); } }, true);
 addEventListener('resize', closeParties);
 document.addEventListener('focusin', (e) => {        // gone on to another field: the list goes too
-  if (rpPop && !rpPop.contains(e.target) && !e.target.closest(`.ai-row[data-ai="${CSS.escape(rpPop.dataset.ai)}"] .ai-owner`)) closeParties();
+  if (rpPop && !rpPop.contains(e.target) && !e.target.closest(`.ai-row[data-ai="${CSS.escape(rpPop.dataset.ai)}"] ${rpPop.dataset.f === 'owner' ? '.ai-owner' : '.ai-nown'}`)) closeParties();
 });
 $('#note-scroll').addEventListener('scroll', closeParties, { passive: true });
 $('#note-meeting').addEventListener('click', (e) => {
@@ -3582,7 +3633,7 @@ const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
 function syncKbdKey() {
   $('#kbd-key').setAttribute('aria-pressed', String(kbdOn()));
-  for (const f of $$('#note-title, #search, .ai-text, .ai-owner-in, .cs-input, .cs-edit')) setInputMode(f);
+  for (const f of $$('#note-title, #search, .ai-text, .ai-owner-in, .ai-nowner-in, .cs-input, .cs-edit')) setInputMode(f);
   if (side) { renderSide(); sideLayout(); sizeSideIn(); }
 }
 
@@ -3839,6 +3890,11 @@ function runKey(k) {
   // a field of its own (an action item, the Clue notes, the title): the key works there
   const inField = f && f.closest && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date' && f.type !== 'number' &&
     (f.closest('#note-actions, #clue-side, #ai-side') || (f.id === 'note-title' && (k === 'space' || k === 'bksp')));
+  if (inField && f.classList.contains('ai-note') && KEYS[k] && k !== 'kbd') {
+    lastKeyT = performance.now();
+    KEYS[k](f);
+    return;
+  }
   if (inField) {
     lastKeyT = performance.now();
     if (k === 'enter' && f.classList.contains('ai-text')) addAction(f.closest('.ai-row').dataset.ai);
@@ -4678,7 +4734,7 @@ async function seriesLog(n) {
   const nk = (e) => e.num.split('.').map((x) => x.padStart(6, '0')).join('.');
   const its = [...items.values()].sort((x, y) => (nk(x) < nk(y) ? -1 : nk(x) > nk(y) ? 1 : 0));
   const openOnes = its.filter((e) => e.a.status !== 'closed');
-  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}${e.a.nextAct.trim() ? `<div class="sl-note">Next action: ${esc(e.a.nextAct)}${e.a.nextDue ? ` (target ${esc(fmtDue(e.a.nextDue))})` : ''}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
+  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note.trim()).replace(/\n/g, '<br>')}</div>` : ''}${e.a.nextAct.trim() ? `<div class="sl-note">Next action: ${esc(e.a.nextAct)}${nextWhoWhen(e.a.nextOwner.trim() ? nextOwnerOf(e.a) : '', e.a.nextDue)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
     `<td><button value="open:${esc(e.lastId)}" class="sl-link">#${e.last}</button></td></tr>`;
   const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Responsible party</th><th>Created</th><th>Target</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
   const r = await dialog({
@@ -4962,15 +5018,15 @@ function noteText(n) {
       out.push('Open items from earlier meetings:');
       for (const a of old) {
         out.push(ind(a) + line(a));
-        if (a.note.trim()) out.push('   Update: ' + a.note.trim());
-        if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim() + (a.nextDue ? ` (target ${fmtDue(a.nextDue)})` : ''));
+        if (a.note.trim()) out.push('   Update: ' + a.note.trim().replace(/\n/g, '\n           '));
+        if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim() + nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue, true));
         const h = historyText(itemHistory(a.id, n));
         if (h) out.push('   ' + h);
       }
     }
     if (fresh.length) {
       out.push(old.length ? 'New action items:' : 'Action items:');
-      for (const a of fresh) { out.push(ind(a) + line(a)); if (a.note.trim()) out.push('   Notes: ' + a.note.trim()); if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim() + (a.nextDue ? ` (target ${fmtDue(a.nextDue)})` : '')); }
+      for (const a of fresh) { out.push(ind(a) + line(a)); if (a.note.trim()) out.push('   Notes: ' + a.note.trim().replace(/\n/g, '\n          ')); if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim() + nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue, true)); }
     }
     const anchor = actionsAnchor(n);
     if (anchor) actLines = out.splice(actStart);

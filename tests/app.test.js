@@ -728,10 +728,12 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.fill('.ai-review .ai-row >> nth=0 >> .ai-next', 'Ask the architect for the revised details');
   await page.fill('.ai-review .ai-row >> nth=0 >> .ai-ndue', '12/15/30');
   await page.press('.ai-review .ai-row >> nth=0 >> .ai-ndue', 'Tab');
+  await page.fill('.ai-review .ai-row >> nth=0 >> .ai-nowner-in', 'jane doe ; Bob');
+  await page.press('.ai-review .ai-row >> nth=0 >> .ai-nowner-in', 'Tab');
   await page.click('.ai-review .ai-row >> nth=1 >> .ai-check');
   await page.click('#note-actions .ai-add');
   await page.keyboard.type('Order rebar');
-  s2 = await curWhen((c) => c.meeting.actions.length === 3 && c.meeting.actions[0].note === 'Waiting on architect' && c.meeting.actions[1].status === 'closed');
+  s2 = await curWhen((c) => c.meeting.actions.length === 3 && c.meeting.actions[0].note === '•\u00a0Waiting on architect' && c.meeting.actions[1].status === 'closed');
   ok(s2.meeting.actions[0].status === 'hold', 'an item can be put on hold, with an update for this meeting');
   ok((await page.$$eval('.ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.02,2.01', 'new items at #2 are 2.01…');
   ok(s1.meeting.actions[0].status === 'open', '(the earlier minutes stay as they were)');
@@ -753,14 +755,14 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(s3.meeting.actions.filter((a) => !a.parent).map((a) => a.text).join() === 'Submit shop drawings,Order rebar' && s3.meeting.actions[1].from === 2,
     'open and on-hold items carry on; closed ones stop');
   const fu = s3.meeting.actions.find((a) => a.parent);
-  ok(fu && fu.text === 'Ask the architect for the revised details' && fu.parent === s3.meeting.actions[0].id && fu.pnum === '1.01' && fu.sub === 1 && fu.status === 'open' && fu.due === '2030-12-15' &&
+  ok(fu && fu.text === 'Ask the architect for the revised details' && fu.parent === s3.meeting.actions[0].id && fu.pnum === '1.01' && fu.sub === 1 && fu.status === 'open' && fu.due === '2030-12-15' && fu.owner === 'jane doe, Bob' &&
     fu.created === (await page.evaluate((id) => { const n = window.__notesmith.notes.find((x) => x.id === id), w = n.meeting.when || n.created, d = new Date(w); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }, s2.id)),
-    'an item’s next action becomes its next action item at the next meeting, with its own target and created on the day of the meeting it was set at (the notes stay the record)');
+    'an item’s next action becomes its next action item at the next meeting, with its own responsible party and target, created on the day of the meeting it was set at (the notes stay the record)');
   ok((await page.$$eval('.ai-review .ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.01.01,2.01', '…numbered 1.01.01, under its item');
   ok(await page.locator('.ai-review .ai-row.sub').count() === 1, '(shown under it)');
   ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-peek')).includes('Waiting on architect'), 'folded, the last note shows');
   await page.click('.ai-review .ai-row >> nth=0 >> .ai-notes-btn');
-  ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('#2') && (await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('On hold: Waiting on architect'),
+  ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('#2') && (await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-hist')).includes('On hold: •\u00a0Waiting on architect'),
     'the history of each item, meeting by meeting');
 
   // take one off, and it isn't offered again; reopen one in the minutes before, and it is
@@ -878,16 +880,50 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click(n31 + ' .ai-notes-btn');
   ok((await page.textContent(n31 + ' .ai-spin-row')).includes('Becomes action item 3.01.01') && !(await page.isVisible(n31 + ' .ai-spin')),
     'the notes have a Next action, that becomes action item 3.01.01');
+  // the notes are bullets: Enter for the next, Tab for a sub-bullet, Shift+Tab (or Enter on an empty one) back out
+  await page.click(n31 + ' .ai-note');
+  ok((await page.inputValue(n31 + ' .ai-note')) === '•\u00a0', 'the notes start with a bullet');
+  await page.keyboard.type('Owner reviewing');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Comments due Friday');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Crane path');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Revised gate');
+  const B = '\u00a0', I = B.repeat(4);
+  let nv = await page.inputValue(n31 + ' .ai-note');
+  ok(nv === `•${B}Owner reviewing\n${I}–${B}Comments due Friday\n${I}–${B}Crane path\n•${B}Revised gate`, 'Enter: the next bullet · Tab: a sub-bullet · Shift+Tab / Enter on an empty one: back out — ' + JSON.stringify(nv));
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('- Gate 2');
+  nv = await page.inputValue(n31 + ' .ai-note');
+  ok(nv.endsWith(`\n•${B}Gate 2`), '“- ” starts a bullet again — ' + JSON.stringify(nv.slice(-20)));
+  s3 = await curWhen((c) => c.meeting.actions.find((a) => a.text === 'Send updated logistics plan').note.includes('Gate 2'));
+  ok(true, 'and it’s kept');
+  await page.fill(n31 + ' .ai-note', '');
+  await page.click(n31 + ' .ai-note');
+  await page.click(n31 + ' .ai-notes-btn');
+  await page.click(n31 + ' .ai-notes-btn');
+  ok((await page.inputValue(n31 + ' .ai-note')) === '', 'a lone bullet left empty goes');
   await page.fill(n31 + ' .ai-note', 'Owner reviewing the plan');
   await page.fill(n31 + ' .ai-next', 'Get sign-off from the owner');
   await page.click(n31 + ' .ai-ntpick');
   await page.click('.menu [data-v="w:ASAP"]');
   ok((await page.inputValue(n31 + ' .ai-ndue')) === 'ASAP' && (await page.textContent(n31 + ' .ai-nmeta')).includes('Created'), 'the next action has its own created day and a target (▾ ASAP)');
+  await page.click(n31 + ' .ai-npick');
+  await page.waitForSelector('.rp-pop');
+  const who = await page.getAttribute('.rp-pop [data-name] >> nth=0', 'data-name');
+  await page.click('.rp-pop [data-name] >> nth=0');
+  await page.click('.rp-pop .rp-done');
   await page.click(n31 + ' .ai-spin');
   s3 = await curWhen((c) => c.meeting.actions.some((a) => a.parent && a.text === 'Get sign-off from the owner'));
   const k31 = s3.meeting.actions.find((a) => a.text === 'Get sign-off from the owner'), p31 = s3.meeting.actions.find((a) => a.text === 'Send updated logistics plan');
-  ok(k31.parent === p31.id && k31.pnum === '3.01' && k31.sub === 1 && !k31.carried && p31.nextAct === 'Get sign-off from the owner' && p31.note === 'Owner reviewing the plan' && k31.due === 'ASAP',
-    '“Add it now”: 3.01.01, under 3.01 (the notes and next action stay on 3.01, for the record)');
+  ok(k31.parent === p31.id && k31.pnum === '3.01' && k31.sub === 1 && !k31.carried && p31.nextAct === 'Get sign-off from the owner' && p31.note === '•\u00a0Owner reviewing the plan' && k31.due === 'ASAP' && k31.owner === who && p31.nextOwner === who,
+    '“Add it now”: 3.01.01, under 3.01 (the notes and next action stay on 3.01, for the record), with the next action’s own responsible party (▾ picks from the attendees)');
   ok((await page.textContent(n31 + ' .ai-spun')).includes('Now action item 3.01.01') &&
     (await page.$$eval('#note-actions > .ai-row .ai-num, #note-actions .ai-row:not(.ai-review .ai-row) .ai-num', (x) => x.map((e) => e.textContent).join())).includes('3.01,3.01.01'), 'it shows under it');
   await page.click('#note-actions .ai-row:has(.ai-num:text-is("3.01.01")) .ai-text');
