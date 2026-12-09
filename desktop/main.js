@@ -214,7 +214,7 @@ async function writeOut(name, data) {
 const EMBED_MAX = 100 * 1024 * 1024;     // files kept in one PDF, all together
 /**
  * Keep a copy of each linked file inside the PDF, so whoever gets it can open or save the file: the 📎 beside
- * each one opens its copy (Acrobat, Bluebeam, Edge…), and they're all in the PDF's attachments list too.
+ * each one opens its copy (Acrobat, Bluebeam), and they're all in the PDF's attachments list too.
  * The page marks each 📎 with a link to https://notesmith.attach/<n>; that link becomes the attachment.
  */
 async function embedFiles(pdfBytes, files) {
@@ -235,29 +235,28 @@ async function embedFiles(pdfBytes, files) {
     specs.set(i, spec);
     return spec;
   };
+  const marks = [];
   for (const page of doc.getPages()) {
     const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
     if (!annots) continue;
     for (let k = annots.size() - 1; k >= 0; k--) {
       const a = annots.lookupMaybe(k, PDFDict), act = a && a.lookupMaybe(PDFName.of('A'), PDFDict), uri = act && act.lookupMaybe(PDFName.of('URI'), PDFString, PDFHexString);
       const m = uri && /^https:\/\/notesmith\.attach\/(\d+)/.exec(uri.decodeText ? uri.decodeText() : String(uri));
-      if (!m) continue;
-      const spec = await specFor(+m[1]);
-      if (!spec) { annots.remove(k); continue; }
-      const rect = a.lookup(PDFName.of('Rect'), PDFArray), [x1, y1, x2, y2] = rect.asArray().map((v) => v.asNumber());
-      // drawn by the page itself (the 📎): the annotation only makes it open the file
-      const ap = ctx.register(ctx.formXObject([], { BBox: [0, 0, Math.abs(x2 - x1), Math.abs(y2 - y1)] }));
-      annots.set(k, ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'FileAttachment', Rect: rect, FS: spec.ref, Name: 'Paperclip', F: 4,
-        Contents: PDFHexString.fromText(`${spec.name} (a copy kept in this PDF: open or save it)`), AP: { N: ap } })));
+      if (m) marks.push({ annots, k, a, spec: await specFor(+m[1]) });
     }
   }
-  // the attachments list
+  // the attachments list (its names must be different: a second “a.pdf” is “a.pdf (2)”)
   const all = [...specs.values()].filter(Boolean).sort((a, b) => (a.name < b.name ? -1 : 1));
-  if (all.length) {
-    const names = [];
-    const seen = new Map();      // keys must be different: a second “a.pdf” is “a.pdf (2)”
-    for (const sp of all) { const n = (seen.get(sp.name) || 0) + 1; seen.set(sp.name, n); names.push(PDFHexString.fromText(n > 1 ? `${sp.name} (${n})` : sp.name), sp.ref); }
-    doc.catalog.set(PDFName.of('Names'), ctx.obj({ EmbeddedFiles: ctx.obj({ Names: names }) }));
+  const seen = new Map();
+  for (const sp of all) { const n = (seen.get(sp.name) || 0) + 1; seen.set(sp.name, n); sp.key = n > 1 ? `${sp.name} (${n})` : sp.name; }
+  if (all.length) doc.catalog.set(PDFName.of('Names'), ctx.obj({ EmbeddedFiles: ctx.obj({ Names: all.flatMap((sp) => [PDFHexString.fromText(sp.key), sp.ref]) }) }));
+  // each file's card on the page: an invisible link that opens the file's copy (Acrobat, Bluebeam). A link draws nothing
+  // of its own, so a viewer that can't open files kept in a PDF (Edge, Chrome, Apple's) shows the card just as it is.
+  for (const { annots, k, a, spec } of marks) {
+    if (!spec) { annots.remove(k); continue; }
+    annots.set(k, ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: a.lookup(PDFName.of('Rect'), PDFArray), Border: [0, 0, 0], F: 4,
+      Contents: PDFHexString.fromText(`${spec.name}: a copy kept in this PDF`),
+      A: { S: 'JavaScript', JS: PDFHexString.fromText(`this.exportDataObject({ cName: ${JSON.stringify(spec.key)}, nLaunch: 2 });`) } })));
   }
   return { bytes: await doc.save(), kept: all.length, skipped: files.length - all.length };
 }

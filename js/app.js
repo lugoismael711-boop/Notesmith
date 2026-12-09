@@ -10,7 +10,7 @@ import * as S from './sync.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.37.0';
+export const VERSION = '1.37.1';
 
 // ---------- state ----------
 
@@ -5211,7 +5211,7 @@ function minutesFoot(n) {
 function fileCard(name, p, att, style = '') {
   const i = p ? att.files.push(p) - 1 : -1;
   const href = i < 0 || att.mail ? '' : att.embed ? `https://notesmith.attach/${i}` : fileURL(p);
-  const how = att.mail && p ? 'Attached to the email' : i < 0 ? 'Attached in Notesmith' : att.embed ? 'Saved in this PDF · click to open or save' : esc(F.folderOf(p));
+  const how = att.mail && p ? 'Attached to the email' : i < 0 ? 'Attached in Notesmith' : att.embed ? 'Saved in this PDF · opens in Acrobat or Bluebeam' : esc(F.folderOf(p));
   return `${href ? `<a class="card" href="${esc(href)}"` : '<div class="card"'} title="${esc(name)}"${style}><span class="bdg b-${F.kindOf(name)}">${esc(F.badge(name))}</span><span><span class="fn">${esc(name)}</span><span class="how">📎 ${how}</span></span>${href ? '</a>' : '</div>'}`;
 }
 /** The action items, for the minutes: in two groups (from earlier meetings, then new), status, notes, next action, files. */
