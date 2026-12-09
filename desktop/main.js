@@ -1,0 +1,216 @@
+// Notesmith, the program for Windows. The same app as the web version, in its own window, plus what only a
+// program can do: files on the page are links to where they are on the computer (opened in Word, Excel,
+// Bluebeam… and saved back in their own folder), and minutes go out by email with every file attached.
+const { app, BrowserWindow, protocol, net, ipcMain, shell, dialog, Menu } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const fsp = fs.promises;
+const os = require('os');
+const { pathToFileURL } = require('url');
+const { execFile } = require('child_process');
+
+// The app's own files: packed next to this one (web/), or, while working on it, the repository itself.
+const WEB = fs.existsSync(path.join(__dirname, 'web', 'index.html')) ? path.join(__dirname, 'web') : path.resolve(__dirname, '..');
+const ORIGIN = 'app://notesmith';
+const READ_MAX = 150 * 1024 * 1024;
+
+// One origin for good: the notes are stored under it.
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }]);
+
+if (process.env.NOTESMITH_DATA) app.setPath('userData', process.env.NOTESMITH_DATA);   // tests
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let win = null;
+
+// ---------- the window ----------
+
+const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
+function savedBounds() {
+  try { return JSON.parse(fs.readFileSync(boundsFile(), 'utf8')); } catch { return null; }
+}
+function createWindow() {
+  const b = savedBounds() || {};
+  win = new BrowserWindow({
+    width: b.width || 1400, height: b.height || 900, x: b.x, y: b.y, minWidth: 760, minHeight: 520,
+    title: 'Notesmith', backgroundColor: '#3a2a1e', icon: path.join(__dirname, 'build', 'icon.png'), show: false,
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, spellcheck: true },
+  });
+  if (b.max) win.maximize();
+  win.once('ready-to-show', () => win.show());
+  win.on('close', () => {
+    try { fs.writeFileSync(boundsFile(), JSON.stringify({ ...win.getNormalBounds(), max: win.isMaximized() })); } catch {}
+  });
+  // links to web pages open in the browser; the window itself only ever shows the app
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:|^mailto:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN)) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
+  // a download (a backup, an export) asks where to save it
+  win.webContents.session.on('will-download', (_e, item) => item.setSaveDialogOptions({ defaultPath: path.join(app.getPath('documents'), item.getFilename()) }));
+  win.loadURL(ORIGIN + '/index.html');
+}
+
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('window-all-closed', () => app.quit());
+
+app.whenReady().then(() => {
+  protocol.handle('app', (req) => {
+    const u = new URL(req.url);
+    const rel = decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname);
+    const file = path.normalize(path.join(WEB, rel));
+    if (u.host !== 'notesmith' || (file !== WEB && !file.startsWith(WEB + path.sep))) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
+  createWindow();
+  checkForUpdates();
+});
+
+// ---------- files on the page: links to where they are ----------
+
+const fileError = (e) => (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'missing' : 'busy');
+async function stat(p) {
+  try {
+    const s = await fsp.stat(p);
+    return s.isFile() ? { size: s.size, mtime: Math.round(s.mtimeMs) } : { error: 'missing' };
+  } catch (e) { return { error: fileError(e) }; }
+}
+ipcMain.handle('stat', (_e, p) => stat(String(p)));
+ipcMain.handle('read', async (_e, p) => {
+  const s = await stat(String(p));
+  if (s.error) throw new Error(s.error);
+  if (s.size > READ_MAX) throw new Error('too big');
+  return fsp.readFile(String(p));
+});
+// open it in its own program (Word, Excel, Bluebeam…): '' or what went wrong
+ipcMain.handle('open', async (_e, p) => {
+  const s = await stat(String(p));
+  if (s.error) return s.error === 'missing' ? 'missing' : 'It can’t be opened right now.';
+  return shell.openPath(String(p));
+});
+ipcMain.handle('reveal', (_e, p) => { shell.showItemInFolder(String(p)); });
+ipcMain.handle('pick', async (_e, multiple) => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile', ...(multiple ? ['multiSelections'] : [])] });
+  return r.canceled ? [] : r.filePaths;
+});
+// save something the app made (a backup, an export): where you pick
+ipcMain.handle('save', async (_e, { name, data }) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), safeName(name)) });
+  if (r.canceled || !r.filePath) return '';
+  await fsp.writeFile(r.filePath, Buffer.from(data));
+  return r.filePath;
+});
+
+// ---------- PDF and email ----------
+
+const safeName = (s) => String(s || 'Notesmith').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Notesmith';
+const outFolder = () => path.join(app.getPath('documents'), 'Notesmith', 'Minutes');
+
+/** A web page made into a PDF (Letter, with the page's own print styles). */
+async function makePDF(html) {
+  const tmp = path.join(os.tmpdir(), `notesmith-print-${process.pid}-${Date.now()}.html`);
+  await fsp.writeFile(tmp, html, 'utf8');
+  const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true } });
+  try {
+    await w.loadFile(tmp);
+    return await w.webContents.printToPDF({ pageSize: 'Letter', printBackground: true, margins: { top: 0.6, bottom: 0.6, left: 0.5, right: 0.6 } });
+  } finally {
+    w.destroy();
+    fsp.unlink(tmp).catch(() => {});
+  }
+}
+/** Write a file in the minutes folder; if one of that name is open (or there), the next free name: “… (2).pdf”. */
+async function writeOut(name, data) {
+  const dir = outFolder();
+  await fsp.mkdir(dir, { recursive: true });
+  const ext = path.extname(name), base = name.slice(0, name.length - ext.length);
+  for (let i = 1; i < 50; i++) {
+    const p = path.join(dir, i === 1 ? name : `${base} (${i})${ext}`);
+    try { await fsp.writeFile(p, data); return p; } catch (e) { if (e.code !== 'EBUSY' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e; }
+  }
+  throw new Error('The minutes folder can’t be written to.');
+}
+
+ipcMain.handle('pdf', async (_e, { html, name }) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), safeName(name) + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  if (r.canceled || !r.filePath) return '';
+  await fsp.writeFile(r.filePath, await makePDF(html));
+  return r.filePath;
+});
+
+// Outlook (the classic one, on Windows): a new email, with the attachments, shown for you to address and send.
+const OUTLOOK_PS1 = `param([string]$Spec)
+$ErrorActionPreference = 'Stop'
+$s = Get-Content -Raw -Encoding UTF8 -LiteralPath $Spec | ConvertFrom-Json
+$o = New-Object -ComObject Outlook.Application
+$m = $o.CreateItem(0)
+$m.Subject = $s.subject
+foreach ($a in $s.attachments) { [void]$m.Attachments.Add([string]$a) }
+$m.Display()
+$m.HTMLBody = $s.html + $m.HTMLBody
+`;
+function outlookEmail(spec) {
+  if (process.platform !== 'win32' || process.env.NOTESMITH_NO_OUTLOOK) return Promise.resolve(false);
+  return new Promise((res) => {
+    const id = `${process.pid}-${Date.now()}`;
+    const ps1 = path.join(os.tmpdir(), `notesmith-outlook-${id}.ps1`), json = path.join(os.tmpdir(), `notesmith-email-${id}.json`);
+    fs.writeFileSync(ps1, '﻿' + OUTLOOK_PS1, 'utf8');
+    fs.writeFileSync(json, JSON.stringify(spec), 'utf8');
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, json], { windowsHide: true, timeout: 90000 }, (err) => {
+      fs.unlink(ps1, () => {}); fs.unlink(json, () => {});
+      res(!err);
+    });
+  });
+}
+/** Any other email program: a draft email file (with X-Unsent, Outlook opens it as a new email to send). */
+async function emlEmail(spec) {
+  const b64 = (buf) => Buffer.from(buf).toString('base64').replace(/.{76}/g, '$&\r\n');
+  const word = (s) => `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`;
+  const B = 'notesmith-' + Date.now().toString(36);
+  const parts = ['X-Unsent: 1', `Subject: ${word(spec.subject)}`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${B}"`, '',
+    `--${B}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(spec.html)];
+  for (const a of spec.attachments) {
+    const n = word(path.basename(a));
+    parts.push(`--${B}`, `Content-Type: application/octet-stream; name="${n}"`, `Content-Disposition: attachment; filename="${n}"`,
+      'Content-Transfer-Encoding: base64', '', b64(await fsp.readFile(a)));
+  }
+  parts.push(`--${B}--`, '');
+  return writeOut(safeName(spec.subject) + '.eml', parts.join('\r\n'));
+}
+
+// The minutes (or agenda) as a PDF, and the files on its page as they are now, attached to a new email.
+ipcMain.handle('email', async (_e, { subject, html, body, name, files }) => {
+  const pdf = await writeOut(safeName(name) + '.pdf', await makePDF(html));
+  const attachments = [pdf], missing = [];
+  for (const f of [...new Set((files || []).map(String))]) ((await stat(f)).error ? missing : attachments).push(f);
+  let size = 0;
+  for (const a of attachments) size += (await stat(a)).size || 0;
+  const spec = { subject, html: body, attachments };
+  if (await outlookEmail(spec)) return { how: 'outlook', pdf, missing, size };
+  try {
+    const eml = await emlEmail(spec);
+    if (!process.env.NOTESMITH_NO_OPEN && !(await shell.openPath(eml))) return { how: 'eml', pdf, eml, missing, size };
+  } catch {}
+  shell.showItemInFolder(pdf);
+  return { how: 'folder', pdf, missing, size };
+});
+
+// ---------- updates ----------
+// A new version downloads by itself; the app says so (“A new version of Notesmith is ready · Update”).
+
+let updater = null;
+function checkForUpdates() {
+  if (!app.isPackaged) return;
+  try { updater = require('electron-updater').autoUpdater; } catch { return; }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.on('update-downloaded', (info) => { if (win) win.webContents.send('update-ready', info && info.version); });
+  updater.on('error', () => {});
+  const look = () => updater.checkForUpdates().catch(() => {});
+  look();
+  setInterval(look, 4 * 60 * 60 * 1000);
+}
+ipcMain.handle('install-update', () => { if (updater) setImmediate(() => updater.quitAndInstall(false, true)); });
+ipcMain.handle('info', () => ({ version: app.getVersion(), platform: process.platform, minutesFolder: outFolder() }));

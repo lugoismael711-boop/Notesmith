@@ -1,0 +1,18 @@
+// What the app can ask of the program (and nothing else): files by where they are, PDFs, email, updates.
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('notesmithDesktop', {
+  /** Where a dropped file is on the computer ('' if it has no place, like a picture dragged from a web page). */
+  pathOf: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
+  stat: (p) => ipcRenderer.invoke('stat', p),
+  read: (p) => ipcRenderer.invoke('read', p),
+  open: (p) => ipcRenderer.invoke('open', p),
+  reveal: (p) => ipcRenderer.invoke('reveal', p),
+  pick: (multiple) => ipcRenderer.invoke('pick', !!multiple),
+  save: (name, data) => ipcRenderer.invoke('save', { name, data }),
+  pdf: (html, name) => ipcRenderer.invoke('pdf', { html, name }),
+  email: (o) => ipcRenderer.invoke('email', o),
+  info: () => ipcRenderer.invoke('info'),
+  onUpdate: (cb) => ipcRenderer.on('update-ready', (_e, v) => cb(v)),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+});

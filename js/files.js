@@ -6,9 +6,12 @@
 
 import { media } from './db.js';
 
-export const CAN_LINK = typeof FileSystemFileHandle === 'function' && typeof DataTransferItem === 'function' &&
+/** The Windows program: files are kept by where they are on the computer (their path), never copied. */
+const D = window.notesmithDesktop || null;
+export const IN_PROGRAM = !!D;
+export const CAN_LINK = IN_PROGRAM || typeof FileSystemFileHandle === 'function' && typeof DataTransferItem === 'function' &&
   'getAsFileSystemHandle' in DataTransferItem.prototype;
-const CAN_PICK_LINK = typeof window.showOpenFilePicker === 'function';
+const CAN_PICK_LINK = !IN_PROGRAM && typeof window.showOpenFilePicker === 'function';
 /** A linked file's last version is kept too (shown until access is allowed, and carried in backups), up to this size. */
 export const CACHE_MAX = 25 * 1024 * 1024;
 const MEM_MAX = 150 * 1024 * 1024;        // read into memory to show it (larger: shown straight from the file)
@@ -41,6 +44,20 @@ export function kindOf(name) {
   for (const [k, list] of Object.entries(KINDS)) if (list.includes(e)) return k;
   return 'other';
 }
+/** A file's name, from where it is: C:\\Jobs\\Building B\\RFI log.xlsx → RFI log.xlsx */
+export const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || 'File';
+/** The folder it's in. */
+export const folderOf = (p) => { const s = String(p || ''), i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i > 0 ? s.slice(0, i) : ''; };
+/** The program each kind opens in, for “Open in Word”. */
+export function appFor(name) {
+  const e = extOf(name);
+  if (/^(docx?|docm|rtf|dotx?)$/.test(e)) return 'Word';
+  if (/^(xlsx?|xlsm|xlsb|csv)$/.test(e)) return 'Excel';
+  if (/^(pptx?|pptm)$/.test(e)) return 'PowerPoint';
+  if (e === 'pdf') return 'your PDF program';
+  if (e === 'msg' || e === 'eml') return 'Outlook';
+  return 'its program';
+}
 const mimeOf = (name) => MIME[extOf(name)] || 'application/octet-stream';
 /** A short label for the kind of file: PDF, XLS, DOC… */
 export function badge(name) {
@@ -65,7 +82,15 @@ async function inMemory(file, max = CACHE_MAX) {
 }
 
 /** A new file record, from a handle (linked) or from a file (a copy). Stored with the photos. */
-export async function newRecord({ handle = null, file = null }) {
+export async function newRecord({ handle = null, file = null, path = '' }) {
+  if (path) {
+    const st = await D.stat(path);
+    if (st.error) throw new Error(st.error === 'missing' ? 'it isn’t there any more' : 'it can’t be opened right now');
+    const name = baseName(path);
+    const rec = { id: newId(), kind: 'file', name, type: mimeOf(name), size: st.size, modified: st.mtime, added: new Date().toISOString(), path };
+    await media.put(rec);
+    return rec;
+  }
   if (handle) file = await handle.getFile();
   const rec = { id: newId(), kind: 'file', name: file.name || 'File', type: file.type || mimeOf(file.name), size: file.size,
     modified: file.lastModified || Date.now(), added: new Date().toISOString() };
@@ -79,6 +104,7 @@ export async function newRecord({ handle = null, file = null }) {
 
 /** May Notesmith read a linked file now ('granted'), or must it ask first ('prompt'; 'denied': you said no)? */
 export async function access(rec) {
+  if (rec && rec.path) return 'granted';
   if (!rec || !rec.handle) return 'none';
   try { return await rec.handle.queryPermission({ mode: 'read' }); } catch { return 'granted'; }
 }
@@ -91,8 +117,22 @@ export async function askAccess(rec) {
  * The latest version of a file: { file, live: true } read from the file itself, or the last version kept,
  * { file (or null), live: false, why: 'copy' | 'ask' | 'denied' | 'missing' | 'busy' }.
  */
+const read = new Map();         // the program: the last version read of each file, { key, file } (read again only once it's saved)
 export async function latest(rec) {
   if (!rec) return { file: null, live: false, why: 'missing' };
+  if (rec.path) {
+    if (!D) return { file: null, live: false, why: 'program' };      // a file linked in the program, seen in a browser
+    const st = await D.stat(rec.path);
+    if (st.error) return { file: null, live: false, why: st.error };
+    const key = `${st.size}|${st.mtime}`, had = read.get(rec.id);
+    if (had && had.key === key) return { file: had.file, live: true };
+    try {
+      const data = await D.read(rec.path);
+      const file = new File([data], rec.name, { type: rec.type || mimeOf(rec.name), lastModified: st.mtime });
+      read.set(rec.id, { key, file });
+      return { file, live: true };
+    } catch (e) { return { file: null, live: false, why: /missing/.test(e && e.message) ? 'missing' : 'busy' }; }
+  }
   if (rec.handle) {
     const p = await access(rec);
     if (p === 'granted') {
@@ -108,12 +148,22 @@ export async function latest(rec) {
 export async function remember(rec, file) {
   rec.size = file.size;
   rec.modified = file.lastModified;
-  if (rec.handle) rec.blob = file.size <= CACHE_MAX ? await inMemory(file) : null;
+  if (rec.path) delete rec.blob;
+  else if (rec.handle) rec.blob = file.size <= CACHE_MAX ? await inMemory(file) : null;
   await media.put(rec);
 }
 
 /** Point a file record at another file (linked or a copy); its id stays, so the note keeps it in place. */
-export async function relink(rec, { handle = null, file = null }) {
+export async function relink(rec, { handle = null, file = null, path = '' }) {
+  if (path) {
+    const st = await D.stat(path);
+    if (st.error) throw new Error(st.error === 'missing' ? 'it isn’t there any more' : 'it can’t be opened right now');
+    Object.assign(rec, { kind: 'file', path, name: baseName(path), type: mimeOf(baseName(path)), size: st.size, modified: st.mtime });
+    delete rec.handle; delete rec.blob; delete rec.linked;
+    read.delete(rec.id);
+    await media.put(rec);
+    return rec;
+  }
   if (handle) file = await handle.getFile();
   rec.name = file.name || rec.name;
   rec.type = file.type || mimeOf(rec.name);
@@ -136,15 +186,17 @@ export function droppedItems(dt) {
     const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
     if (entry && entry.isDirectory) { out.push({ folder: true }); continue; }
     const file = it.getAsFile();
+    if (IN_PROGRAM) { const path = file ? D.pathOf(file) : ''; if (path || file) out.push(path ? { file, path } : { file }); continue; }
     const handle = CAN_LINK ? it.getAsFileSystemHandle().catch(() => null) : null;
     if (file || handle) out.push({ file, handle });
   }
-  if (!out.length && dt && dt.files) for (const file of dt.files) out.push({ file, handle: null });
+  if (!out.length && dt && dt.files) for (const file of dt.files) { const path = IN_PROGRAM ? D.pathOf(file) : ''; out.push(path ? { file, path } : { file, handle: null }); }
   return out;
 }
 
 /** Pick files: linked where the browser can (Edge, Chrome), copies otherwise. Resolves to [{ handle } | { file }]. */
 export async function pickFiles(multiple = true) {
+  if (IN_PROGRAM) return (await D.pick(multiple)).map((path) => ({ path }));
   if (CAN_PICK_LINK) {
     try { return (await window.showOpenFilePicker({ multiple })).map((handle) => ({ handle })); }
     catch (e) { if (e && e.name === 'AbortError') return []; }   // otherwise: a copy, picked the usual way

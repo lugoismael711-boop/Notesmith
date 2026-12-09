@@ -105,7 +105,23 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 
 GitHub Pages is free for public repositories.
 
-## Put it on your computer (Windows or Mac)
+## The Windows program (recommended on a computer)
+
+Download **Notesmith-Setup** from the [latest release](https://github.com/lugoismael711-boop/Notesmith/releases/latest) and run it. It installs for you alone (no administrator rights), with Start menu and desktop shortcuts. The installer isn't code-signed yet, so Windows may say *Windows protected your PC*: choose **More info › Run anyway**.
+
+What the program adds:
+
+- **Files are links, not copies.** Drop a file on the page (or 📎 **File**) and Notesmith keeps where it is on the computer, shown under its name. Nothing is copied into Notesmith.
+- **Click a file's name to open it** in its own program (Word, Excel, Bluebeam…). Change it and save it where it is: the page shows the new version within seconds. ⋯ on a file: *Show in its folder*, *Copy where it is*. If a file is moved or renamed, the page says so, with **Find it…**.
+- **Email the minutes (or the agenda), with their files:** the note's ⋯ menu › *Email the minutes, with their files…*. The minutes are made into a PDF (kept in *Documents › Notesmith › Minutes*), and a new Outlook email opens with the PDF and every linked file attached as it is now, a short note with the action items, and your signature. Add who it's to and send. Without classic Outlook, a draft email file opens in your email program instead.
+- **Save as a PDF…** for any note.
+- **Updates by itself:** a new version downloads in the background and Notesmith says *A new version of Notesmith is ready · Update* (closing the program installs it too).
+
+The program keeps its own notes, apart from the browser's: in the browser, ⋯ › *Back up all notes*, then in the program ⋯ › *Restore from a backup*.
+
+The program is in `desktop/` (Electron). Each version that reaches `main` is built on GitHub (`.github/workflows/windows-program.yml`) and published as a release, which installed programs pick up. To build it yourself on Windows: `cd desktop && npm install && npm run dist`.
+
+## Put it on your computer from the browser (Windows or Mac)
 
 1. Open the same address in **Microsoft Edge** or **Google Chrome**.
 2. **Install it:** the install button at the right end of the address bar, or the list's ⋯ menu › **Install Notesmith on this computer** (in Edge: ⋯ › Apps › Install this site as an app; in Chrome: ⋯ › Cast, save and share › Install page as app). No administrator rights are needed.
@@ -132,6 +148,7 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
 | `js/ui.js` | Dialogs, menus, the Undo note |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline use and the Home Screen icon |
+| `desktop/` | The Windows program: its window, files by where they are, opening them in their own program, PDFs, email through Outlook, updates |
 
 ## How notes are stored
 
@@ -141,7 +158,7 @@ Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, 
 
 - **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
 - **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
-- **Files** live in the same store: `{ kind: 'file', name, type, size, modified, handle, blob }`. `handle` is the browser's link to the file on the computer (Edge and Chrome); `blob` is the last version read, kept when it's 25 MB or less (for a copy, it's the file itself). A file block is `{ type: 'file', media, name, view }`.
+- **Files** live in the same store: `{ kind: 'file', name, type, size, modified, handle, blob }`. `handle` is the browser's link to the file on the computer (Edge and Chrome); `blob` is the last version read, kept when it's 25 MB or less (for a copy, it's the file itself). In the Windows program a file is `{ kind: 'file', name, type, size, modified, path }`: where it is on the computer, and nothing else. A file block is `{ type: 'file', media, name, view }`.
 
 ## Tests
 
@@ -150,6 +167,13 @@ The tests use Playwright with Chromium emulating an iPad, an iPhone and a comput
 ```sh
 python3 -m http.server 8765 &
 node tests/app.test.js
+```
+
+The Windows program has its own tests, run in the real program (Electron) with real files in a folder:
+
+```sh
+(cd desktop && npm install)
+xvfb-run node tests/program.test.js     # on Windows or a Mac: node tests/program.test.js
 ```
 
 Scribble can't be automated, so try it by hand on a real iPad before each release.

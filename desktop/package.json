@@ -1,0 +1,39 @@
+{
+  "name": "notesmith-desktop",
+  "productName": "Notesmith",
+  "version": "1.20.0",
+  "description": "Notesmith for Windows: meeting agendas and minutes with linked files, and one-click email",
+  "author": "Notesmith",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "prepare-web": "node prepare.js",
+    "start": "electron .",
+    "dist": "node prepare.js && electron-builder --win --publish never",
+    "release": "node prepare.js && electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "io.github.lugoismael711-boop.notesmith",
+    "productName": "Notesmith",
+    "artifactName": "Notesmith-Setup-${version}.${ext}",
+    "files": ["main.js", "preload.js", "build/icon.png", "web/**/*"],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.png" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Notesmith",
+      "runAfterFinish": true
+    },
+    "publish": [{ "provider": "github", "owner": "lugoismael711-boop", "repo": "Notesmith", "releaseType": "release" }]
+  }
+}
