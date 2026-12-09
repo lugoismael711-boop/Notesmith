@@ -257,7 +257,7 @@ html.aged #to-minutes { color: #f6ead0; }
 #kept-bar.is-copy { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; border-radius: 8px; background: #fff4cf; box-shadow: inset 0 0 0 1px #ead68c; color: #4a3a06; }
 #kept-bar.is-copy button { background: var(--accent); color: var(--accent-ink, #fff); }
 body.frozen #bottombar, body.frozen #to-minutes, body.frozen .ai-add, body.frozen #ai-fold .aif-add, body.frozen #ai-fold .aif-side, body.frozen .ai-del,
-body.frozen .ai-pick, body.frozen .ai-tpick, body.frozen .ai-bring, body.frozen .ai-spin, body.frozen .ai-spin-row { display: none; }
+body.frozen .ai-pick, body.frozen .ai-npick, body.frozen .ai-ntpick, body.frozen .ai-tpick, body.frozen .ai-bring, body.frozen .ai-spin, body.frozen .ai-spin-row { display: none; }
 body.frozen #blocks, body.frozen #note-meeting, body.frozen #note-info, body.frozen #note-folder, body.frozen .ai-row > :not(.ai-sub) { pointer-events: none; }
 body.frozen #blocks .fl-name, body.frozen #blocks .fl-big, body.frozen #blocks .fl-toggle, body.frozen #blocks .fl-path, body.frozen #blocks .fl-view, body.frozen #blocks .ph-open { pointer-events: auto; }
 .ni-kept { margin-left: 6px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.07); font: 600 10px/1.5 var(--font); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
@@ -862,6 +862,7 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
 .ai-fl { padding-top: 7px; font: 700 10.5px/1.2 var(--font); letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
 .ai-notes > .ai-fl { padding: 0 0 3px; }
 .ai-form .ai-note, .ai-next { width: 100%; }
+.ai-form .ai-note { tab-size: 4; white-space: pre-wrap; }
 .ai-next { display: block; min-height: 30px; margin: 0; padding: 4px 8px; border: 0; outline: 0; border-radius: 6px; resize: none; overflow: hidden;
   background: rgba(255, 255, 255, 0.55); box-shadow: inset 0 0 0 1px var(--rule); color: var(--note-ink); font-family: var(--note-font); font-size: max(15px, calc(var(--fs) * 0.8)); line-height: 1.35; }
 .ai-next::placeholder { color: var(--note-ink); opacity: 0.4; font-style: italic; }
@@ -877,6 +878,11 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
   background: rgba(255, 255, 255, 0.55); box-shadow: inset 0 0 0 1px var(--rule); color: var(--note-ink); font: 13px/1.3 var(--font); }
 .ai-ndue:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .ai-ntpick { flex: none; width: 22px; height: 26px; border-radius: 6px; color: var(--muted); }
+.ai-nowner-in { width: 170px; min-height: 26px; margin: 0; padding: 3px 6px; border: 0; outline: 0; border-radius: 6px;
+  background: rgba(255, 255, 255, 0.55); box-shadow: inset 0 0 0 1px var(--rule); color: var(--note-ink); font: 13px/1.3 var(--font); }
+.ai-nowner-in::placeholder { color: var(--note-ink); opacity: 0.45; }
+.ai-nowner-in:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.ai-npick { flex: none; width: 22px; height: 26px; border-radius: 6px; color: var(--muted); }
 .ai-ndpick { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .ai-spun span { display: block; color: var(--muted); font-size: 12px; }
 .ai-spun { padding: 6px 0 2px; font: 13px/1.4 var(--font); color: var(--note-ink); }
@@ -895,7 +901,7 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
 .ai-notes { margin: 2px 0 6px 6px; padding: 8px 12px 10px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: rgba(255, 255, 255, 0.45); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
 .ai-now { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 6px; }
 .ai-hist { list-style: none; margin: 0 0 6px; padding: 0; color: var(--note-ink); font-size: 13px; line-height: 1.35; }
-.ai-hist li { margin: 0 0 2px; }
+.ai-hist li { margin: 0 0 2px; white-space: pre-wrap; }
 .ai-hist b { margin-right: 6px; color: var(--muted); font: 600 11px/1.35 var(--font); }
 .ai-status { flex: none; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--rule); background: rgba(255, 255, 255, 0.5); color: var(--note-ink); font: 600 14px/1 var(--font); }
 .ai-row.hold .ai-status { color: #b45309; }
