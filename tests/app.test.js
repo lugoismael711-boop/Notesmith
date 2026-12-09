@@ -1874,6 +1874,50 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(!(await page.isVisible('#add-file')), 'iPad: no File button (files can still be dropped, or added from ⋯)');
   }
 
+  console.log('Focus music: YouTube in the corner');
+  {
+    const fp = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    fp.on('pageerror', (e) => errs.push(e.message));
+    // a stand-in for YouTube's player: it says it's playing, and what
+    await fp.route('https://www.youtube-nocookie.com/**', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<body>video<script>
+      addEventListener('message', (e) => { const d = JSON.parse(e.data);
+        if (d.event === 'listening') parent.postMessage(JSON.stringify({ event: 'infoDelivery', info: { playerState: 1, videoData: { title: 'Deep Focus Music' } } }), '*');
+        if (d.event === 'command') parent.postMessage(JSON.stringify({ event: 'infoDelivery', info: { playerState: d.func === 'pauseVideo' ? 2 : 1 } }), '*'); });</script></body>` }));
+    await fp.goto(URL_);
+    await fp.waitForSelector('#new-note');
+    await fp.click('#app-menu');
+    await fp.click('.menu [data-v="focus"]');
+    await fp.waitForFunction(() => document.querySelector('.fx-title') && document.querySelector('.fx-title').textContent === 'Deep Focus Music', null, { timeout: 5000 }).catch(() => {});
+    const src = await fp.getAttribute('#focus iframe', 'src');
+    ok(src.startsWith('https://www.youtube-nocookie.com/embed/rFZHOHl-L8A?') && src.includes('loop=1'), '⋯ › 🎧 Focus music: the focus video plays in the corner, on a loop');
+    ok((await fp.textContent('.fx-title')) === 'Deep Focus Music' && await fp.evaluate(() => document.querySelector('#focus').classList.contains('playing')), 'with its title, playing');
+    await fp.click('.fx-play');
+    await fp.waitForFunction(() => !document.querySelector('#focus').classList.contains('playing'));
+    ok((await fp.textContent('.fx-play')) === '▶', '⏸ pauses it');
+    await fp.click('.fx-play');
+    await fp.click('.fx-size');
+    await fp.waitForFunction(() => document.querySelector('.fx-frame').offsetHeight === 0, null, { timeout: 3000 }).catch(() => {});
+    ok(await fp.evaluate(() => document.querySelector('.fx-frame').offsetHeight === 0 && document.querySelector('#focus iframe').src.includes('rFZHOHl-L8A')), '▾ folds it down to its bar: the sound goes on');
+    await fp.click('#new-note');
+    await fp.click('.menu [data-v="t:note"]').catch(() => {});
+    if (await fp.isVisible('.info-dlg')) { await fp.fill('#info-title', 'Site walk'); await fp.click('.dlg button[value="ok"]'); await fp.waitForSelector('.info-dlg', { state: 'detached' }); }
+    ok(await fp.isVisible('#focus') && (await fp.getAttribute('#focus iframe', 'src')) === src, 'it keeps playing from note to note');
+    await fp.click('#focus-btn');
+    await fp.click('.menu [data-v="add"]');
+    await fp.fill('.dlg input[name="yt"]', 'https://youtu.be/jfKfPfyJRdk?si=x');
+    await fp.click('.dlg button[value="ok"]');
+    await fp.waitForFunction(() => document.querySelector('#focus iframe').src.includes('/embed/jfKfPfyJRdk'));
+    await fp.click('#focus-btn');
+    const kept = await fp.$$eval('.menu button', (x) => x.map((e) => e.textContent));
+    ok(kept.some((t) => t.includes('Deep Focus Music')) && kept.length >= 3, '🎧 › another YouTube link: played, and the first one kept to go back to');
+    await fp.click('.menu-scrim');
+    await fp.click('.fx-close');
+    ok(await fp.isHidden('#focus') && (await fp.getAttribute('#focus iframe', 'src')) === 'about:blank', '✕ stops it');
+    const P = await fp.evaluate(async () => { const m = await import('./js/focus.js'); return [m.parseYouTube('https://www.youtube.com/watch?v=rFZHOHl-L8A&t=30'), m.parseYouTube('youtube.com/playlist?list=PL123abc'), m.parseYouTube('https://example.com/watch?v=rFZHOHl-L8A'), m.parseYouTube('https://www.youtube.com/live/jfKfPfyJRdk?feature=share')]; });
+    ok(P[0].id === 'rFZHOHl-L8A' && P[1].list === 'PL123abc' && P[2] === null && P[3].id === 'jfKfPfyJRdk', 'links: watch, playlists, live; other sites aren’t taken');
+    await fp.close();
+  }
+
   ok(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await browser.close();
   console.log(failed ? `\n${failed} failed` : '\nAll passed');
