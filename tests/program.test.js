@@ -186,8 +186,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const an = pg.node.lookup(PDFName.of('Annots'), PDFArray);
       for (let k = 0; an && k < an.size(); k++) {
         const a = an.lookup(k, PDFDict), st = a.lookup(PDFName.of('Subtype')).toString();
-        if (st === '/Link') { const u = a.lookup(PDFName.of('A'), PDFDict).lookup(PDFName.of('URI')); uris.push(decodeURIComponent((u.decodeText ? u.decodeText() : String(u)).replace(/^file:\/\//, ''))); }
-        if (st === '/FileAttachment') clips.push(a.lookup(PDFName.of('FS'), PDFDict).lookup(PDFName.of('UF')).decodeText());
+        const act = st === '/Link' && a.lookup(PDFName.of('A'), PDFDict), js = act && act.lookup(PDFName.of('JS'));
+        if (js) { const m = /cName: "([^"]+)"/.exec(js.decodeText ? js.decodeText() : String(js)); if (m) clips.push(m[1]); }
+        else if (st === '/Link') { const u = act.lookup(PDFName.of('URI')); uris.push(decodeURIComponent((u.decodeText ? u.decodeText() : String(u)).replace(/^file:\/\//, ''))); }
+        if (st === '/FileAttachment') clips.push('(drawn by the viewer) ' + a.lookup(PDFName.of('FS'), PDFDict).lookup(PDFName.of('UF')).decodeText());
       }
     }
     const names = doc.catalog.lookup(PDFName.of('Names'), PDFDict).lookup(PDFName.of('EmbeddedFiles'), PDFDict).lookup(PDFName.of('Names'), PDFArray);
@@ -196,7 +198,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const sz = doc.getPages()[0].getSize();
     ok(sz.width === 792 && sz.height === 612, `the minutes are landscape Letter (${sz.width} × ${sz.height})`);
     ok(fs.readFileSync(path.join(docs, 'saved.pdf')).length > 0 && !uris.some((u) => u.startsWith('C:') || /RFIs/.test(u)), 'no links to files on this computer (they’d go nowhere for whoever gets it)');
-    ok(clips.length === 4 && clips.includes('RFI log.xlsx') && clips.includes('Door hardware transmittal.pdf') && names.size() === 8, 'and a copy of each file kept in the PDF, the action item’s too (📎 opens it; the attachments list has them) — ' + clips.join(' | '));
+    ok(clips.length === 4 && clips.includes('RFI log.xlsx') && clips.includes('Door hardware transmittal.pdf') && names.size() === 8, 'a copy of each file kept in the PDF, the action item’s too: its card opens it (Acrobat, Bluebeam), nothing drawn over it, and the attachments list has them — ' + clips.join(' | '));
     ok(!uris.some((u) => /notesmith\.attach/.test(u)), 'no placeholder links left');
   }
   console.log('The journal: links to files and folders, and sync');
