@@ -50,6 +50,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
       - **Responsible party:** tap the field and the meeting's attendees (and the project's people) come up. Tap one or more, or write names with commas (*Paul, Dana Ruiz*).
       - **Created:** the day the item was added (change it by writing a date, like 12/3).
       - **Target:** a date (*12/3/26*, written or picked with ▾ › *Pick a date*) or words: ▾ offers **TBD**, **ASAP**, **Ongoing** and **Prior to 12/16 meeting** (the next meeting's date), or write your own (*Prior to 12/8 call*, *12/7 or 12/8*). Past target dates show in red.
+      - **Notes under each item:** tap **▸ Notes** below an item to drop down its notes: its status (**Open**, **On hold**, **Closed**), what's new at this meeting, and, for items carried over, what was said at each earlier meeting (*#13 · 11/25 On hold: waiting on the architect*). Folded, it shows the status and the latest note.
       - Enter starts the next one, and × deletes one (with Undo). Long items wrap.
       - **A bar that drops down:** the action items sit under a bar (*Action items · 3 open · 2 from earlier meetings*). Tap it to show or fold the table; it stays as you left it. **＋ Add** adds one.
       - **Under your heading:** when the agenda has a heading like *Last week's action items*, *Action items*, *Open items* or *Old business*, the bar goes under it. Or tap any heading › *Put the action items here* (or *Move the action items to the top*). The export, PDF and copy put them there too.
