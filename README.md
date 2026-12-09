@@ -46,8 +46,14 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Meeting minutes** have meeting details in Document info: **attendees** (name and company or role), purpose, location and next meeting, all optional.
     - **Each project keeps its people.** Saving meeting minutes saves the attendees to the project. The next minutes for that project offer them right away (tap one, or **Add everyone on the project**), and × takes someone off the project. People from other projects are suggested as you write a name, and **Same people as last meeting** copies the attendee list of the project's previous minutes. The action item owner picker lists the project's people too.
     - The details show in a box at the top of the page (tap it to edit). The card shows how many attended, search finds meetings by attendee, and copy and export include the details.
-    - An **Action items** table under the details: number, done ✓, action item, **owner** (write it, or pick an attendee with ▾) and **due date**.
-      - Enter starts the next one, and × deletes one (with Undo). Overdue dates show in red.
+    - **Action items**: number, closed ✓, action item, **responsible party**, **created** and **target**.
+      - **Responsible party:** tap the field and the meeting's attendees (and the project's people) come up. Tap one or more, or write names with commas (*Paul, Dana Ruiz*).
+      - **Created:** the day the item was added (change it by writing a date, like 12/3).
+      - **Target:** a date (*12/3/26*, written or picked with ▾ › *Pick a date*) or words: ▾ offers **TBD**, **ASAP**, **Ongoing** and **Prior to 12/16 meeting** (the next meeting's date), or write your own (*Prior to 12/8 call*, *12/7 or 12/8*). Past target dates show in red.
+      - Enter starts the next one, and × deletes one (with Undo). Long items wrap.
+      - **A bar that drops down:** the action items sit under a bar (*Action items · 3 open · 2 from earlier meetings*). Tap it to show or fold the table; it stays as you left it. **＋ Add** adds one.
+      - **Under your heading:** when the agenda has a heading like *Last week's action items*, *Action items*, *Open items* or *Old business*, the bar goes under it. Or tap any heading › *Put the action items here* (or *Move the action items to the top*). The export, PDF and copy put them there too.
+      - **⇥ Side pane:** the action items open in a pane beside the page (from the bottom on a phone), to add to as the meeting goes, with **＋ Next meeting in this series** at the bottom to start the next meeting and carry them over. *Done* puts them back on the page.
       - The card shows how many are still open. Search, copy and the export include them.
   - **Meeting agendas** start with numbered items: **Safety, Schedule, RFIs, Submittals, Change orders, Open items** and **New business** (rename, add, move or remove them like any section, and ⋯ › *Start new “Meeting agenda” with these sections* makes your own list the usual one).
     - An agenda has the meeting's details too, with its **date and time**. Pick a project and the date is filled in from the next meeting its last minutes set.
@@ -94,7 +100,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 - **An aged notebook** (the default): a worn leather cover with stitching, yellowed pages with grain, foxing, an old coffee ring and darkened edges, faded rules and ink, and sepia accents. It ages any paper and ink a note uses. Switch to **Classic** in the list's ⋯ menu (Notebook style).
 - **A classic notebook.** Each note is a lined page with a red margin line (and punched holes on iPad). Photos are taped in, and the list of notes is the notebook's cover.
 - **Fonts and colors.** Tap **Aa Style** in a note to choose:
-  - **Font:** Noteworthy, Bradley Hand, Snell Roundhand, Marker Felt, Chalkboard, American Typewriter, Georgia, Baskerville or Helvetica. All are built into iPhone and iPad, so nothing downloads.
+  - **Font:** Noteworthy, Bradley Hand, Snell Roundhand, Marker Felt, Chalkboard, American Typewriter, Georgia, Times New Roman, Baskerville or Helvetica. All are built into iPhone and iPad, so nothing downloads.
   - **Font size:** 12 to 48 pt (A− / A+ or pick one).
   - **Ink color:** navy, blue, black, red, green, purple, brown, sepia or iron gall.
   - **Paper:** classic cream, white, legal pad yellow, engineer green, pale blue or aged parchment.
@@ -213,7 +219,7 @@ A note is a list of blocks: `text`, `ink`, `photo` and `file`. Text blocks sit b
 
 Each note can have a `folder`: `'Projects/NHSQ'` (`/` between a folder and the one it's inside; none for the top). The folders made are kept too, empty ones included, and go in backups.
 
-Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ series, number, attendees: [{ name, company, at }], purpose, location, when, next, actions: [{ id, text, owner, due, status, done, seq, note, carried, from }], dropped }`. An action item keeps its `id` in every meeting of the series it's carried to; `at` is attendance (`present`, `absent`, `remote`) and `status` is `open`, `hold` or `closed`.
+Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ series, number, attendees: [{ name, company, at }], purpose, location, when, next, actions: [{ id, text, owner, created, due, status, done, seq, note, carried, from }], dropped, actionsAt }`. `owner` holds the responsible parties (“Paul, Dana Ruiz”), `created` a day, and `due` the target: a day (`YYYY-MM-DD`) or words (“TBD”); `actionsAt` is the heading the action items sit under. An action item keeps its `id` in every meeting of the series it's carried to; `at` is attendance (`present`, `absent`, `remote`) and `status` is `open`, `hold` or `closed`.
 
 - **Journal days** are notes with `type: 'journal'`, `day: 'YYYY-MM-DD'` and `items: [{ id, text, indent }]`, a line each, the text as typed (Markdown). **Pages** are `type: 'page'` with a `title` and `items`. A line's `id` is what `((id))` refers to. A link to a file is Markdown: `[RFI 104.pdf](file:///C:/Jobs/RFI%20104.pdf)` (a folder's ends in `/`).
 - **Sync:** each day or page is a file in OneDrive's app folder (`day-2026-12-09.json`, `page-<id>.json`). The `sync` store keeps each file's version and what it held when last synced, for merging line by line.

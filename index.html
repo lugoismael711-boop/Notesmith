@@ -69,7 +69,10 @@
           </div>
           <button type="button" id="note-folder" hidden></button>
           <div id="note-meeting" role="button" tabindex="0" aria-label="Meeting details: tap to edit" hidden></div>
-          <section id="note-actions" aria-label="Action items" hidden></section>
+          <div id="ai-wrap" hidden>
+            <div id="ai-fold"></div>
+            <section id="note-actions" aria-label="Action items" hidden></section>
+          </div>
           <section id="note-clue" aria-label="Clue tracker" hidden></section>
           <section id="note-journal" aria-label="Journal" hidden></section>
           <div id="blocks"></div>
@@ -92,6 +95,18 @@
             <button type="button" class="cs-clear" hidden>Clear</button>
             <button type="button" class="cs-add-btn">＋ Add</button>
           </div>
+        </div>
+      </aside>
+      <!-- a meeting's action items, beside the page (or from the bottom on a phone) -->
+      <aside id="ai-side" aria-label="Action items" hidden>
+        <div class="cs-head">
+          <div class="cs-title"><b class="cs-name">Action items</b><span class="cs-sub ais-sub"></span></div>
+          <button type="button" class="cs-close ais-close">Done</button>
+        </div>
+        <div class="ais-body"></div>
+        <div class="ais-foot">
+          <button type="button" class="ais-next">＋ Next meeting in this series</button>
+          <p class="ais-carry"></p>
         </div>
       </aside>
       </div>
