@@ -14,6 +14,23 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - Markdown: `#` headings, `**bold**`, `*italic*`, `~~struck~~`, `` `code` ``, links, `[[Page]]` (opens, or makes, the note with that title) and `#tag` (searches for it).
   - **‹ ›** go to the day before or after (or **Alt+←/→**), and the date opens a calendar. A day you didn't write on isn't kept.
   - The days stay out of the list of documents, but search finds them.
+- **A knowledge base, like Logseq.** Pages link to each other, and each shows what links to it.
+  - **`[[`** starts a link to a page: pick one as you type, or Enter makes a new one. Click a link to open the page. A **`#tag`** is a page too.
+  - **A page** is written like a day: lines, tasks, Markdown. Under it, **Linked references** lists every line, on any day or page, that links to it (with the lines under each). Click one to go there. Rename a page (its title at the top) and every link to it changes too.
+  - **`((`** shows a line from another day or page, where you're writing: type a few of its words and pick it. Click it to go to the line. A line shown elsewhere has a count at its right: click it to see where.
+  - **🔍 or Ctrl+K searches everything:** pages, days line by line, and documents. ↑↓ and Enter open one.
+  - ＋ New › **Page** makes one too. Pages are in the list of documents, and can be filed in folders.
+- **Links to files and folders on the computer** (the Windows program), on any day or page:
+  - **Drag files or folders onto a line** (from File Explorer or Outlook's saved files) and it gets a link to each, by name. Or **paste a path**: in File Explorer, Shift+right-click › *Copy as path*, then Ctrl+V.
+  - **Click a link** and the file opens in its own program (Word, Excel, Bluebeam…), or the folder in File Explorer. **Shift+click** shows it in its folder. A file that was moved or deleted says so.
+  - The files stay where they are: the link is to the file itself, so it's always the latest version.
+  - On the iPad the links show (and sync), and tapping one copies its path: they open from the computer.
+- **Sync** (☁ on the day's page, or ⋯ › Sync): sign in with your **Microsoft account** (Outlook.com, Hotmail) and the journal and pages are the same on the computer and the iPad.
+  - They're kept in your OneDrive, in **Apps › Notesmith** (one file per day or page). Notesmith can't see anything else in your OneDrive, and there's no Notesmith server: each device talks to Microsoft.
+  - It syncs when Notesmith opens, a few seconds after you write, every minute while it's open, and when you come back to it. **☁ ✓** says it's synced; **☁ !** that it couldn't (it tries again) or wants you to sign in again.
+  - Written on both before they synced (offline, say)? Both are kept, line by line. A line changed on both keeps the newer, with the other under it.
+  - The iPad asks Microsoft again after a day or so away; when Notesmith opens that's a quick trip there and back. The Windows program stays signed in.
+  - Documents (agendas, minutes, site notes with photos) stay on each device: back those up.
 - **Folders** to file documents in, with folders inside folders.
   - **＋ Folder** makes one in the folder you're in (type `Projects / NHSQ` for a folder inside a folder). Folders show at the top of the list; tap one to open it, and **📁 All › Projects › NHSQ** above the list takes you back up.
   - File a document: **drag it onto a folder** (on a computer, or onto 📁 All to take it out), or tap **📁** under its date at the top of the page (or ⋯ › *Move to folder*). Undo puts it back.
@@ -146,6 +163,20 @@ The computer keeps its own notes, apart from the iPad's: use backup and restore 
 
 **A new icon** (or a fresh install) only shows on the Home Screen once Notesmith is added to it again, and taking the old icon off the Home Screen can delete the notes kept in it. So: ⋯ › *Back up all notes* to Files first, then remove the icon, open the address in Safari and **Add to Home Screen** again, open it, and ⋯ › *Restore from a backup*. Settings such as the notebook cover go back to their defaults.
 
+## Setting up sync (once)
+
+Notesmith signs in to Microsoft as an app you register yourself (free; there's no Notesmith company in between). It takes about 10 minutes:
+
+1. Go to **portal.azure.com** and sign in with your personal Microsoft account (Outlook.com / Hotmail). If it asks you to make a directory or a free account, do; registering an app costs nothing.
+2. Search for **App registrations** › **＋ New registration**:
+   - Name: `Notesmith`
+   - Supported account types: **Personal Microsoft accounts only**
+   - Redirect URI: **Single-page application (SPA)**, `https://lugoismael711-boop.github.io/Notesmith/`
+   - **Register**.
+3. **Authentication** › **＋ Add a platform** › **Mobile and desktop applications** › custom redirect URI `http://localhost` › **Configure** (this is for the Windows program).
+4. **API permissions** › **＋ Add a permission** › **Microsoft Graph** › **Delegated permissions**: tick `Files.ReadWrite.AppFolder`, `offline_access`, `openid`, `profile` › **Add permissions**.
+5. **Overview**: copy the **Application (client) ID**. Paste it in Notesmith (☁ Sync › *Notesmith’s app ID*) on each device, or have it built in (`BUILT_IN_CLIENT_ID` in `js/sync.js`) so no device asks.
+
 ## Updating
 
 When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new version downloads in the background and the app shows **A new version of Notesmith is ready · Update**. Tap Update, or just leave the app and it switches by itself. The version is shown at the bottom of the ⋯ menu.
@@ -158,7 +189,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/app.js` | Notes, blocks, text keys, the caret, undo, search, export and backup |
 | `js/lists.js` | Bullets, numbering and indenting |
 | `js/ink.js` | The handwriting pad, palm rejection, stroke smoothing, and drawing ink as SVG |
-| `js/journal.js` | The daily journal: lines, tasks, Markdown, open tasks from earlier days |
+| `js/journal.js` | The daily journal and pages: lines, tasks, Markdown, `[[links]]`, `((lines))`, linked references, links to files |
+| `js/sync.js` | Signing in to Microsoft and syncing the journal and pages through OneDrive |
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
 | `js/files.js` | Files on the page: linking or copying them, keeping up with changes, and the previews (PDF, Excel, Word, CSV, text, pictures, video, sound) |
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
@@ -174,7 +206,8 @@ Each note can have a `folder`: `'Projects/NHSQ'` (`/` between a folder and the o
 
 Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ attendees: [{ name, company }], purpose, location, when, next, actions: [{ id, text, owner, due, done }] }`.
 
-- **Journal days** are notes with `type: 'journal'`, `day: 'YYYY-MM-DD'` and `items: [{ id, text, indent }]`, a line each, the text as typed (Markdown).
+- **Journal days** are notes with `type: 'journal'`, `day: 'YYYY-MM-DD'` and `items: [{ id, text, indent }]`, a line each, the text as typed (Markdown). **Pages** are `type: 'page'` with a `title` and `items`. A line's `id` is what `((id))` refers to. A link to a file is Markdown: `[RFI 104.pdf](file:///C:/Jobs/RFI%20104.pdf)` (a folder's ends in `/`).
+- **Sync:** each day or page is a file in OneDrive's app folder (`day-2026-12-09.json`, `page-<id>.json`). The `sync` store keeps each file's version and what it held when last synced, for merging line by line.
 - **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
 - **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
 - **Files** live in the same store: `{ kind: 'file', name, type, size, modified, handle, blob }`. `handle` is the browser's link to the file on the computer (Edge and Chrome); `blob` is the last version read, kept when it's 25 MB or less (for a copy, it's the file itself). In the Windows program a file is `{ kind: 'file', name, type, size, modified, path }`: where it is on the computer, and nothing else. A file block is `{ type: 'file', media, name, view }`.
@@ -186,6 +219,7 @@ The tests use Playwright with Chromium emulating an iPad, an iPhone and a comput
 ```sh
 python3 -m http.server 8765 &
 node tests/app.test.js
+node tests/sync.test.js                 # a computer and an iPad syncing, through a stand-in for Microsoft (tests/msmock.js)
 ```
 
 The Windows program has its own tests, run in the real program (Electron) with real files in a folder:

@@ -7,13 +7,14 @@ let dbp = null;
 function open() {
   if (!dbp) {
     dbp = new Promise((res, rej) => {
-      const r = indexedDB.open(DB_NAME, 1);
+      const r = indexedDB.open(DB_NAME, 2);
       r.onupgradeneeded = () => {
         const db = r.result;
         if (!db.objectStoreNames.contains('notes')) db.createObjectStore('notes', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('media')) db.createObjectStore('media', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('sync')) db.createObjectStore('sync', { keyPath: 'key' });   // what was last synced, per file
       };
-      r.onsuccess = () => res(r.result);
+      r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };   // a newer version, in another window: let it upgrade
       r.onerror = () => rej(r.error);
     });
   }
@@ -35,6 +36,14 @@ export const notes = {
   all: () => tx('notes', 'readonly', (s) => s.getAll()),
   put: (note) => tx('notes', 'readwrite', (s) => s.put(note)),
   delete: (id) => tx('notes', 'readwrite', (s) => s.delete(id)),
+};
+
+/** Syncing: for each file in OneDrive, its version (eTag) and what it held when last synced. */
+export const syncStore = {
+  all: () => tx('sync', 'readonly', (s) => s.getAll()),
+  put: (rec) => tx('sync', 'readwrite', (s) => s.put(rec)),
+  delete: (key) => tx('sync', 'readwrite', (s) => s.delete(key)),
+  clear: () => tx('sync', 'readwrite', (s) => s.clear()),
 };
 
 export const media = {

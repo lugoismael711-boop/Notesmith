@@ -1,6 +1,7 @@
 // The Windows program (Electron): files kept by where they are, opened in their own program, kept up to date,
 // and minutes emailed with the files attached. Run: cd desktop && npm install; then xvfb-run node tests/program.test.js
 const { _electron: electron } = require('playwright');
+const msmock = require('./msmock');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -24,10 +25,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   fs.copyFileSync(path.join(FX, 'rfi.docx'), docx);
   fs.writeFileSync(csv, 'Activity,Start\nL4 embeds,12/10\n');
 
+  const ms = await msmock.start();
   const app = await electron.launch({
     executablePath: require(path.join(ROOT, 'desktop', 'node_modules', 'electron')),
     args: [path.join(ROOT, 'desktop'), '--no-sandbox'],
-    env: { ...process.env, NOTESMITH_DATA: path.join(tmp, 'data'), NOTESMITH_NO_OUTLOOK: '1' },
+    env: { ...process.env, NOTESMITH_DATA: path.join(tmp, 'data'), NOTESMITH_NO_OUTLOOK: '1', NOTESMITH_MS_MOCK: ms.url },
   });
   // stand-ins for what needs a person or another program: the pickers, opening a file, showing it in its folder
   await app.evaluate(({ app: a, dialog, shell }, d) => {
@@ -179,6 +181,70 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(clips.length === 3 && clips.includes('RFI log.xlsx') && names.size() === 6, 'and a copy of each file kept in the PDF (📎 opens it; the attachments list has them)');
     ok(!uris.some((u) => /notesmith\.attach/.test(u)), 'no placeholder links left');
   }
+  console.log('The journal: links to files and folders, and sync');
+  {
+    await page.click('#new-day');
+    await page.waitForSelector('.jn-today-pill');
+    await page.click('.jn-items .jn-item');
+    await page.waitForSelector('.jn-ta');
+    await page.keyboard.type('RFIs for the OAC: ');
+    await page.setInputFiles('#fx', [xlsx, docx]);
+    const at = await page.evaluate(() => { const b = document.querySelector('.jn-items .jn-item').getBoundingClientRect(); return { x: b.left + 100, y: b.top + b.height / 2 }; });
+    await page.evaluate(({ x, y }) => {
+      const dt = new DataTransfer();
+      for (const f of document.querySelector('#fx').files) dt.items.add(f);
+      const t = document.elementFromPoint(x, y);
+      for (const type of ['dragenter', 'dragover', 'drop']) t.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
+    }, at);
+    await page.keyboard.press('Escape');
+    const text = await page.evaluate(() => window.__notesmith.current.items[0].text);
+    ok(/^RFIs for the OAC: \[RFI log\.xlsx\]\(file:\/\/\/.+RFI%20log\.xlsx\) \[RFI 104 - Roof drain\.docx\]\(file:/.test(text), 'files dropped on the line being written: links to them, by name');
+    ok(await page.evaluate(() => [...document.querySelectorAll('.jn-file')].map((a) => a.textContent).join('|')) === '📊RFI log.xlsx|📄RFI 104 - Roof drain.docx', 'shown as links, with what kind of file');
+    await main(() => { global.__opened = []; global.__shown = []; });
+    await page.click('.jn-file >> nth=0');
+    await page.click('.jn-file >> nth=1', { modifiers: ['Shift'] });
+    let o = await main(() => [global.__opened, global.__shown]);
+    ok(o[0].join() === xlsx && o[1].join() === docx, 'click: opens in its own program (Excel); Shift+click: shows it in its folder');
+    // a folder
+    const folderURL = 'file://' + jobs.split('/').map(encodeURIComponent).join('/') + '/';
+    await page.click('.jn-items .jn-item .jn-md', { position: { x: 5, y: 5 } }).catch(() => {});
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(`Drawings: [Building B](${folderURL})`);
+    await page.keyboard.press('Escape');
+    await main(() => { global.__opened = []; });
+    ok((await page.textContent('.jn-items .jn-item:nth-child(2) .jn-file')).startsWith('📁'), 'a link to a folder: 📁');
+    await page.click('.jn-items .jn-item:nth-child(2) .jn-file');
+    o = await main(() => global.__opened);
+    ok(o.join() === jobs, 'click it: the folder opens (in File Explorer)');
+    const gone = path.join(jobs, 'Old lookahead.csv');
+    await page.click('.jn-items .jn-item:nth-child(2) .jn-md', { position: { x: 3, y: 3 } }).catch(() => {});
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(`Old: [lookahead](file://${gone.split('/').map(encodeURIComponent).join('/')})`);
+    await page.keyboard.press('Escape');
+    await page.click('.jn-items .jn-item:nth-child(3) .jn-file');
+    await page.waitForFunction(() => /isn’t there any more/.test(document.querySelector('#toast').textContent));
+    ok(true, 'a file that was moved or deleted: says so');
+
+    // sync: sign in (the computer's browser, back to the program)
+    await page.evaluate(() => localStorage.setItem('msClientId', '00000000-1111-2222-3333-444444444444'));
+    await page.click('.jn-sync');
+    await page.click('.dlg button[value="ok"]');
+    await page.waitForSelector('.jn-sync-idle', { timeout: 20000 });
+    const today = await page.evaluate(() => window.__notesmith.current.day);
+    const f = ms.drive.get(`day-${today}.json`);
+    ok(f && JSON.parse(f.text).items.length === 3 && ms.stats.tokens === 1, 'signed in through the computer’s browser: today’s page is in OneDrive, links and all');
+    ok(await page.evaluate(() => JSON.parse(localStorage.getItem('msAuth')).name === 'Ismael Test'), 'it knows who signed in');
+    // the iPad changed it
+    const d = JSON.parse(f.text);
+    d.items.push({ id: 'ipad1', text: 'From the iPad: crane at 7', indent: 0 });
+    d.updated = new Date(Date.now() + 1000).toISOString();
+    ms.drive.set(`day-${today}.json`, { text: JSON.stringify(d), etag: '"{iPad},1"' });
+    await page.evaluate(() => window.__notesmith.sync());
+    ok((await page.evaluate(() => window.__notesmith.current.items.map((i) => i.text))).includes('From the iPad: crane at 7') && await page.isVisible('.jn-item[data-id="ipad1"]'), 'the iPad’s change comes in, onto the page');
+    if (OUT) await page.screenshot({ path: OUT + '/program-journal.png' });
+  }
   await main((_e, p) => { global.__saveTo = p; }, path.join(docs, 'backup.json'));
   await page.click('#app-menu');
   await page.click('.menu [data-v="backup"]');
@@ -189,6 +255,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log(errs.length ? 'Page errors:\n' + errs.join('\n') : 'No page errors');
   ok(!errs.length, 'no errors');
   await app.close();
+  await ms.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(failed ? `${failed} failed` : 'All passed');
   process.exit(failed ? 1 : 0);
