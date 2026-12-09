@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.30.0';
+export const VERSION = '1.31.0';
 
 // ---------- state ----------
 
@@ -122,10 +122,12 @@ export const PAPERS = {
   aged:   { label: 'Aged parchment', bg: '#ecdcb4', rule: '#b39c6e', margin: '#b8775a' },
 };
 export const LINES = { ruled: 'Ruled', grid: 'Grid', dots: 'Dots', plain: 'Plain' };
-const BASE_STYLE = { font: 'hand', size: 20, color: '#1a237e', paper: 'cream', lines: 'ruled' };
+const BASE_STYLE = { font: 'hand', size: 20, color: '#1a237e', paper: 'cream', lines: 'ruled', spacing: 'compact' };
+/** How far apart the page's lines are, as a share of the font size. */
+export const SPACINGS = { compact: ['Compact', 1.4], normal: ['Normal', 1.55], roomy: ['Roomy', 1.7] };
 export const FONT_SIZES = [12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48];
 const OLD_SIZES = { s: 17, m: 20, l: 24 };          // notes from version 1.1
-const lineFor = (fs) => Math.max(22, Math.round(fs * 1.7));
+const lineFor = (fs, sp = 'compact') => Math.max(18, Math.round(fs * (SPACINGS[sp] || SPACINGS.compact)[1]));
 
 function defaultStyle() {
   try { return { ...BASE_STYLE, ...JSON.parse(localStorage.getItem('style') || '{}') }; } catch { return { ...BASE_STYLE }; }
@@ -135,6 +137,7 @@ function noteStyle(n) {
   if (!FONTS[st.font]) st.font = BASE_STYLE.font;
   if (!PAPERS[st.paper]) st.paper = BASE_STYLE.paper;
   if (!LINES[st.lines]) st.lines = BASE_STYLE.lines;
+  if (!SPACINGS[st.spacing]) st.spacing = BASE_STYLE.spacing;
   st.size = OLD_SIZES[st.size] || Math.max(10, Math.min(72, Number(st.size) || BASE_STYLE.size));
   return st;
 }
@@ -144,7 +147,7 @@ function applyStyle() {
   const pane = $('#note-pane'), st = noteStyle(cur), pp = PAPERS[st.paper];
   pane.dataset.lines = st.lines;
   pane.style.setProperty('--fs', st.size + 'px');
-  pane.style.setProperty('--lt', lineFor(st.size) + 'px');
+  pane.style.setProperty('--lt', lineFor(st.size, st.spacing) + 'px');
   pane.style.setProperty('--note-font', FONTS[st.font].css);
   pane.style.setProperty('--note-ink', agedColor(st.color, 'ink'));
   pane.style.setProperty('--paper', agedColor(pp.bg, 'paper'));
@@ -3234,6 +3237,7 @@ function renderBlocks() {
   });
   forgetFiles();
   measureLines();
+  hangFiles();
   for (const ta of $$('.tb-ta', box)) { setInputMode(ta); autosize(ta); }
   lineUpBlocks();
   showFiles();
@@ -3281,7 +3285,9 @@ function insertBlocks(newBlocks, afterId) {
     if (t) {
       i = cur.blocks.indexOf(t);
       const v = t.text, s = Math.min(lastFocus.s, v.length), e = Math.min(lastFocus.e, v.length);
-      const before = v.slice(0, s).replace(/\n$/, ''), rest = v.slice(e).replace(/^\n/, '');
+      const before = dropEmptyItem(v.slice(0, s).replace(/\n$/, '')), rest = v.slice(e).replace(/^\n/, '');
+      const pre = before ? hangOf(before.split('\n').pop()) : '';
+      for (const b of newBlocks) if (b.type === 'file' && pre) b.pre = pre;
       t.text = before;
       after = { id: uid('b'), type: 'text', text: rest };
       cur.blocks.splice(i + 1, 0, ...newBlocks, after);
@@ -4215,8 +4221,7 @@ async function addFiles(items, t = null) {
 /** Put blocks at a place in the note, with a line to write on after them. */
 function insertAt(newBlocks, index) {
   pushUndo();
-  cur.blocks.splice(Math.max(0, Math.min(index, cur.blocks.length)), 0, ...newBlocks, { id: uid('b'), type: 'text', text: '' });
-  cur.blocks = normalize(cur.blocks);
+  placeAt({ index }, newBlocks);
   afterInsert(newBlocks);
 }
 /** Put blocks in a text, between two of its paragraphs (`at`: where the second one starts). */
@@ -4224,11 +4229,78 @@ function splitInsert({ id, at }, newBlocks) {
   const tb = blockById(id);
   if (!tb || tb.type !== 'text') { insertBlocks(newBlocks); return; }
   pushUndo();
-  const v = tb.text, k = Math.max(0, Math.min(at, v.length));
-  tb.text = v.slice(0, k).replace(/\n$/, '');
-  cur.blocks.splice(cur.blocks.indexOf(tb) + 1, 0, ...newBlocks, { id: uid('b'), type: 'text', text: v.slice(k) });
-  cur.blocks = normalize(cur.blocks);
+  placeAt({ split: { id, at } }, newBlocks);
   afterInsert(newBlocks);
+}
+// A file hangs under the line it's put after: in line with a list item's text (• Open items on the G703…),
+// or a step in from a plain line. `pre` is that line's indent and marker, measured on the page in its font.
+const HANG = /^([\t \u00a0]*)((?:[•–›]|\d+\.|[a-z]{1,4}\.)[ \u00a0])?/;
+const isEmptyItem = (ln) => { const m = HANG.exec(ln || ''); return !!m[2] && !ln.slice(m[0].length).trim(); };
+function hangOf(line) {
+  if (!line || !line.trim()) return '';
+  const m = HANG.exec(line);
+  return m[2] ? m[0] : m[1] + L.INDENT;
+}
+/** What's before a place in a text, without an empty list item at its end (a file put there takes its place). */
+const dropEmptyItem = (v) => { const ls = v.split('\n'); if (isEmptyItem(ls[ls.length - 1])) ls.pop(); return ls.join('\n'); };
+/** Put blocks (files…) in the note, where `t` says: { split: { id, at } } in a text, or { index }. No undo, no drawing. */
+function placeAt(t, newBlocks) {
+  let pre = '';
+  if (t.split) {
+    const tb = blockById(t.split.id), v = tb.text, k = Math.max(0, Math.min(t.split.at, v.length));
+    let head = dropEmptyItem(v.slice(0, k).replace(/\n$/, '')), rest = v.slice(k);
+    const first = rest.split('\n')[0];
+    if (isEmptyItem(first)) rest = rest.slice(first.length + 1);
+    tb.text = head;
+    const i = cur.blocks.indexOf(tb);
+    pre = head ? hangOf(head.split('\n').pop()) : tb.head ? '' : hangBefore(i);
+    cur.blocks.splice(i + 1, 0, ...newBlocks, { id: uid('b'), type: 'text', text: rest });
+  } else {
+    const i = Math.max(0, Math.min(t.index, cur.blocks.length));
+    pre = hangBefore(i);
+    cur.blocks.splice(i, 0, ...newBlocks, { id: uid('b'), type: 'text', text: '' });
+  }
+  for (const b of newBlocks) if (b.type === 'file') { if (pre) b.pre = pre; else delete b.pre; }
+  cur.blocks = normalize(cur.blocks);
+}
+/** Files put right after another hanging file hang with it. */
+function hangBefore(i) {
+  for (let j = i - 1; j >= 0; j--) {
+    const b = cur.blocks[j];
+    if (b.type === 'file') return b.pre || '';
+    if (b.type !== 'text' || b.text || b.head) return b.type === 'text' && !b.head ? hangOf(b.text.split('\n').pop()) : '';
+  }
+  return '';
+}
+/** Move a file on the page to a new place (dragged by its badge): it hangs under the line it's put after. */
+function moveFile(b, t) {
+  if (!t || !cur.blocks.includes(b)) return;
+  pushUndo();
+  const ph = { id: uid('b'), type: 'file' };
+  placeAt(t, [ph]);
+  b.pre = ph.pre;
+  if (!ph.pre) delete b.pre;
+  cur.blocks.splice(cur.blocks.indexOf(b), 1);
+  cur.blocks[cur.blocks.indexOf(ph)] = b;
+  cur.blocks = normalize(cur.blocks);
+  renderBlocks();
+  save();
+}
+/** How far in each file hangs: the width of its line's indent and marker, in the page's font. */
+const hangW = new Map();
+function hangFiles() {
+  const ta = $('.tb-ta', blocksEl), font = ta ? getComputedStyle(ta).font : '';
+  for (const n of $$(':scope > .blk-file', blocksEl)) {
+    const b = blockById(n.dataset.id), pre = (b && b.pre) || '';
+    let w = 0;
+    if (pre && ta) {
+      const k = font + '|' + pre;
+      if (!hangW.has(k)) hangW.set(k, Math.max(0, caretPos(ta, pre).x - caretPos(ta, '').x));
+      w = hangW.get(k);
+    }
+    n.style.marginLeft = w ? Math.round(w) + 'px' : '';
+    n.classList.toggle('hang', !!w);
+  }
 }
 function afterInsert(newBlocks) {
   renderBlocks();
@@ -4288,6 +4360,8 @@ async function fileItems(b) {
     { label: '⧉ Copy where it is', value: 'f-copypath' }] : []),
     { label: '⤢ Open big', value: 'f-open' },
     '-', { note: 'On the page' }, ...FILE_VIEWS.map(([label, x]) => ({ label, value: 'fv:' + x, checked: v === x })),
+    '-', b.pre ? { label: '⇤ Line up with the margin', value: 'f-unhang' } : { label: '⇥ Indent under the line above', value: 'f-hang' },
+    { note: 'Or drag it by its badge to another line' },
     '-', rec && (rec.handle || rec.path) ? { label: '🔗 Link to a different file…', value: 'f-relink' } : { label: '⟳ Replace with a newer version…', value: 'f-relink' },
     { label: '⇪ Save a copy…', value: 'f-save' }];
 }
@@ -4299,6 +4373,14 @@ function pickFileItem(b, v) {
   else if (v === 'f-reveal') revealFile(b);
   else if (v === 'f-copypath') media.load(b.media).then((r) => navigator.clipboard.writeText(r.path)).then(() => toast('Copied where it is'), () => toast('Could not copy'));
   else if (v === 'f-relink') relinkFile(b);
+  else if (v === 'f-unhang' || v === 'f-hang') {
+    const pre = v === 'f-hang' ? hangBefore(cur.blocks.indexOf(b)) || L.INDENT : '';
+    pushUndo();
+    if (pre) b.pre = pre; else delete b.pre;
+    hangFiles();
+    lineUpBlocks();
+    save();
+  }
   else if (v === 'f-save') saveFileCopy(b);
 }
 function setFileView(b, v) {
@@ -4344,6 +4426,46 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bigFile)
 
 $('#add-file').addEventListener('click', async () => { if (cur) addFiles(await F.pickFiles()); });
 
+// a file on the page, dragged by its badge (mouse, finger or Pencil) to another line: it hangs under that line
+let fileDrag = null;
+blocksEl.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('.blk-file .fl-badge');
+  if (!h || !cur || e.button > 0) return;
+  const node = h.closest('.blk-file'), b = blockById(node.dataset.id);
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();                                 // a move, not a scroll
+  fileDrag = { b, node, y: e.clientY, pid: e.pointerId, on: false, t: null };
+  try { h.setPointerCapture(e.pointerId); } catch { /* fine */ }
+});
+blocksEl.addEventListener('pointermove', (e) => {
+  const d = fileDrag;
+  if (!d || e.pointerId !== d.pid) return;
+  if (!d.on) { if (Math.abs(e.clientY - d.y) < 6) return; d.on = true; d.node.classList.add('fl-moving'); }
+  e.preventDefault();
+  d.node.style.pointerEvents = 'none';               // what's under the pointer, not the file itself
+  const t = dropTarget(e);
+  d.node.style.pointerEvents = '';
+  // on itself (or right around it): it stays
+  const i = cur.blocks.indexOf(d.b), nb = cur.blocks[i + 1], pb = cur.blocks[i - 1];
+  const still = !t || (t.index != null && (t.index === i || t.index === i + 1)) ||
+    (t.split && ((nb && t.split.id === nb.id && t.split.at === 0) || (pb && t.split.id === pb.id && t.split.at >= pb.text.length && (d.b.pre || '') === hangOf(t.under || ''))));
+  d.t = still ? null : t;
+  showDrop(d.t);
+  const sc = $('#note-scroll'), r = sc.getBoundingClientRect();
+  if (e.clientY < r.top + 40) sc.scrollTop -= 14; else if (e.clientY > r.bottom - 40) sc.scrollTop += 14;
+});
+const endFileDrag = (e) => {
+  const d = fileDrag;
+  if (!d || e.pointerId !== d.pid) return;
+  fileDrag = null;
+  d.node.classList.remove('fl-moving');
+  showDrop(null);
+  if (d.on && d.t && e.type === 'pointerup') moveFile(d.b, d.t);
+};
+blocksEl.addEventListener('pointerup', endFileDrag);
+blocksEl.addEventListener('pointercancel', endFileDrag);
+
 // ---------- dropping files on the page ----------
 // Drag files from the computer onto the page: a line shows where they'll go (between paragraphs, or
 // before or after a photo or file), and which section or agenda item they'll be in.
@@ -4380,7 +4502,8 @@ function dropTarget(e) {
     const ta = node.querySelector('.tb-ta'), top = ta.getBoundingClientRect().top;
     let best = null;
     for (const s of textStops(ta)) if (!best || Math.abs(top + s.y - y) < Math.abs(top + best.y - y)) best = s;
-    return { split: { id: b.id, at: best.at }, y: top + best.y, sec };
+    const above = dropEmptyItem(b.text.slice(0, best.at).replace(/\n$/, '')).split('\n').pop();
+    return { split: { id: b.id, at: best.at }, y: top + best.y, sec, under: hangOf(above) ? above : '' };
   }
   const r = node.getBoundingClientRect(), before = y < r.top + r.height / 2;
   return { index: before ? i : i + 1, y: before ? r.top : r.bottom, sec };
@@ -4390,7 +4513,8 @@ function showDrop(t) {
   if (!t) { dropLine.hidden = true; dropSec.hidden = true; return; }
   const pr = $('#note-page').getBoundingClientRect();
   dropLine.style.top = Math.round(t.y - pr.top) + 'px';
-  dropLine.firstElementChild.textContent = t.sec ? `Add to “${t.sec.b.head}”` : 'Add here';
+  const under = t.under ? t.under.replace(HANG, '').trim() : '';
+  dropLine.firstElementChild.textContent = under ? `Under “${under.length > 48 ? under.slice(0, 46) + '…' : under}”` : t.sec ? `Add to “${t.sec.b.head}”` : 'Add here';
   dropLine.hidden = false;
   const nodeOf = (k) => cur.blocks[k] && $(`#blocks > .blk[data-id="${CSS.escape(cur.blocks[k].id)}"]`);
   const a = t.sec && nodeOf(t.sec.start), z = t.sec && nodeOf(t.sec.end - 1);
@@ -4644,7 +4768,7 @@ function closeStylePanel() {
 function syncStylePanel() {
   if (!stylePanel || !cur) return;
   const st = noteStyle(cur);
-  for (const [k, sel] of [['font', '[data-font]'], ['size', '[data-fs]'], ['color', '[data-ink]'], ['paper', '[data-paper]'], ['lines', '[data-lines]']]) {
+  for (const [k, sel] of [['font', '[data-font]'], ['size', '[data-fs]'], ['color', '[data-ink]'], ['paper', '[data-paper]'], ['lines', '[data-lines]'], ['spacing', '[data-spacing]']]) {
     for (const b of $$(sel, stylePanel.panel)) b.setAttribute('aria-pressed', String(Object.values(b.dataset)[0] === String(st[k])));
   }
   $('.sp-size', stylePanel.panel).textContent = st.size + ' pt';
@@ -4668,6 +4792,8 @@ function openStylePanel() {
     <div class="sp-sec"><h3>Paper</h3><div class="sp-papers">${Object.entries(PAPERS).map(([k, pp]) => paperSwatch(k, pp)).join('')}</div></div>
     <div class="sp-sec"><h3>Lines</h3><div class="sp-seg">${Object.entries(LINES).map(([k, l]) =>
       `<button type="button" data-lines="${k}">${l}</button>`).join('')}</div></div>
+    <div class="sp-sec"><h3>Line spacing</h3><div class="sp-seg">${Object.entries(SPACINGS).map(([k, [l]]) =>
+      `<button type="button" data-spacing="${k}">${l}</button>`).join('')}</div></div>
     <p class="sp-note">New notes start with the look you pick here.</p>
   </div>`);
   const scrim = el('<div class="menu-scrim"></div>');
@@ -4696,6 +4822,7 @@ function openStylePanel() {
     else if (d.ink) setStyle({ color: d.ink });
     else if (d.paper) setStyle({ paper: d.paper });
     else if (d.lines) setStyle({ lines: d.lines });
+    else if (d.spacing) setStyle({ spacing: d.spacing });
     syncStylePanel();
   });
   syncStylePanel();
@@ -4751,6 +4878,8 @@ function exportName(n) {
   return [day, p && t !== title ? p : p && !title.toLowerCase().includes(p.toLowerCase()) ? p : '', t].filter(Boolean).join(' - ');
 }
 
+/** A hanging file, in the export: about as far in as its line's text. */
+const hangStyle = (b) => (b.pre ? ` style="margin-left:${[...b.pre].reduce((w, c) => w + (c === '\t' ? 2 : /[ \u00a0]/.test(c) ? 0.3 : 0.6), 0).toFixed(1)}em"` : '');
 function noteText(n) {
   let actStart = 0, actLines = null;
   const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · ')];
@@ -4799,7 +4928,7 @@ function noteText(n) {
       if (here) out.push(...actLines);
       if (b.text.trim()) out.push(b.text.replace(/ /g, ' '));
     } else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
-    else if (b.type === 'file') out.push(`[File: ${b.name}]`);
+    else if (b.type === 'file') out.push(`${(b.pre || '').replace(/[^\t]/g, ' ')}[File: ${b.name}]`);
     else out.push(`[Photo ${++pk}${b.desc ? ': ' + b.desc : ''}]`);
   }
   return out.join('\n').trim() + '\n';
@@ -4837,9 +4966,9 @@ async function noteHTML(n, print = false, embed = false) {
       const rec = F.IN_PROGRAM ? await media.load(b.media) : null;
       if (rec && rec.path) {
         const i = files.push(rec.path) - 1, dir = F.folderOf(rec.path);
-        parts.push(`<p class="att">${embed ? `<a class="clip" href="https://notesmith.attach/${i}" title="Open the copy kept in this PDF">📎</a>` : '📎'} ` +
+        parts.push(`<p class="att"${hangStyle(b)}>${embed ? `<a class="clip" href="https://notesmith.attach/${i}" title="Open the copy kept in this PDF">📎</a>` : '📎'} ` +
           `<a href="${esc(fileURL(rec.path))}">${esc(b.name)}</a>${dir ? `<br><a class="where" href="${esc(fileURL(dir))}">${esc(dir)}</a>` : ''}</p>`);
-      } else parts.push(`<p class="att">📎 ${esc(b.name)}</p>`);
+      } else parts.push(`<p class="att"${hangStyle(b)}>📎 ${esc(b.name)}</p>`);
     } else {
       const rec = await media.load(b.media);
       const src = rec && rec.blob ? await blobToDataURL(rec.blob) : '';

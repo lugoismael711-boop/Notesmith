@@ -223,8 +223,13 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   const rgbOf = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
   const agedInk = rgbOf(await page.evaluate(() => window.__notesmith.shown('#c62828', 'ink')));
   const agedPaper = rgbOf(await page.evaluate(() => window.__notesmith.shown('#fdf2a6', 'paper')));
-  ok(/Typewriter|Courier/.test(look.font) && look.color === agedInk && look.paper === agedPaper && look.lt === '48px',
-    'page shows the font, ink color, paper and size: ' + JSON.stringify(look));
+  ok(/Typewriter|Courier/.test(look.font) && look.color === agedInk && look.paper === agedPaper && look.lt === '39px',
+    'page shows the font, ink color, paper and size (compact lines): ' + JSON.stringify(look));
+  const ltNow = () => page.evaluate(() => getComputedStyle(document.querySelector('.tb-ta')).lineHeight);
+  await page.click('.style-panel [data-spacing="roomy"]');
+  ok((await ltNow()) === '48px' && (await note()).style.spacing === 'roomy', 'Line spacing: Roomy spreads the lines out');
+  await page.click('.style-panel [data-spacing="compact"]');
+  ok((await ltNow()) === '39px', '…Compact (the usual) keeps them close');
   // every handwriting and photo block is a whole number of lines tall, so text stays on the lines
   const aligned = await page.evaluate(() => {
     const lt = parseFloat(getComputedStyle(document.querySelector('#blocks')).getPropertyValue('--lt'));
@@ -1607,6 +1612,50 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   dn = await dnote();
   ok(dn.blocks.filter((b) => b.type === 'file').map((b) => b.name).join() === 'rfi.docx,items v2.csv,notes.txt,red.png,plan.pdf,log.xlsx' && /^Live/.test(await meta('csv')),
     'Find it…: linked again, in the same place');
+
+  // a file hangs under the line it's dropped after, in line with that line's text
+  {
+    const sub = '.blk-text:has(.tb-head-btn:text-is("Submittals")) .tb-ta';
+    await dp.evaluate(() => { const t = [...document.querySelectorAll('.tb-head-btn')].find((x) => x.textContent === 'Submittals').closest('.blk').querySelector('.tb-ta');
+      t.focus(); t.value = '•\u00a0Shop drawings\n•\u00a0Door hardware\n•\u00a0'; t.dispatchEvent(new Event('input', { bubbles: true })); t.blur(); });
+    await dp.locator(sub).scrollIntoViewIfNeeded();
+    const at = (k) => dp.evaluate(({ k }) => { const t = [...document.querySelectorAll('.tb-head-btn')].find((x) => x.textContent === 'Submittals').closest('.blk').querySelector('.tb-ta'), r = t.getBoundingClientRect(), lt = parseFloat(getComputedStyle(t).lineHeight); return { x: r.left + 300, y: r.top + lt * k + 2 }; }, { k });
+    const hov = await dp.evaluate(({ x, y }) => window.__drop(['notes.txt'], x, y, false), await at(2));
+    ok(hov.label === 'Under “Door hardware”', 'dragging a file between lines: “Under Door hardware” ' + hov.label);
+    await dp.evaluate(({ x, y }) => window.__drop(['notes.txt'], x, y), await at(2));
+    await dp.waitForFunction(() => document.querySelectorAll('.blk-file').length === 7);
+    let hn = await dnote();
+    const hi = hn.blocks.findIndex((b) => b.type === 'file' && b.pre), hf = hn.blocks[hi];
+    ok(hf && hf.pre === '• ' && hn.blocks[hi - 1].text === '• Shop drawings\n• Door hardware' && !/^• $/m.test(hn.blocks[hi + 1].text),
+      'dropped: it hangs under that line (the empty bullet it was dropped on goes)');
+    const hang = await dp.evaluate((id) => {
+      const n = document.querySelector(`.blk-file[data-id="${id}"]`), ta = document.querySelector('.blk-text:has(.tb-head-btn) .tb-ta');
+      return { card: n.querySelector('.fl-card').getBoundingClientRect().left, page: parseFloat(getComputedStyle(ta).paddingLeft) + ta.getBoundingClientRect().left, ml: parseFloat(n.style.marginLeft) };
+    }, hf.id);
+    ok(hang.ml > 8 && Math.abs(hang.card - hang.page - hang.ml) < 2, 'indented, in line with the item’s text: ' + JSON.stringify(hang));
+    // drag it by its badge, up under Shop drawings
+    const badge = await dp.locator(`.blk-file[data-id="${hf.id}"] .fl-badge`).boundingBox(), to = await at(1);
+    await dp.mouse.move(badge.x + 5, badge.y + 5);
+    await dp.mouse.down();
+    for (let i = 1; i <= 8; i++) await dp.mouse.move(badge.x + 5 + (to.x - badge.x) * i / 8, badge.y + 5 + (to.y - badge.y) * i / 8);
+    const lbl = await dp.evaluate(() => !document.querySelector('.drop-line').hidden && document.querySelector('.drop-line').textContent);
+    await dp.mouse.up();
+    hn = await dnote();
+    const hj = hn.blocks.findIndex((b) => b.id === hf.id);
+    ok(lbl === 'Under “Shop drawings”' && hn.blocks[hj - 1].text === '• Shop drawings' && hn.blocks[hj + 1].text.startsWith('• Door hardware') && hn.blocks[hj].pre === '• ',
+      'drag a file on the page by its badge: it moves under another line ' + lbl);
+    ok((await dp.evaluate((id) => window.__notesmith.text(id), hn.id)).includes('Shop drawings\n  [File: notes.txt]'), 'the copy as text keeps it under its line');
+    await dp.click(`.blk-file[data-id="${hf.id}"] .blk-more`);
+    await dp.click('.menu [data-v="f-unhang"]');
+    hn = await dnote();
+    ok(!hn.blocks.find((b) => b.id === hf.id).pre && !(await dp.evaluate((id) => document.querySelector(`.blk-file[data-id="${id}"]`).style.marginLeft, hf.id)), '⋯ › Line up with the margin');
+    await dp.click('#undo');
+    hn = await dnote();
+    ok(hn.blocks.find((b) => b.id === hf.id).pre === '• ', '(Undo)');
+    await dp.click(`.blk-file[data-id="${hf.id}"] .blk-more`);
+    await dp.click('.menu [data-v="delete"]');
+    await dp.waitForFunction(() => document.querySelectorAll('.blk-file').length === 6);
+  }
 
   // a browser that can't link: a copy
   await dp.evaluate(() => { window.__noLink = true; });
