@@ -244,6 +244,12 @@ html.aged #new-folder { background: rgba(255, 236, 200, 0.12); }
 }
 #note-folder:hover { background: rgba(0, 0, 0, 0.05); opacity: 1; }
 @media (max-width: 600px) { #note-folder { margin: 2px 0 0 -7px; max-width: 100%; } }
+/* an agenda, after the meeting: one tap to the minutes */
+#to-minutes { display: block; margin: 6px 0 0 auto; padding: 7px 14px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font: 600 14px/1.2 var(--font); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+#to-minutes[hidden] { display: none; }
+#to-minutes:active { filter: brightness(0.92); }
+@media (max-width: 600px) { #to-minutes { margin: 6px 0 0; } }
+html.aged #to-minutes { color: #f6ead0; }
 
 /* the document info dialog */
 .info-input {
