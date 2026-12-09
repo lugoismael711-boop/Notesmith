@@ -9,7 +9,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.32.0';
+export const VERSION = '1.33.0';
 
 // ---------- state ----------
 
@@ -271,7 +271,7 @@ function meetingOf(n) {
         // the day it was raised (before there was one: the meeting's day)
         created: /^\d{4}-\d{2}-\d{2}$/.test(a.created || '') ? a.created : dayOf(m.when || (n && n.created)),
         due: tidy(a.due).slice(0, 80), status, done: status === 'closed',
-        seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''), nextAct: String(a.nextAct || ''),
+        seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''), nextAct: String(a.nextAct || ''), nextDue: tidy(a.nextDue).slice(0, 80),
         ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}),
         // a follow-up of another item (a note on it that became an action item): numbered under it, 1.02.01
         ...(a.parent ? { parent: String(a.parent), pnum: String(a.pnum || ''), sub: Math.max(1, Math.floor(+a.sub || 0)) } : {}) };
@@ -365,7 +365,7 @@ function carryFrom(prev) {
   if (!prev) return [];
   const no = meetingNo(prev), acts = meetingOf(prev).actions, open = acts.filter((a) => a.text.trim() && a.status !== 'closed');
   const out = open.map((a) => ({
-    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', nextAct: '', carried: true, from: a.carried ? a.from : no,
+    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', nextAct: '', nextDue: '', carried: true, from: a.carried ? a.from : no,
     ...(a.parent ? { parent: a.parent, pnum: a.pnum, sub: a.sub } : {}) }));
   // an item's next action becomes its next action item: 1.02's → 1.02.01 (and 1.02.01's → 1.02.02); its notes stay its record
   const used = {}, list = seriesMeetings(seriesKey(prev));
@@ -376,7 +376,7 @@ function carryFrom(prev) {
     const had = list.map((x) => meetingOf(x).actions.find((y) => y.id === id)).find(Boolean);
     const sub = had ? had.sub : Math.max(nextSub(pid, prev, id), (used[pid] || 0) + 1);
     used[pid] = Math.max(used[pid] || 0, sub);
-    out.push({ id, text: a.nextAct.trim(), owner: a.owner, created: dayOf(meetingDate(prev)) || a.created, due: '', status: 'open', done: false, seq: 0, note: '', nextAct: '',
+    out.push({ id, text: a.nextAct.trim(), owner: a.owner, created: dayOf(meetingDate(prev)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '',
       carried: true, from: no, parent: pid, pnum: a.parent ? a.pnum : itemNum(a, no), sub });
   }
   return out;
@@ -416,7 +416,7 @@ function itemHistory(id, n) {
   for (const x of list) {
     if (x === n) break;
     const a = meetingOf(x).actions.find((y) => y.id === id);
-    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), next: a.nextAct.trim(), raised: !a.carried });
+    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), next: a.nextAct.trim(), nextDue: a.nextDue, raised: !a.carried });
   }
   return out;
 }
@@ -440,7 +440,7 @@ function actionTables(n, td = '') {
   const h = (t) => td ? `<p style="margin:14px 0 4px"><b>${t}</b></p>` : `<h2>${t}</h2>`;
   const cls = td ? ' style="border-collapse:collapse;font-size:10pt"' : ' class="ai"';
   const row = (a, notes) => `<tr${isKid(a, m.actions) ? ' class="sub"' : ''}><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
-    (notes ? `<td${st}>${[[a.note.trim() ? esc(a.note) : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}` : ''].filter(Boolean).join('<br>'), esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
+    (notes ? `<td${st}>${[[a.note.trim() ? esc(a.note) : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}${a.nextDue ? ` (target ${esc(fmtDue(a.nextDue))})` : ''}` : ''].filter(Boolean).join('<br>'), esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
   const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Responsible party</th><th${st}>Created</th><th${st}>Target</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
   return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
     (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(now_.some((a) => a.note.trim() || a.nextAct.trim()))}${now_.map((a) => row(a, now_.some((x) => x.note.trim() || x.nextAct.trim()))).join('')}</table>` : '');
@@ -1448,7 +1448,7 @@ function renderMeeting() {
 const actionsBox = document.getElementById('note-actions');
 function noteActions() {
   const m = cur.meeting;
-  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created || typeof a.nextAct !== 'string')) cur.meeting = meetingOf(cur);
+  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created || typeof a.nextAct !== 'string' || typeof a.nextDue !== 'string')) cur.meeting = meetingOf(cur);
   return cur.meeting.actions;
 }
 /** The action items with their notes dropped down. */
@@ -1594,7 +1594,7 @@ function drawActions() {
         <button type="button" class="ai-notes-btn" aria-expanded="${down}" aria-label="Notes on ${esc(num)}">
           <span class="ai-nb-arrow">${down ? '▾' : '▸'}</span>Notes${count ? ` (${count})` : ''}${!down && peek ? `<span class="ai-peek">${esc(peek)}</span>` : ''}</button>
         ${down ? `<div class="ai-notes">
-          ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}</span>` : ''}</li>`).join('')}</ol>` : ''}
+          ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}${e.nextDue ? ` (target ${esc(fmtDue(e.nextDue))})` : ''}</span>` : ''}</li>`).join('')}</ol>` : ''}
           <div class="ai-form">
             <label class="ai-fl" for="ais-${esc(a.id)}">Status</label>
             <div><select class="ai-status" id="ais-${esc(a.id)}" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
@@ -1602,8 +1602,13 @@ function drawActions() {
             <textarea class="ai-note" id="ain-${esc(a.id)}" rows="2" placeholder="${h.length ? 'Discussion and status at this meeting' : 'Discussion, status, details'}" inputmode="${im}" aria-label="Notes on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
             ${a.status !== 'closed' || spun ? `<label class="ai-fl" for="aix-${esc(a.id)}">Next action</label>
             <div class="ai-nextbox">
-              ${spun ? `<div class="ai-spun">↳ Now action item <b>${esc(itemNum(spun, no))}</b>: ${esc(spun.text)}</div>` : `<textarea class="ai-next" id="aix-${esc(a.id)}" rows="1" placeholder="What happens next (becomes action item ${esc(nextNo)} at the next meeting)" inputmode="${im}" aria-label="Next action for ${esc(num)}">${esc(a.nextAct)}</textarea>
-              <div class="ai-spin-row"><span>Becomes action item <b>${esc(nextNo)}</b>, ${esc(a.owner ? 'for ' + a.owner : 'same responsible party')}, at the next meeting.</span><button type="button" class="ai-spin" ${a.nextAct.trim() ? '' : 'hidden'}>Add it now</button></div>`}
+              ${spun ? `<div class="ai-spun">↳ Now action item <b>${esc(itemNum(spun, no))}</b>: ${esc(spun.text)}<span>Created ${esc(fmtDue(spun.created))}${spun.due ? ` · target ${esc(fmtDue(spun.due))}` : ''}</span></div>` : `<textarea class="ai-next" id="aix-${esc(a.id)}" rows="1" placeholder="What happens next (becomes action item ${esc(nextNo)} at the next meeting)" inputmode="${im}" aria-label="Next action for ${esc(num)}">${esc(a.nextAct)}</textarea>
+              <div class="ai-nmeta">
+                <span class="ai-nm"><span class="ai-dl">Created</span><b>${esc(fmtDue(dayOf(meetingDate(cur)) || todayISO()))}</b></span>
+                <span class="ai-nm ai-ndu"><span class="ai-dl">Target</span><textarea class="ai-ndue" rows="1" placeholder="Target" autocomplete="off" inputmode="${im}" aria-label="Target for the next action">${esc(fmtDue(a.nextDue))}</textarea><button type="button" class="ai-ntpick" aria-label="Target for the next action: pick a date, TBD…">▾</button><input class="ai-ndpick" type="date" tabindex="-1" aria-hidden="true" value="${isISODay(a.nextDue) ? a.nextDue : ''}"></span>
+                <span class="ai-nm"><span class="ai-dl">Responsible</span>${esc(a.owner || 'Same as the item')}</span>
+              </div>
+              <div class="ai-spin-row"><span>Becomes action item <b>${esc(nextNo)}</b> at the next meeting.</span><button type="button" class="ai-spin" ${a.nextAct.trim() ? '' : 'hidden'}>Add it now</button></div>`}
             </div>` : ''}
           </div>
         </div>` : ''}
@@ -1630,7 +1635,7 @@ function drawActions() {
   aiWrap.hidden = false;
   box.hidden = !down;
   placeActions();
-  for (const t of $$('.ai-text, .ai-note, .ai-next, .ai-due', box)) fitCell(t);
+  for (const t of $$('.ai-text, .ai-note, .ai-next, .ai-due, .ai-ndue', box)) fitCell(t);
 }
 
 /** A new action item (after another one, or at the end), ready to write in. */
@@ -1640,7 +1645,7 @@ function addAction(afterId) {
   const acts = noteActions();
   if (!aiSideOn()) setAiOpen(cur, true);
   const after = afterId ? acts.find((x) => x.id === afterId) : null, kid = after && isKid(after, acts);
-  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '',
+  const a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '', nextDue: '',
     seq: kid ? 0 : Math.max(0, ...acts.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1, note: '',
     ...(kid ? { parent: after.parent, pnum: after.pnum, sub: nextSub(after.parent, cur) } : {}) };
   const i = after && (kid || !after.carried) ? acts.indexOf(after) : -1;
@@ -1697,7 +1702,7 @@ function spinOff(a) {
   if (!note) return;
   pushUndo();
   const acts = noteActions(), pid = a.parent || a.id;
-  const k = { id: uid('a'), text: note, owner: a.owner, created: todayISO(), due: '', status: 'open', done: false, seq: 0, note: '', nextAct: '',
+  const k = { id: uid('a'), text: note, owner: a.owner, created: dayOf(meetingDate(cur)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '',
     parent: pid, pnum: a.parent ? a.pnum : itemNum(a, meetingNo(cur)), sub: nextSub(pid, cur) };
   const sibs = acts.filter((x) => x.id === pid || x.parent === pid);
   acts.splice(sibs.length ? acts.indexOf(sibs[sibs.length - 1]) + 1 : acts.length, 0, k);
@@ -1759,7 +1764,7 @@ actionsEl.addEventListener('input', (e) => {
     const b = $('.ai-spin', e.target.closest('.ai-row'));
     if (b) b.hidden = !a.nextAct.trim();
   }
-  else if (e.target.classList.contains('ai-due')) { fitCell(e.target); return; }
+  else if (e.target.classList.contains('ai-due') || e.target.classList.contains('ai-ndue')) { fitCell(e.target); return; }
   else return;
   save();
 });
@@ -1783,6 +1788,8 @@ actionsEl.addEventListener('change', (e) => {
     return;
   }
   if (e.target.classList.contains('ai-dpick')) return setTarget(actionOf(e.target), e.target.value);
+  if (e.target.classList.contains('ai-ndpick')) return setNextTarget(actionOf(e.target), e.target.value);
+  if (e.target.classList.contains('ai-ndue')) return setNextTarget(actionOf(e.target), parseTarget(e.target.value));
   if (e.target.classList.contains('ai-due')) return setTarget(actionOf(e.target), parseTarget(e.target.value));
   if (e.target.classList.contains('ai-owner-in')) {          // written: tidied to “Paul, Jane Doe”
     const a = actionOf(e.target);
@@ -1792,6 +1799,29 @@ actionsEl.addEventListener('change', (e) => {
     save();
   }
 });
+function setNextTarget(a, v) {
+  if (!a) return;
+  if (a.nextDue !== v) { pushUndo(); a.nextDue = v; save(); }
+  const row = $(`.ai-row[data-ai="${CSS.escape(a.id)}"]`), t = row && $('.ai-ndue', row);
+  if (!t) return;
+  t.value = fmtDue(a.nextDue);
+  fitCell(t);
+  $('.ai-ndpick', row).value = isISODay(a.nextDue) ? a.nextDue : '';
+}
+/** The target menu: a date, prior to the next meeting, TBD, ASAP, Ongoing (or Clear). */
+function targetMenu(btn, now) {
+  const m = meetingOf(cur), nx = m.next ? fmtDue(dayOf(m.next)).replace(/\/\d+$/, '') : '';
+  return menu(btn, [
+    { note: 'Target' },
+    { label: '📅 Pick a date…', value: 'date' },
+    ...(nx ? [{ label: `Prior to ${nx} meeting`, value: `w:Prior to ${nx} meeting` }] : [{ label: 'Prior to next meeting', value: 'w:Prior to next meeting' }]),
+    { label: 'TBD', value: 'w:TBD', checked: now === 'TBD' },
+    { label: 'ASAP', value: 'w:ASAP', checked: now === 'ASAP' },
+    { label: 'Ongoing', value: 'w:Ongoing', checked: now === 'Ongoing' },
+    { note: 'Or write it: 12/3, Prior to 12/8 call, 12/7 or 12/8' },
+    ...(now ? ['-', { label: 'Clear', value: 'clear' }] : []),
+  ]);
+}
 function setTarget(a, v) {
   if (!a) return;
   const row = $(`.ai-row[data-ai="${CSS.escape(a.id)}"]`);
@@ -1806,7 +1836,7 @@ actionsEl.addEventListener('keydown', (e) => {
   // Enter in an action item: the next action item
   if (e.key === 'Enter' && !e.shiftKey && e.target.classList.contains('ai-text')) { e.preventDefault(); addAction(e.target.closest('.ai-row').dataset.ai); }
   else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.target.closest('.ai-row')) { e.preventDefault(); nudgeAction(e.target.closest('.ai-row').dataset.ai, e.key === 'ArrowUp' ? -1 : 1); }
-  else if (e.key === 'Enter' && e.target.classList.contains('ai-due')) { e.preventDefault(); e.target.blur(); }
+  else if (e.key === 'Enter' && (e.target.classList.contains('ai-due') || e.target.classList.contains('ai-ndue'))) { e.preventDefault(); e.target.blur(); }
 });
 actionsEl.addEventListener('click', async (e) => {
   if (e.target.closest('.ai-add')) return addAction();
@@ -1851,23 +1881,14 @@ actionsEl.addEventListener('click', async (e) => {
     toast(a.carried ? 'Taken off this meeting (it stays in the earlier minutes)' : 'Action item deleted', 'Undo', undo);
   } else if (e.target.closest('.ai-pick')) {
     if (rpPop && rpPop.dataset.ai === a.id) closeParties(); else openParties(a);
-  } else if (e.target.closest('.ai-tpick')) {
-    const m = meetingOf(cur), nx = m.next ? fmtDue(dayOf(m.next)).replace(/\/\d+$/, '') : '';
-    const v = await menu(e.target.closest('.ai-tpick'), [
-      { note: 'Target' },
-      { label: '📅 Pick a date…', value: 'date' },
-      ...(nx ? [{ label: `Prior to ${nx} meeting`, value: `w:Prior to ${nx} meeting` }] : [{ label: 'Prior to next meeting', value: 'w:Prior to next meeting' }]),
-      { label: 'TBD', value: 'w:TBD', checked: a.due === 'TBD' },
-      { label: 'ASAP', value: 'w:ASAP', checked: a.due === 'ASAP' },
-      { label: 'Ongoing', value: 'w:Ongoing', checked: a.due === 'Ongoing' },
-      { note: 'Or write it: 12/3, Prior to 12/8 call, 12/7 or 12/8' },
-      ...(a.due ? ['-', { label: 'Clear', value: 'clear' }] : []),
-    ]);
+  } else if (e.target.closest('.ai-tpick') || e.target.closest('.ai-ntpick')) {
+    const nxt = !!e.target.closest('.ai-ntpick');
+    const v = await targetMenu(e.target.closest('.ai-tpick, .ai-ntpick'), nxt ? a.nextDue : a.due);
     if (!v) return;
     if (v === 'date') {
-      const d = $(`.ai-row[data-ai="${CSS.escape(a.id)}"] .ai-dpick`);
+      const d = $(`.ai-row[data-ai="${CSS.escape(a.id)}"] ${nxt ? '.ai-ndpick' : '.ai-dpick'}`);
       try { d.showPicker(); } catch { d.focus(); d.click(); }
-    } else setTarget(a, v === 'clear' ? '' : v.slice(2));
+    } else (nxt ? setNextTarget : setTarget)(a, v === 'clear' ? '' : v.slice(2));
   }
 });
 actionsEl.addEventListener('focusin', (e) => {          // the meeting's people come up as you go to write who's responsible
@@ -4657,7 +4678,7 @@ async function seriesLog(n) {
   const nk = (e) => e.num.split('.').map((x) => x.padStart(6, '0')).join('.');
   const its = [...items.values()].sort((x, y) => (nk(x) < nk(y) ? -1 : nk(x) > nk(y) ? 1 : 0));
   const openOnes = its.filter((e) => e.a.status !== 'closed');
-  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}${e.a.nextAct.trim() ? `<div class="sl-note">Next action: ${esc(e.a.nextAct)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
+  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note)}</div>` : ''}${e.a.nextAct.trim() ? `<div class="sl-note">Next action: ${esc(e.a.nextAct)}${e.a.nextDue ? ` (target ${esc(fmtDue(e.a.nextDue))})` : ''}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
     `<td><button value="open:${esc(e.lastId)}" class="sl-link">#${e.last}</button></td></tr>`;
   const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Responsible party</th><th>Created</th><th>Target</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
   const r = await dialog({
@@ -4942,14 +4963,14 @@ function noteText(n) {
       for (const a of old) {
         out.push(ind(a) + line(a));
         if (a.note.trim()) out.push('   Update: ' + a.note.trim());
-        if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim());
+        if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim() + (a.nextDue ? ` (target ${fmtDue(a.nextDue)})` : ''));
         const h = historyText(itemHistory(a.id, n));
         if (h) out.push('   ' + h);
       }
     }
     if (fresh.length) {
       out.push(old.length ? 'New action items:' : 'Action items:');
-      for (const a of fresh) { out.push(ind(a) + line(a)); if (a.note.trim()) out.push('   Notes: ' + a.note.trim()); if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim()); }
+      for (const a of fresh) { out.push(ind(a) + line(a)); if (a.note.trim()) out.push('   Notes: ' + a.note.trim()); if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim() + (a.nextDue ? ` (target ${fmtDue(a.nextDue)})` : '')); }
     }
     const anchor = actionsAnchor(n);
     if (anchor) actLines = out.splice(actStart);

@@ -867,6 +867,18 @@ html.aged .att-copy { background: rgba(138, 75, 31, 0.1); }
 .ai-next::placeholder { color: var(--note-ink); opacity: 0.4; font-style: italic; }
 .ai-note:focus, .ai-next:focus { box-shadow: inset 0 0 0 1.5px var(--accent); background: rgba(255, 255, 255, 0.8); }
 .ai-nextbox { min-width: 0; }
+/* the next action's own created day, target and responsible party */
+.ai-nmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: 5px; font: 13px/1.3 var(--font); color: var(--note-ink); }
+.ai-nm { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ai-nm .ai-dl { display: inline; width: auto; margin: 0; font-size: 9.5px; }
+.ai-nm b { font-weight: 600; }
+.ai-ndu { position: relative; }
+.ai-ndue { width: 150px; min-height: 26px; margin: 0; padding: 3px 6px; border: 0; outline: 0; border-radius: 6px; resize: none; overflow: hidden;
+  background: rgba(255, 255, 255, 0.55); box-shadow: inset 0 0 0 1px var(--rule); color: var(--note-ink); font: 13px/1.3 var(--font); }
+.ai-ndue:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.ai-ntpick { flex: none; width: 22px; height: 26px; border-radius: 6px; color: var(--muted); }
+.ai-ndpick { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.ai-spun span { display: block; color: var(--muted); font-size: 12px; }
 .ai-spun { padding: 6px 0 2px; font: 13px/1.4 var(--font); color: var(--note-ink); }
 .ai-hnext { display: block; margin-left: 2px; color: var(--muted); font-style: italic; }
 @container (max-width: 600px) { .ai-form { grid-template-columns: minmax(0, 1fr); gap: 2px; } .ai-fl { padding-top: 6px; } }

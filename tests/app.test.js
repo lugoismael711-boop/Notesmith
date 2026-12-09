@@ -726,6 +726,8 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.selectOption('.ai-review .ai-row >> nth=0 >> .ai-status', 'hold');
   await page.fill('.ai-review .ai-row >> nth=0 >> .ai-note', 'Waiting on architect');
   await page.fill('.ai-review .ai-row >> nth=0 >> .ai-next', 'Ask the architect for the revised details');
+  await page.fill('.ai-review .ai-row >> nth=0 >> .ai-ndue', '12/15/30');
+  await page.press('.ai-review .ai-row >> nth=0 >> .ai-ndue', 'Tab');
   await page.click('.ai-review .ai-row >> nth=1 >> .ai-check');
   await page.click('#note-actions .ai-add');
   await page.keyboard.type('Order rebar');
@@ -751,8 +753,9 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(s3.meeting.actions.filter((a) => !a.parent).map((a) => a.text).join() === 'Submit shop drawings,Order rebar' && s3.meeting.actions[1].from === 2,
     'open and on-hold items carry on; closed ones stop');
   const fu = s3.meeting.actions.find((a) => a.parent);
-  ok(fu && fu.text === 'Ask the architect for the revised details' && fu.parent === s3.meeting.actions[0].id && fu.pnum === '1.01' && fu.sub === 1 && fu.status === 'open',
-    'an item’s next action becomes its next action item at the next meeting (its notes stay its record)');
+  ok(fu && fu.text === 'Ask the architect for the revised details' && fu.parent === s3.meeting.actions[0].id && fu.pnum === '1.01' && fu.sub === 1 && fu.status === 'open' && fu.due === '2030-12-15' &&
+    fu.created === (await page.evaluate((id) => { const n = window.__notesmith.notes.find((x) => x.id === id), w = n.meeting.when || n.created, d = new Date(w); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }, s2.id)),
+    'an item’s next action becomes its next action item at the next meeting, with its own target and created on the day of the meeting it was set at (the notes stay the record)');
   ok((await page.$$eval('.ai-review .ai-num', (x) => x.map((e) => e.textContent))).join() === '1.01,1.01.01,2.01', '…numbered 1.01.01, under its item');
   ok(await page.locator('.ai-review .ai-row.sub').count() === 1, '(shown under it)');
   ok((await page.textContent('.ai-review .ai-row >> nth=0 >> .ai-peek')).includes('Waiting on architect'), 'folded, the last note shows');
@@ -877,10 +880,13 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     'the notes have a Next action, that becomes action item 3.01.01');
   await page.fill(n31 + ' .ai-note', 'Owner reviewing the plan');
   await page.fill(n31 + ' .ai-next', 'Get sign-off from the owner');
+  await page.click(n31 + ' .ai-ntpick');
+  await page.click('.menu [data-v="w:ASAP"]');
+  ok((await page.inputValue(n31 + ' .ai-ndue')) === 'ASAP' && (await page.textContent(n31 + ' .ai-nmeta')).includes('Created'), 'the next action has its own created day and a target (▾ ASAP)');
   await page.click(n31 + ' .ai-spin');
   s3 = await curWhen((c) => c.meeting.actions.some((a) => a.parent && a.text === 'Get sign-off from the owner'));
   const k31 = s3.meeting.actions.find((a) => a.text === 'Get sign-off from the owner'), p31 = s3.meeting.actions.find((a) => a.text === 'Send updated logistics plan');
-  ok(k31.parent === p31.id && k31.pnum === '3.01' && k31.sub === 1 && !k31.carried && p31.nextAct === 'Get sign-off from the owner' && p31.note === 'Owner reviewing the plan',
+  ok(k31.parent === p31.id && k31.pnum === '3.01' && k31.sub === 1 && !k31.carried && p31.nextAct === 'Get sign-off from the owner' && p31.note === 'Owner reviewing the plan' && k31.due === 'ASAP',
     '“Add it now”: 3.01.01, under 3.01 (the notes and next action stay on 3.01, for the record)');
   ok((await page.textContent(n31 + ' .ai-spun')).includes('Now action item 3.01.01') &&
     (await page.$$eval('#note-actions > .ai-row .ai-num, #note-actions .ai-row:not(.ai-review .ai-row) .ai-num', (x) => x.map((e) => e.textContent).join())).includes('3.01,3.01.01'), 'it shows under it');
