@@ -1918,6 +1918,57 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await fp.close();
   }
 
+  console.log('Agenda topics: open or closed, and what was written under them before');
+  {
+    const tp = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    tp.on('pageerror', (e) => errs.push(e.message));
+    await tp.goto(URL_);
+    await tp.waitForSelector('#new-note');
+    await tp.click('#new-note');
+    await tp.click('.menu [data-v="t:agenda"]');
+    await tp.waitForSelector('.info-dlg');
+    await tp.fill('#info-project', 'Pier 9');
+    await tp.fill('#info-series', 'Coordination');
+    await tp.fill('#info-title', 'Coordination #1');
+    await tp.click('.dlg button[value="ok"]');
+    await tp.waitForSelector('.info-dlg', { state: 'detached' });
+    const sec = (name) => tp.locator('.blk-text', { has: tp.locator('.tb-head-btn', { hasText: name }) });
+    ok(await sec('Schedule').locator('.tb-state').textContent() === 'Open' && await tp.locator('.tb-pastbtn').count() === 0, 'each topic says it’s open (nothing before the first meeting)');
+    await sec('Schedule').locator('.tb-ta').click();
+    await tp.keyboard.type('Steel starts 1/5');
+    await sec('Safety').locator('.tb-ta').click();
+    await tp.keyboard.type('Fall protection at the roof edge');
+    await sec('Safety').locator('.tb-state').click();
+    ok(await sec('Safety').locator('.tb-state').textContent() === '✓ Closed' && await sec('Safety').evaluate((n) => n.classList.contains('closed')), 'tap Open: the topic is closed');
+    const c1 = await tp.evaluate(() => window.__notesmith.current.blocks.find((b) => b.head === 'Safety').closed);
+    ok(c1 === true, '(kept)');
+    await tp.evaluate(() => window.__notesmith.flush());
+    await tp.click('#note-menu');
+    await tp.click('.menu [data-v="next-meeting"]');
+    await tp.waitForFunction(() => /#2/.test(window.__notesmith.current.title || ''));
+    const heads = await tp.$$eval('.tb-head-btn', (x) => x.map((e) => e.textContent));
+    ok(!heads.includes('Safety') && heads.includes('Schedule'), 'the next meeting: the closed topic is left off — ' + heads.join(', '));
+    ok((await sec('Schedule').locator('.tb-pastbtn').textContent()).includes('Earlier notes (1)'), 'a topic written under before: “Earlier notes (1)”');
+    await sec('Schedule').locator('.tb-pastbtn').click();
+    const past = await sec('Schedule').locator('.tb-past').textContent();
+    ok(past.includes('#1') && past.includes('Steel starts 1/5'), 'dropped down: what was written under it, meeting by meeting');
+    await sec('Schedule').locator('.tb-ta').click();
+    await tp.keyboard.type('Steel moved to 1/12');
+    await sec('Schedule').locator('.tb-pastbtn').click();
+    ok(await sec('Schedule').locator('.tb-past').count() === 0, 'and folded up again');
+    await tp.evaluate(() => window.__notesmith.flush());
+    await tp.click('#note-menu');
+    await tp.click('.menu [data-v="next-meeting"]');
+    await tp.waitForFunction(() => /#3/.test(window.__notesmith.current.title || ''));
+    await sec('Schedule').locator('.tb-pastbtn').click();
+    const p3 = await sec('Schedule').locator('.tb-past .tp-e').allTextContents();
+    ok(p3.length === 2 && p3[0].includes('#2') && p3[0].includes('1/12') && p3[1].includes('#1'), 'the latest first');
+    await sec('Schedule').locator('.tp-open').first().click();
+    await tp.waitForFunction(() => /#2/.test(window.__notesmith.current.title || ''));
+    ok(true, '“Open #2 →” goes to that meeting');
+    await tp.close();
+  }
+
   ok(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await browser.close();
   console.log(failed ? `\n${failed} failed` : '\nAll passed');
