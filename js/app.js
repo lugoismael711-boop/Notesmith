@@ -10,7 +10,7 @@ import * as S from './sync.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.38.0';
+export const VERSION = '1.39.0';
 
 // ---------- state ----------
 
@@ -370,18 +370,48 @@ const headKey = (h) => tidy(h).toLowerCase().replace(/^\d+[.)]\s*/, '');
 function sectionText(blocks, sec) {
   return blocks.slice(sec.start, sec.end).map((x) => x.type === 'text' ? x.text.replace(/\s+$/, '') : x.type === 'file' ? '📎 ' + x.name : x.type === 'photo' ? '📷 ' + (x.desc || 'Photo') : '').filter((t) => t.trim()).join('\n');
 }
+/** A topic: the ids its sections had and the headings they went by (a section matching either is the topic). */
+const topicMatch = (b) => ({ ids: new Set([topicOf(b)]), heads: new Set([headKey(b.head)]) });
+/** A topic at each meeting of `list` it's in: { id, no, date, head, text, closed }. `all_` numbers the meetings. */
+function topicEntries(list, match, all_ = list) {
+  const out = [];
+  for (const x of list) {
+    const secs = sectionsOf(x.blocks);
+    const sec = secs.find((y) => match.ids.has(topicOf(y.b))) || secs.find((y) => match.heads.has(headKey(y.b.head)));
+    if (sec) out.push({ id: x.id, no: meetingNo(x, all_), date: meetingDate(x), head: sec.b.head, text: sectionText(x.blocks, sec), closed: !!sec.b.closed });
+  }
+  return out;
+}
 /** What was written under a section (the same topic) at the meetings of its series before this one, the latest first. */
 function sectionHistory(n, b) {
   const key = seriesKey(n);
   if (!key || !b.head) return [];
-  const list = seriesMeetings(key), at = list.indexOf(n), t = topicOf(b), hk = headKey(b.head), out = [];
-  for (const x of at < 0 ? list : list.slice(0, at)) {
-    const sec = sectionsOf(x.blocks).find((y) => topicOf(y.b) === t) || sectionsOf(x.blocks).find((y) => headKey(y.b.head) === hk);
-    if (!sec) continue;
-    const text = sectionText(x.blocks, sec);
-    if (text || sec.b.closed) out.push({ id: x.id, no: meetingNo(x, list), date: meetingDate(x), text, closed: !!sec.b.closed });
+  const list = seriesMeetings(key), at = list.indexOf(n);
+  return topicEntries(at < 0 ? list : list.slice(0, at), topicMatch(b), list).filter((e) => e.text || e.closed).reverse();
+}
+/** Every topic of a series, in the order they first came up: { name (its latest heading), match, entries }. */
+function seriesTopics(list) {
+  const groups = [];
+  for (const x of list) for (const { b } of sectionsOf(x.blocks)) {
+    const g = groups.find((t) => t.match.ids.has(topicOf(b)) || t.match.heads.has(headKey(b.head)));
+    if (g) { g.match.ids.add(topicOf(b)); g.match.heads.add(headKey(b.head)); g.name = b.head; } else groups.push({ name: b.head, match: topicMatch(b) });
   }
-  return out.reverse();
+  for (const g of groups) g.entries = topicEntries(list, g.match);
+  return groups;
+}
+const NOTES_SHOWN = 2;     // under a heading: the notes of the last two meetings (all of them in the topic's record)
+/** A topic's whole record: what was written under it at every meeting of the series, the latest first. */
+async function topicLog(n, match, name) {
+  const list = seriesMeetings(seriesKey(n)), es = topicEntries(list, match).reverse();
+  const r = await dialog({
+    title: name,
+    cls: 'dlg-wide topic-dlg',
+    body: `<p class="tl-sub">${esc(meetingOf(n).series || n.project || 'Series')} · every meeting, the latest first</p>
+      ${es.map((e) => `<div class="tl-e${e.id === n.id ? ' on' : ''}"><div class="tp-h"><b>#${e.no}</b>${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}${e.closed ? ' · <span class="tp-closed">Closed</span>' : ''}${e.id === n.id ? ' · this meeting' : ''}<button value="open:${esc(e.id)}" class="tp-open">Open #${e.no} →</button></div>
+        <div class="tp-t">${e.text ? richText(e.text) : '<i class="tl-none">Nothing written</i>'}</div></div>`).join('') || '<p class="ai-none">Not at any meeting yet.</p>'}`,
+    buttons: [{ label: 'Close', value: 'cancel', primary: true }],
+  });
+  if (r.value && r.value.startsWith('open:')) location.hash = '#/n/' + r.value.slice(5);
 }
 /** The sections of the next meeting in a series: the last one's, but those closed, each keeping its topic. */
 function nextSections(last) {
@@ -1615,6 +1645,70 @@ function renderActions() {
     if (same && aiSideBody.scrollTop !== ptop) aiSideBody.scrollTop = ptop;
   }
 }
+// ---------- filtering the action items: by a column (only what's shown; nothing is changed or left out of the minutes) ----------
+const aiFilters = new Map();     // note id → { status, owner, created, target, q }
+const filterOf = () => (cur && aiFilters.get(cur.id)) || {};
+const plusDays = (iso, k) => { const d = new Date(iso + 'T12:00'); d.setDate(d.getDate() + k); return d.toISOString().slice(0, 10); };
+const TARGETS = { overdue: 'Overdue', week: 'Due in the next 7 days', two: 'Due in the next 14 days', none: 'No target', words: 'TBD, ASAP… (words)' };
+function passesFilter(a, f, mday) {
+  if (f.status && a.status !== f.status) return false;
+  if (f.owner) {
+    const ps = partiesOf(a.owner).map((x) => x.toLowerCase());
+    if (f.owner === '-' ? ps.length : !ps.includes(f.owner.toLowerCase())) return false;
+  }
+  if (f.created && a.created !== (f.created === 'here' ? mday : f.created)) return false;
+  if (f.target) {
+    const d = a.due, t = todayISO();
+    const ok = f.target === 'overdue' ? isOverdue(a) : f.target === 'week' ? isISODay(d) && d >= t && d <= plusDays(t, 7)
+      : f.target === 'two' ? isISODay(d) && d >= t && d <= plusDays(t, 14) : f.target === 'none' ? !d : f.target === 'words' ? !!d && !isISODay(d) : true;
+    if (!ok) return false;
+  }
+  if (f.q && !`${a.text} ${a.owner} ${a.note} ${a.nextAct}`.toLowerCase().includes(f.q.toLowerCase())) return false;
+  return true;
+}
+/** What each filter says, for the bar over the table. */
+function filterChips(f) {
+  return [f.status ? ['status', `Status: ${STATUSES[f.status]}`] : null, f.q ? ['q', `Words: “${f.q}”`] : null,
+    f.owner ? ['owner', `Responsible: ${f.owner === '-' ? 'no one yet' : f.owner}`] : null,
+    f.created ? ['created', `Created: ${f.created === 'here' ? 'at this meeting' : fmtDue(f.created)}`] : null,
+    f.target ? ['target', `Target: ${TARGETS[f.target]}`] : null].filter(Boolean);
+}
+function setFilter(k, v) {
+  const f = { ...filterOf() };
+  if (v) f[k] = v; else delete f[k];
+  if (Object.keys(f).length) aiFilters.set(cur.id, f); else aiFilters.delete(cur.id);
+  renderActions();
+}
+/** A column's filter: tap its title. */
+async function filterMenu(btn) {
+  const f = filterOf(), acts = noteActions().filter((a) => a.text.trim()), k = btn.dataset.f, mday = dayOf(meetingDate(cur));
+  const all_ = (key) => ({ label: 'All', value: key + ':', checked: !f[key] });
+  let items;
+  if (k === 'item') {
+    items = [{ note: 'Status' }, all_('status'), ...Object.entries(STATUSES).map(([v, l]) => ({ label: l, value: 'status:' + v, checked: f.status === v })), '-',
+      { label: f.q ? `🔍 Words: “${f.q}”… (change)` : '🔍 Find words…', value: 'find' }, ...(f.q ? [{ label: 'Clear the words', value: 'q:' }] : [])];
+  } else if (k === 'owner') {
+    const people = [...new Map(acts.flatMap((a) => partiesOf(a.owner)).map((p) => [p.toLowerCase(), p])).values()].sort((a, b) => a.localeCompare(b));
+    items = [{ note: 'Responsible party' }, all_('owner'), ...people.map((p) => ({ label: p, value: 'owner:' + p, checked: (f.owner || '').toLowerCase() === p.toLowerCase() })),
+      ...(acts.some((a) => !partiesOf(a.owner).length) ? [{ label: 'No one yet', value: 'owner:-', checked: f.owner === '-' }] : [])];
+  } else if (k === 'created') {
+    const days = [...new Set(acts.map((a) => a.created).filter(Boolean))].sort().reverse().slice(0, 12);
+    items = [{ note: 'Created' }, all_('created'), ...(mday ? [{ label: 'At this meeting', value: 'created:here', checked: f.created === 'here' }] : []), '-',
+      ...days.map((d) => ({ label: fmtDue(d), value: 'created:' + d, checked: f.created === d }))];
+  } else {
+    items = [{ note: 'Target' }, all_('target'), ...Object.entries(TARGETS).map(([v, l]) => ({ label: l, value: 'target:' + v, checked: f.target === v }))];
+  }
+  const v = await menu(btn, items);
+  if (!v) return;
+  if (v === 'find') {
+    const r = await dialog({ title: 'Find action items', body: `<input name="q" class="info-input" placeholder="Words in the item, its responsible party or its notes" value="${esc(f.q || '')}" autocomplete="off" style="width:100%">`,
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Find', value: 'ok', primary: true }], onOpen: (d) => setTimeout(() => d.querySelector('input').select(), 50) });
+    if (r.value === 'ok') setFilter('q', tidy(r.form.elements.q.value));
+    return;
+  }
+  const i = v.indexOf(':');
+  setFilter(v.slice(0, i), v.slice(i + 1));
+}
 function drawActions() {
   const box = actionsBox;
   if (!cur || !isMeeting(cur)) { box.hidden = true; box.innerHTML = ''; aiWrap.hidden = true; placeActions(); return; }
@@ -1622,7 +1716,13 @@ function drawActions() {
   const open = acts.filter((a) => !a.done && a.text.trim()).length;
   const { old, fresh } = actionSections(acts);
   const miss = missingCarry(cur), prev = miss.length ? prevMeeting(cur) : null;
-  const head = '<div class="ai-head" aria-hidden="true"><span class="c"></span><span class="n">#</span><span class="t">Action item</span><span class="o">Responsible party</span><span class="r">Created</span><span class="u">Target</span><span class="d"></span></div>';
+  // the column titles filter the items; what's filtered, over the table
+  const f = filterOf(), fon = (...k) => (k.some((x) => f[x]) ? ' on' : ''), mday = dayOf(meetingDate(cur)), filtered = Object.keys(f).length > 0;
+  const fh = (cls, k, label, ...keys) => `<button type="button" class="${cls} ai-fh${fon(...keys)}" data-f="${k}" title="Filter by ${label.toLowerCase()}">${label} <span aria-hidden="true">▾</span></button>`;
+  const head = `<div class="ai-head"><span class="c"></span><span class="n">#</span>${fh('t', 'item', 'Action item', 'status', 'q')}${fh('o', 'owner', 'Responsible party', 'owner')}${fh('r', 'created', 'Created', 'created')}${fh('u', 'target', 'Target', 'target')}<span class="d"></span></div>`;
+  const shown = (list) => (filtered ? list.filter((a) => !a.text.trim() || passesFilter(a, f, mday)) : list);
+  const oldS = shown(old), freshS = shown(fresh), withText = acts.filter((a) => a.text.trim()).length;
+  const none = '<p class="ai-none">Nothing here matches the filter.</p>';
   const row = (a) => {
     const num = itemNum(a, no), h = a.carried ? itemHistory(a.id, cur) : [], down = aiNotesOpen.has(cur.id + ':' + a.id);
     // the notes, folded: the latest one (this meeting's, or the last meeting's) and the status, at a glance
@@ -1671,13 +1771,14 @@ function drawActions() {
   };
   const m = meetingOf(cur);
   box.innerHTML = `${key ? `<div class="ai-title"><button type="button" class="ai-log">☰ ${esc(m.series || cur.project || 'Series')} log</button></div>` : ''}
+    ${filtered ? `<div class="ai-fbar"><span class="ai-fcount">Showing ${[...oldS, ...freshS].filter((a) => a.text.trim()).length} of ${withText}</span>${filterChips(f).map(([k, t]) => `<button type="button" class="ai-fchip" data-clear="${k}" title="Take this filter off">${esc(t)} ✕</button>`).join('')}<button type="button" class="ai-fclear">Clear filters</button></div>` : ''}
     ${old.length || miss.length ? `<div class="ai-review">
       <div class="ai-sec"><b>Review first:</b> open items from earlier meetings${old.length ? ` <span>(${old.filter((a) => !a.done).length} open)</span>` : ''}</div>
       ${miss.length ? `<button type="button" class="ai-bring">↓ Bring in ${miss.length} open item${miss.length > 1 ? 's' : ''} from “${esc(noteTitle(prev))}”</button>` : ''}
-      ${old.length ? head + old.map(row).join('') : ''}
+      ${old.length ? head + (oldS.length ? oldS.map(row).join('') : none) : ''}
     </div>
     <div class="ai-sec ai-sec-new"><b>New action items</b></div>` : ''}
-    ${fresh.length ? head + fresh.map(row).join('') : ''}
+    ${fresh.length ? head + (freshS.length ? freshS.map(row).join('') : none) : ''}
     ${fresh.length ? '' : `<p class="ai-none">${old.length || miss.length ? 'No new action items yet.' : 'No action items yet.'}</p>`}
     <button type="button" class="ai-add">＋ Add action item</button>`;
   // the bar: what's there, at a glance; tap it to drop the table down
@@ -1955,6 +2056,11 @@ actionsEl.addEventListener('keydown', (e) => {
 });
 actionsEl.addEventListener('click', async (e) => {
   if (e.target.closest('.ai-add')) return addAction();
+  const fhb = e.target.closest('.ai-fh');
+  if (fhb) return filterMenu(fhb);
+  const chip = e.target.closest('.ai-fchip');
+  if (chip) return setFilter(chip.dataset.clear, '');
+  if (e.target.closest('.ai-fclear')) { aiFilters.delete(cur.id); renderActions(); return; }
   const nb = e.target.closest('.ai-notes-btn');
   if (nb) {
     const id = nb.closest('.ai-row').dataset.ai, k = cur.id + ':' + id;
@@ -3355,12 +3461,12 @@ function textBlockEl(b, i) {
   const ph = b.head ? b.hint || '' : only ? (IS_DESKTOP ? 'Type here, or drop files on the page' : 'Write here with Apple Pencil, or type') : '';
   return el(`<div class="blk blk-text${b.head ? ' has-head' : ''}${meet && b.closed ? ' closed' : ''}" data-id="${esc(b.id)}">
     ${b.head ? `<div class="tb-head"><button type="button" class="tb-head-btn" aria-label="Section: ${esc(b.head)}. Section options">${esc(b.head)}</button>${meet ? `<button type="button" class="tb-state" aria-pressed="${!!b.closed}" title="${b.closed ? 'Closed: left off the next meeting. Tap to reopen' : 'Open: on the next meeting too. Tap to close'}">${b.closed ? '✓ Closed' : 'Open'}</button>` : ''}${h.length ? `<button type="button" class="tb-pastbtn" aria-expanded="${!!down}">${down ? '▾' : '▸'} Earlier notes <span>(${h.length})</span></button>` : ''}</div>` : ''}
-    ${down ? `<div class="tb-past">${h.map((e) => `<div class="tp-e"><div class="tp-h"><b>#${e.no}</b>${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}${e.closed ? ' · <span class="tp-closed">Closed</span>' : ''}<button type="button" class="tp-open" data-open="${esc(e.id)}">Open #${e.no} →</button></div>${e.text ? `<div class="tp-t">${richText(e.text)}</div>` : ''}</div>`).join('')}</div>` : ''}
     <div class="tb">
       <textarea class="tb-ta" rows="1" autocapitalize="sentences" autocomplete="off" spellcheck="true"
         aria-label="${b.head ? esc(b.head) : 'Text'}" ${ph ? `placeholder="${esc(ph)}"` : ''}>${esc(b.text)}</textarea>
       <div class="caret" aria-hidden="true" hidden></div>
     </div>
+    ${down ? `<div class="tb-past">${h.slice(0, NOTES_SHOWN).map((e) => `<div class="tp-e"><div class="tp-h"><b>#${e.no}</b>${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}${e.closed ? ' · <span class="tp-closed">Closed</span>' : ''}<button type="button" class="tp-open" data-open="${esc(e.id)}">Open #${e.no} →</button></div>${e.text ? `<div class="tp-t">${richText(e.text)}</div>` : ''}</div>`).join('')}<div class="tp-foot"><span>${h.length > NOTES_SHOWN ? `The last ${NOTES_SHOWN} of ${h.length} meetings` : ''}</span><button type="button" class="tp-all">☰ Every meeting on this topic →</button></div></div>` : ''}
   </div>`);
 }
 
@@ -3391,14 +3497,20 @@ function photoBlockEl(b, k = 0) {
   return e;
 }
 
+let blkLastId = null;
 function renderBlocks() {
-  renderBlocks_();
-  freezePage();
+  // the same note again (a topic's earlier notes dropped down, closed, a section moved…): the page stays where it is
+  // (while it's drawn again it's briefly shorter, and the browser would scroll it up)
+  const same = cur && blkLastId === cur.id, sc = $('#note-scroll'), top = sc.scrollTop;
+  blkLastId = cur ? cur.id : null;
+  try { renderBlocks_(); freezePage(); } finally {
+    if (same && sc.scrollTop !== top) sc.scrollTop = top;
+  }
 }
 function renderBlocks_() {
   const box = $('#blocks');
   if (box.contains(aiWrap)) $('#note-meeting').after(aiWrap);
-  const active = document.activeElement && document.activeElement.closest && document.activeElement.closest('.blk-text');
+  const active = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('tb-ta') && document.activeElement.closest('.blk-text');
   const keep = active && { id: active.dataset.id, s: document.activeElement.selectionStart, e: document.activeElement.selectionEnd };
   // Files already on the page stay put while they're in the same order: moved, a PDF would load again.
   const old = new Map($$(':scope > .blk-file', box).map((n) => [n.dataset.id, n]));
@@ -3796,7 +3908,7 @@ blocksEl.addEventListener('input', (e) => {
   const b = blockById(ta.closest('.blk').dataset.id);
   if (!b) return;
   placeAtCursor(ta, b, e);
-  if (!e.isComposing) L.tidyLists(ta);
+  if (!e.isComposing) { autoBullet(ta); L.tidyLists(ta); }
   if (b.text === ta.value) { autosize(ta); return; }
   pushUndo(!keyStep);
   keyStep = false;
@@ -3814,14 +3926,25 @@ const rememberFocus = (ta) => {
 for (const t of ['click', 'keyup', 'focusin']) {
   blocksEl.addEventListener(t, (e) => {
     if (!e.target.classList.contains('tb-ta')) return;
+    if (t === 'focusin') startBullet(e.target);
     rememberFocus(e.target);
     if (t === 'click' || t === 'keyup') markCaret(e.target);     // you put the cursor here
     if (t === 'keyup' || kbdOn()) keepCaretInView(e.target); else drawCaret(e.target, true);
     document.body.classList.add('typing');
   });
 }
+/** A section's notes are bullets: an empty one starts with one (taken off again if nothing's written after it). */
+function startBullet(ta) {
+  const blk = ta.closest('.blk'), b = blk && blockById(blk.dataset.id);
+  if (!b || !b.head || ta.value || ta.readOnly) return;
+  ta.value = b.text = BULLET;
+  ta.setSelectionRange(BULLET.length, BULLET.length);
+  autosize(ta);
+}
 blocksEl.addEventListener('focusout', (e) => {
   if (!e.target.classList.contains('tb-ta')) return;
+  const ob = blockById(e.target.closest('.blk').dataset.id);
+  if (ob && ob.head && e.target.value.trim() === BULLET.trim()) { e.target.value = ob.text = ''; autosize(e.target); save(); }
   rememberFocus(e.target);
   drawCaret(e.target);
   setTimeout(() => { if (!(document.activeElement && document.activeElement.classList.contains('tb-ta'))) document.body.classList.remove('typing'); }, 0);
@@ -4201,6 +4324,7 @@ blocksEl.addEventListener('click', async (e) => {
     renderBlocks();
     return;
   }
+  if (e.target.closest('.tp-all')) return topicLog(cur, topicMatch(b), b.head);
   const op = e.target.closest('.tp-open');
   if (op) { location.hash = '#/n/' + op.dataset.open; return; }
   const head = e.target.closest('.tb-head-btn');
@@ -4857,6 +4981,7 @@ async function seriesLog(n) {
   const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note.trim()).replace(/\n/g, '<br>')}</div>` : ''}${e.a.nextAct.trim() ? `<div class="sl-note">Next action: ${esc(e.a.nextAct)}${nextWhoWhen(e.a.nextOwner.trim() ? nextOwnerOf(e.a) : '', e.a.nextDue)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
     `<td><button value="open:${esc(e.lastId)}" class="sl-link">#${e.last}</button></td></tr>`;
   const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Responsible party</th><th>Created</th><th>Target</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
+  const topics = seriesTopics(list);
   const r = await dialog({
     title: `${name}${n.project && m.series ? ' · ' + n.project : ''}`,
     cls: 'dlg-wide series-dlg',
@@ -4864,10 +4989,12 @@ async function seriesLog(n) {
       <ul class="sl-meetings">${list.map((x) => { const xm = meetingOf(x), k = openActions(x); return `<li><button value="open:${esc(x.id)}" class="${x === n ? 'on' : ''}">
         <b>#${meetingNo(x, list)}</b><span>${esc(noteTitle(x))}</span><i>${esc(typeOf(x).label)} · ${esc(fmtCreated(xm.when || x.created))}${k ? ` · ${k} open` : ''}</i></button>${agendaCopyOf(x) ? `<button value="open:${esc(agendaCopyOf(x).id)}" class="sl-agenda">📄 Agenda, as it was</button>` : ''}</li>`; }).join('')}</ul>
       <div class="sec-title">Open action items (${openOnes.length})</div>${table(openOnes)}
-      <details class="sl-closed"><summary>Closed (${its.length - openOnes.length})</summary>${table(its.filter((e) => e.a.status === 'closed'))}</details>`,
+      <details class="sl-closed"><summary>Closed (${its.length - openOnes.length})</summary>${table(its.filter((e) => e.a.status === 'closed'))}</details>
+      ${topics.length ? `<div class="sec-title">Topics: the notes of every meeting (${topics.length})</div><ul class="sl-topics">${topics.map((t, i) => { const w = t.entries.filter((e) => e.text).length, last = t.entries[t.entries.length - 1]; return `<li><button value="topic:${i}"><b>${esc(t.name)}</b><i>${w ? `notes at ${w} meeting${w > 1 ? 's' : ''}` : 'nothing written yet'}${last && last.closed ? ` · closed at #${last.no}` : ''}</i></button></li>`; }).join('')}</ul>` : ''}`,
     buttons: [{ label: 'Close', value: 'cancel' }, { label: '＋ Next meeting', value: 'next', primary: true }],
   });
   if (r.value === 'next') nextInSeries(list[list.length - 1] || n);
+  else if (r.value && r.value.startsWith('topic:')) { const t = topics[+r.value.slice(6)]; if (t) topicLog(n, t.match, t.name); }
   else if (r.value && r.value.startsWith('open:')) location.hash = '#/n/' + r.value.slice(5);
 }
 
