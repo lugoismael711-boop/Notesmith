@@ -1239,8 +1239,8 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.keyboard.type('Sunny, 72°');
   await page.click(secTa(3));
   await page.keyboard.type('Water at the stair 2 slab edge');
-  n = await noteWhen((x) => x.blocks[3] && x.blocks[3].text === 'Water at the stair 2 slab edge');
-  ok(n.blocks[0].head === 'Weather' && n.blocks[0].text === 'Sunny, 72°' && n.blocks[3].text === 'Water at the stair 2 slab edge', 'what’s written goes in its section');
+  n = await noteWhen((x) => x.blocks[3] && x.blocks[3].text === '•\u00a0Water at the stair 2 slab edge');
+  ok(n.blocks[0].head === 'Weather' && n.blocks[0].text === '•\u00a0Sunny, 72°' && n.blocks[3].text === '•\u00a0Water at the stair 2 slab edge', 'what’s written goes in its section, as bullets');
   const onLines = () => page.evaluate(() => {
     const lt = parseFloat(getComputedStyle(document.querySelector('#blocks')).getPropertyValue('--lt'));
     return [...document.querySelectorAll('.blk')].every((b) => Math.abs(b.getBoundingClientRect().height / lt - Math.round(b.getBoundingClientRect().height / lt)) < 0.05);
@@ -1253,7 +1253,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForSelector('.info-dlg', { state: 'detached' });
   await page.click('#blocks .tb-head-btn:has-text("Deficiencies")');
   await page.click('.menu [data-v="up"]');
-  ok((await heads()).join() === 'Weather,On site,Deficiencies,Work in place,Safety,Follow-up' && (await note()).blocks[2].text === 'Water at the stair 2 slab edge',
+  ok((await heads()).join() === 'Weather,On site,Deficiencies,Work in place,Safety,Follow-up' && (await note()).blocks[2].text === '•\u00a0Water at the stair 2 slab edge',
     'tap a heading: rename it, move it up (its writing goes with it)');
   await page.click('#blocks .tb-head-btn:has-text("Safety")');
   await page.click('.menu [data-v="add"]');
@@ -1918,6 +1918,61 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await fp.close();
   }
 
+  console.log('Action items: filtered by a column');
+  {
+    const fp = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    fp.on('pageerror', (e) => errs.push(e.message));
+    await fp.goto(URL_);
+    await fp.waitForSelector('#new-note');
+    await fp.click('#new-note');
+    await fp.click('.menu [data-v="t:meeting"]');
+    await fp.waitForSelector('.info-dlg');
+    await fp.fill('#info-project', 'Filter Job');
+    await fp.fill('#info-title', 'Filter test');
+    await fp.click('.dlg button[value="ok"]');
+    await fp.waitForSelector('.info-dlg', { state: 'detached' });
+    await fp.evaluate(() => {
+      const n = window.__notesmith.current, A = (id, text, owner, due, status, seq) => ({ id, text, owner, created: '2026-12-01', due, status, done: status === 'closed', seq, note: id === 'f3' ? 'waiting on the crane' : '', nextAct: '', nextDue: '', nextOwner: '', files: [] });
+      n.meeting.actions = [A('f1', 'Order rebar', 'Paul', '2020-01-02', 'open', 1), A('f2', 'Issue the logistics plan', 'Ana Ruiz', 'TBD', 'hold', 2),
+        A('f3', 'Confirm the crane date', 'Paul, Ana Ruiz', '', 'open', 3), A('f4', 'Send the hardware schedule', 'Pat', '2099-01-01', 'closed', 4)];
+    });
+    await fp.evaluate(() => window.__notesmith.flush());
+    const fid = await fp.evaluate(() => window.__notesmith.current.id);
+    await fp.evaluate(() => { location.hash = ''; });
+    await fp.waitForFunction(() => !window.__notesmith.current);
+    await fp.evaluate((id) => { location.hash = '#/n/' + id; }, fid);
+    await fp.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.meeting.actions.length === 4);
+    if (!(await fp.isVisible('#note-actions'))) await fp.click('#ai-fold .aif-toggle');
+    await fp.evaluate(() => { const b = [...document.querySelectorAll('#note-actions .ai-fh')]; if (!b.length) throw new Error('no filter buttons'); });
+    const nums = () => fp.$$eval('#note-actions .ai-row .ai-text', (x) => x.map((e) => e.value));
+    await fp.click('#note-actions .ai-fh[data-f="owner"]');
+    const people = await fp.$$eval('.menu button', (x) => x.map((e) => e.textContent.trim()));
+    ok(people.join() === '✓All,Ana Ruiz,Pat,Paul', 'Responsible party ▾: everyone on the items — ' + people.join(', '));
+    await fp.click('.menu [data-v="owner:Paul"]');
+    ok((await nums()).join() === 'Order rebar,Confirm the crane date' && (await fp.textContent('.ai-fbar')).includes('Showing 2 of 4'), 'filtered: only Paul’s (shared ones too), “Showing 2 of 4”');
+    await fp.click('#note-actions .ai-fh[data-f="target"]');
+    await fp.click('.menu [data-v="target:overdue"]');
+    ok((await nums()).join() === 'Order rebar' && await fp.locator('.ai-fchip').count() === 2, 'Target ▾ Overdue, on top of it');
+    await fp.click('.ai-fchip[data-clear="owner"]');
+    ok((await nums()).join() === 'Order rebar', '✕ on a filter takes it off');
+    await fp.click('.ai-fclear');
+    ok((await nums()).length === 4 && await fp.locator('.ai-fbar').count() === 0, 'Clear filters: all of them again');
+    await fp.click('#note-actions .ai-fh[data-f="item"]');
+    await fp.click('.menu [data-v="status:hold"]');
+    ok((await nums()).join() === 'Issue the logistics plan', 'Action item ▾: by status');
+    await fp.click('#note-actions .ai-fh[data-f="item"]');
+    await fp.click('.menu [data-v="status:"]');
+    await fp.click('#note-actions .ai-fh[data-f="item"]');
+    await fp.click('.menu [data-v="find"]');
+    await fp.fill('.dlg input[name="q"]', 'crane');
+    await fp.click('.dlg button[value="ok"]');
+    await fp.waitForSelector('.ai-fchip[data-clear="q"]');
+    ok((await nums()).join() === 'Confirm the crane date', '…or by words (in the item or its notes)');
+    const saved = await fp.evaluate(() => window.__notesmith.current.meeting.actions.length);
+    ok(saved === 4, 'nothing is changed: it’s only what’s shown');
+    await fp.close();
+  }
+
   console.log('Agenda topics: open or closed, and what was written under them before');
   {
     const tp = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -1960,12 +2015,53 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await tp.click('#note-menu');
     await tp.click('.menu [data-v="next-meeting"]');
     await tp.waitForFunction(() => /#3/.test(window.__notesmith.current.title || ''));
+    // the page stays where it is when the earlier notes drop down (and fold up)
+    await tp.setViewportSize({ width: 1280, height: 420 });
+    await sec('Schedule').locator('.tb-ta').click();
+    await tp.keyboard.press('End');
+    const headTop = () => sec('Schedule').locator('.tb-head-btn').evaluate((x) => Math.round(x.getBoundingClientRect().top));
+    await tp.evaluate(() => { const sc = document.querySelector('#note-scroll'), h = [...document.querySelectorAll('.tb-head-btn')].find((x) => x.textContent === 'Schedule'); sc.scrollTop += h.getBoundingClientRect().top - 250; });
+    await tp.waitForTimeout(200);
+    const t0 = await headTop(), s0 = await tp.evaluate(() => document.querySelector('#note-scroll').scrollTop);
+    await sec('Schedule').locator('.tb-pastbtn').click();
+    await tp.waitForTimeout(200);
+    const t1 = await headTop();
+    await sec('Schedule').locator('.tb-pastbtn').click();
+    await tp.waitForTimeout(200);
+    const t2 = await headTop();
+    ok(s0 > 0 && Math.abs(t1 - t0) <= 1 && Math.abs(t2 - t0) <= 1, `the page doesn’t move when they drop down or fold up (heading at ${t0}, ${t1}, ${t2})`);
+    await tp.setViewportSize({ width: 1280, height: 900 });
     await sec('Schedule').locator('.tb-pastbtn').click();
     const p3 = await sec('Schedule').locator('.tb-past .tp-e').allTextContents();
     ok(p3.length === 2 && p3[0].includes('#2') && p3[0].includes('1/12') && p3[1].includes('#1'), 'the latest first');
+    const pastY = await sec('Schedule').evaluate((n) => n.querySelector('.tb-past').getBoundingClientRect().top > n.querySelector('.tb-ta').getBoundingClientRect().top);
+    ok(pastY, 'under this meeting’s notes');
+    await sec('Schedule').locator('.tb-ta').click();
+    ok((await sec('Schedule').locator('.tb-ta').inputValue()) === '•\u00a0', 'a topic’s notes start with a bullet');
+    await tp.keyboard.type('Steel on site 1/19');
+    await tp.evaluate(() => window.__notesmith.flush());
     await sec('Schedule').locator('.tp-open').first().click();
     await tp.waitForFunction(() => /#2/.test(window.__notesmith.current.title || ''));
     ok(true, '“Open #2 →” goes to that meeting');
+    await tp.click('#note-menu');
+    await tp.click('.menu [data-v="next-meeting"]');
+    await tp.waitForFunction(() => /#4/.test(window.__notesmith.current.title || ''));
+    await sec('Schedule').locator('.tb-pastbtn').click();
+    ok(await sec('Schedule').locator('.tp-e').count() === 2 && (await sec('Schedule').locator('.tp-foot').textContent()).includes('The last 2 of 3 meetings'), 'only the last two meetings under the heading');
+    await sec('Schedule').locator('.tp-all').click();
+    await tp.waitForSelector('.topic-dlg');
+    const rec = await tp.$$eval('.topic-dlg .tl-e', (x) => x.map((e) => e.textContent));
+    ok(rec.length === 4 && rec[0].includes('#4') && rec[1].includes('Steel on site 1/19') && rec[3].includes('Steel starts 1/5'), '☰ Every meeting on this topic: its whole record, the latest first');
+    await tp.click('.topic-dlg button[value="cancel"]');
+    await tp.click('#note-menu');
+    await tp.click('.menu [data-v="series-log"]');
+    await tp.waitForSelector('.series-dlg');
+    const tl = await tp.$$eval('.sl-topics button', (x) => x.map((e) => e.textContent));
+    ok(tl.some((t) => t.includes('Schedule') && t.includes('notes at 3 meetings')) && tl.some((t) => t.includes('Safety') && t.includes('closed at #1')), 'the series log lists every topic — ' + tl.join(' | '));
+    await tp.click('.sl-topics button:has-text("Schedule")');
+    await tp.waitForSelector('.topic-dlg');
+    ok(await tp.locator('.topic-dlg .tl-e').count() === 4, 'each opens its record');
+    await tp.click('.topic-dlg button[value="cancel"]');
     await tp.close();
   }
 
