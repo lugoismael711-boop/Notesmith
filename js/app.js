@@ -10,7 +10,7 @@ import * as S from './sync.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.37.1';
+export const VERSION = '1.38.0';
 
 // ---------- state ----------
 
@@ -362,6 +362,32 @@ function itemNum(a, no) {
   if (a.parent && a.pnum) return `${a.pnum}.${pad2(a.sub)}`;
   const f = a.carried ? a.from : no;
   return f ? `${f}.${pad2(a.seq)}` : String(a.seq || '');
+}
+/** A section's topic across a series: the id it was given at its first meeting (kept from one to the next), or its heading. */
+const topicOf = (b) => b.topic || b.id;
+const headKey = (h) => tidy(h).toLowerCase().replace(/^\d+[.)]\s*/, '');
+/** What a section holds: its text, and the files and photos in it (by name). */
+function sectionText(blocks, sec) {
+  return blocks.slice(sec.start, sec.end).map((x) => x.type === 'text' ? x.text.replace(/\s+$/, '') : x.type === 'file' ? '📎 ' + x.name : x.type === 'photo' ? '📷 ' + (x.desc || 'Photo') : '').filter((t) => t.trim()).join('\n');
+}
+/** What was written under a section (the same topic) at the meetings of its series before this one, the latest first. */
+function sectionHistory(n, b) {
+  const key = seriesKey(n);
+  if (!key || !b.head) return [];
+  const list = seriesMeetings(key), at = list.indexOf(n), t = topicOf(b), hk = headKey(b.head), out = [];
+  for (const x of at < 0 ? list : list.slice(0, at)) {
+    const sec = sectionsOf(x.blocks).find((y) => topicOf(y.b) === t) || sectionsOf(x.blocks).find((y) => headKey(y.b.head) === hk);
+    if (!sec) continue;
+    const text = sectionText(x.blocks, sec);
+    if (text || sec.b.closed) out.push({ id: x.id, no: meetingNo(x, list), date: meetingDate(x), text, closed: !!sec.b.closed });
+  }
+  return out.reverse();
+}
+/** The sections of the next meeting in a series: the last one's, but those closed, each keeping its topic. */
+function nextSections(last) {
+  const secs = sectionsOf(last.blocks), open = secs.filter((x) => !x.b.closed);
+  const blocks = open.map((x) => ({ id: uid('b'), type: 'text', text: '', head: x.b.head, topic: topicOf(x.b), ...(x.b.hint ? { hint: x.b.hint } : {}) }));
+  return { blocks, closed: secs.length - open.length };
 }
 /** Who's responsible for an item's next action: its own party, or the item's. */
 const nextOwnerOf = (a) => partiesOf(a.nextOwner || '').join(', ') || a.owner;
@@ -1021,7 +1047,7 @@ for (const box of [$('#note-list'), $('#folder-bar')]) {
 }
 async function createNote(type = 'note', info = null) {
   const n = newNote(type);
-  if (info) { n.title = info.title; n.project = info.project; n.created = info.created; n.meeting = info.meeting; }
+  if (info) { n.title = info.title; n.project = info.project; n.created = info.created; n.meeting = info.meeting; if (info.blocks) n.blocks = info.blocks; }
   all.unshift(n);
   openNote(n.id);                    // open at once: what's written next goes into it
   location.hash = '#/n/' + n.id;
@@ -3256,6 +3282,8 @@ async function newDocument(type) {
   const list = seriesMeetings(key), last = list[list.length - 1];
   if (last) {
     v.meeting.actions = carryFrom(last);
+    const ns = nextSections(last);
+    if (ns.blocks.length) v.blocks = normalize(ns.blocks);
     if (!v.meeting.number) v.meeting.number = nextNumber(key);
     if (!v.meeting.attendees.length) v.meeting.attendees = meetingOf(last).attendees.map((a) => ({ name: a.name, company: a.company }));
   }
@@ -3320,11 +3348,14 @@ $('#note-title').addEventListener('keydown', (e) => {
 
 // ---------- blocks ----------
 
+const pastOpen = new Set();     // the sections whose earlier notes are dropped down (cur.id:block id)
 function textBlockEl(b, i) {
-  const only = cur.blocks.length === 1;
+  const only = cur.blocks.length === 1, meet = b.head && isMeeting(cur);
+  const h = meet ? sectionHistory(cur, b) : [], down = h.length && pastOpen.has(cur.id + ':' + b.id);
   const ph = b.head ? b.hint || '' : only ? (IS_DESKTOP ? 'Type here, or drop files on the page' : 'Write here with Apple Pencil, or type') : '';
-  return el(`<div class="blk blk-text${b.head ? ' has-head' : ''}" data-id="${esc(b.id)}">
-    ${b.head ? `<div class="tb-head"><button type="button" class="tb-head-btn" aria-label="Section: ${esc(b.head)}. Section options">${esc(b.head)}</button></div>` : ''}
+  return el(`<div class="blk blk-text${b.head ? ' has-head' : ''}${meet && b.closed ? ' closed' : ''}" data-id="${esc(b.id)}">
+    ${b.head ? `<div class="tb-head"><button type="button" class="tb-head-btn" aria-label="Section: ${esc(b.head)}. Section options">${esc(b.head)}</button>${meet ? `<button type="button" class="tb-state" aria-pressed="${!!b.closed}" title="${b.closed ? 'Closed: left off the next meeting. Tap to reopen' : 'Open: on the next meeting too. Tap to close'}">${b.closed ? '✓ Closed' : 'Open'}</button>` : ''}${h.length ? `<button type="button" class="tb-pastbtn" aria-expanded="${!!down}">${down ? '▾' : '▸'} Earlier notes <span>(${h.length})</span></button>` : ''}</div>` : ''}
+    ${down ? `<div class="tb-past">${h.map((e) => `<div class="tp-e"><div class="tp-h"><b>#${e.no}</b>${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}${e.closed ? ' · <span class="tp-closed">Closed</span>' : ''}<button type="button" class="tp-open" data-open="${esc(e.id)}">Open #${e.no} →</button></div>${e.text ? `<div class="tp-t">${richText(e.text)}</div>` : ''}</div>`).join('')}</div>` : ''}
     <div class="tb">
       <textarea class="tb-ta" rows="1" autocapitalize="sentences" autocomplete="off" spellcheck="true"
         aria-label="${b.head ? esc(b.head) : 'Text'}" ${ph ? `placeholder="${esc(ph)}"` : ''}>${esc(b.text)}</textarea>
@@ -3400,7 +3431,7 @@ function lineUpBlocks() {
     const lp = parseFloat(v.dataset.lp) || lt;
     v.style.marginTop = (((rule - 0.78 * lp) % lt) + lt) % lt + 'px';
   }
-  for (const b of $$('.blk-ink, .blk-photo, .blk-file', box)) snapBlock(b);
+  for (const b of $$('.blk-ink, .blk-photo, .blk-file, .tb-past', box)) snapBlock(b);
 }
 function snapBlock(node) {
   const lt = lineHeight();
@@ -3511,6 +3542,14 @@ async function deleteSection(k) {
   toast('Section deleted', 'Undo', undo);
 }
 /** Tap a heading: rename, add another below, move, or remove the section. */
+/** A topic closed (dealt with: left off the next meeting of the series) or open again. */
+function setTopicClosed(b, closed) {
+  pushUndo();
+  if (closed) b.closed = true; else delete b.closed;
+  save();
+  renderBlocks();
+  toast(closed ? `“${b.head}” closed: it’s left off the next meeting` : `“${b.head}” is open again`, 'Undo', undo);
+}
 async function sectionMenu(b, anchor) {
   const secs = sectionsOf(cur.blocks), k = secs.findIndex((s) => s.b === b);
   if (k < 0) return;
@@ -3522,6 +3561,7 @@ async function sectionMenu(b, anchor) {
     { label: '↑ Move up', value: 'up', disabled: k === 0 },
     { label: '↓ Move down', value: 'down', disabled: k === secs.length - 1 },
     '-',
+    ...(isMeeting(cur) && !cur.agendaOf ? [b.closed ? { label: '↺ Reopen this topic', value: 'reopen' } : { label: '✓ Close this topic (left off the next meeting)', value: 'close' }, '-'] : []),
     ...(isMeeting(cur) ? (actionsAnchor(cur) === b ? [{ label: '↥ Move the action items to the top', value: 'acts-top' }]
       : [{ label: '☑ Put the action items here', value: 'acts-here' }]) : []),
     '-',
@@ -3540,6 +3580,7 @@ async function sectionMenu(b, anchor) {
     const name = await askSectionName('Add a section');
     if (name) addSection(name, secs[k].end);
   } else if (v === 'up' || v === 'down') moveSection(k, v === 'up' ? -1 : 1);
+  else if (v === 'close' || v === 'reopen') setTopicClosed(b, v === 'close');
   else if (v === 'acts-here' || v === 'acts-top') {
     pushUndo();
     cur.meeting = { ...meetingOf(cur), actionsAt: v === 'acts-top' ? 'top' : b.id };
@@ -4153,6 +4194,15 @@ blocksEl.addEventListener('click', async (e) => {
   }
   const b = blockById(blk.dataset.id);
   if (!b) return;
+  if (e.target.closest('.tb-state')) { if (!cur.agendaOf) setTopicClosed(b, !b.closed); return; }
+  if (e.target.closest('.tb-pastbtn')) {
+    const k = cur.id + ':' + b.id;
+    if (pastOpen.has(k)) pastOpen.delete(k); else pastOpen.add(k);
+    renderBlocks();
+    return;
+  }
+  const op = e.target.closest('.tp-open');
+  if (op) { location.hash = '#/n/' + op.dataset.open; return; }
   const head = e.target.closest('.tb-head-btn');
   if (head) return sectionMenu(b, head);
   if (e.target.closest('.ink-view')) return editInk(b);
@@ -4767,8 +4817,8 @@ async function nextInSeries(src) {
     key = seriesKey(src);
   }
   const list = seriesMeetings(key), last = list[list.length - 1], lm = meetingOf(last), no = nextNumber(key);
-  const n = newNote('agenda'), secs = sectionsOf(last.blocks).map((x) => [x.b.head, x.b.hint || '']);
-  if (secs.length) n.blocks = normalize(sectionBlocks(secs));
+  const n = newNote('agenda'), ns = nextSections(last);
+  if (ns.blocks.length) n.blocks = normalize(ns.blocks);
   n.title = lm.series ? `${lm.series} #${no}` : /#\s*\d+/.test(last.title || '') ? last.title.replace(/#\s*\d+/, '#' + no) : `${noteTitle(last)} #${no}`;
   n.project = last.project || '';
   if (last.folder) n.folder = last.folder; else delete n.folder;
@@ -4781,7 +4831,7 @@ async function nextInSeries(src) {
   openNote(n.id);
   location.hash = '#/n/' + n.id;
   await flush(n);
-  toast(`Agenda for #${no}${carried.length ? `: ${carried.length} open item${carried.length > 1 ? 's' : ''} carried over, to review first` : ''}`, 'Details', () => editInfo('meeting'), 7000);
+  toast(`Agenda for #${no}${carried.length ? `: ${carried.length} open item${carried.length > 1 ? 's' : ''} carried over, to review first` : ''}${ns.closed ? ` · ${ns.closed} closed topic${ns.closed > 1 ? 's' : ''} left off` : ''}`, 'Details', () => editInfo('meeting'), 7000);
 }
 
 /** A series at a glance: its meetings, and every action item with where it stands now and where it came from. */
@@ -5323,7 +5373,7 @@ async function noteHTML(n, print = false, embed = false, mail = false) {
   for (const b of n.blocks) {
     if (doc && b.type === 'text') {          // a section: its heading (numbered), then its lines, with real bullets
       const show = b.head && (agenda || !empty.has(b.id));
-      if (show) parts.push(`<div class="sec"><h4><span class="no">${++item}.</span> ${esc(b.head)}</h4>${b.text.trim() ? richText(b.text) : ''}</div>`);
+      if (show) parts.push(`<div class="sec"><h4><span class="no">${++item}.</span> ${esc(b.head)}${b.closed ? ' <span class="pill c">Closed</span>' : ''}</h4>${b.text.trim() ? richText(b.text) : ''}</div>`);
       else if (b.text.trim()) parts.push(`<div class="sec nohead">${richText(b.text)}</div>`);
       continue;
     }
