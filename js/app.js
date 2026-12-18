@@ -10,7 +10,7 @@ import * as S from './sync.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.39.0';
+export const VERSION = '1.40.0';
 
 // ---------- state ----------
 
@@ -1156,6 +1156,8 @@ const journalCtx = () => ({
   syncBadge, openSync: () => syncDialog(),
   pageNames, findLines, openLine, renamePage, openFile: openLinkedFile,
   showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch(),
+  // a big area to write in with the Pencil: on an iPad (or wherever a Pencil has been used)
+  writePad: () => !IS_COMPUTER || penSeen(), inputMode: () => (kbdOn() ? 'text' : 'none'),
 });
 const journalUI = J.wireJournal(journalBox, journalCtx);
 /** ((id)): the line with that id, anywhere. */

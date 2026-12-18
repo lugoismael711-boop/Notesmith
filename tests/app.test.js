@@ -1918,6 +1918,34 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await fp.close();
   }
 
+  console.log('The journal on the iPad: a big area to write in');
+  {
+    const jp = await ctx.newPage();
+    jp.on('pageerror', (e) => errs.push(e.message));
+    await jp.goto(URL_);
+    await jp.waitForSelector('#new-note');
+    await jp.click('#new-day');
+    await jp.waitForSelector('.jn-today-pill');
+    ok(await jp.isVisible('.jn-pad') && (await jp.evaluate(() => document.querySelector('.jn-pad').getBoundingClientRect().height)) >= 250, 'under the day’s lines, a big area to write in with the Pencil');
+    const lines = () => jp.evaluate(() => window.__notesmith.current.items.map((x) => x.text).filter(Boolean));
+    const before = (await lines()).length;
+    await jp.fill('.jn-pad', 'Call the steel erector about the crane');
+    await jp.press('.jn-pad', 'Enter');
+    let l = await lines();
+    ok(l.length === before + 1 && l[l.length - 1] === 'Call the steel erector about the crane' && (await jp.inputValue('.jn-pad')) === '' &&
+      await jp.evaluate(() => document.activeElement.classList.contains('jn-pad')), 'Return: it’s a line of the day, and the area is ready for the next');
+    await jp.fill('.jn-pad', 'Review the logistics plan\nSend it to Arelis');
+    await jp.click('.jn-padadd');
+    l = await lines();
+    ok(l.slice(-2).join('|') === 'Review the logistics plan|Send it to Arelis', '↵ Add: each line written is a line of the day');
+    await jp.fill('.jn-pad', 'Order rebar');
+    await jp.click('.jn-day');
+    l = await lines();
+    ok(l[l.length - 1] === 'Order rebar' && (await jp.inputValue('.jn-pad')) === '', 'tapping anywhere else adds it too');
+    ok(await jp.locator('.jn-item .jn-md', { hasText: 'Send it to Arelis' }).count() === 1, '(shown on the day)');
+    await jp.close();
+  }
+
   console.log('Action items: filtered by a column');
   {
     const fp = await browser.newPage({ viewport: { width: 1280, height: 900 } });

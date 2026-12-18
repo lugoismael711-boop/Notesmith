@@ -205,6 +205,9 @@ export function openTasksBefore(all, day) {
  * openDay(day), openPage(title), searchTag(tag), saveOther(note), today() }.
  */
 export function renderJournal(box, ctx) {
+  // what's being written in the writing area stays, if the page is drawn again meanwhile (a sync…)
+  const op = box.querySelector('.jn-pad'), keep = op && op.value ? { v: op.value, f: document.activeElement === op, s: op.selectionStart } : null;
+  if (keep) queueMicrotask(() => { const p = box.querySelector('.jn-pad'); if (!p || p.value) return; p.value = keep.v; if (keep.f) { p.focus({ preventScroll: true }); p.setSelectionRange(keep.s, keep.s); } });
   const n = ctx.note, items = itemsOf(n), today = ctx.today(), isToday = isJournal(n) && n.day === today;
   const carried = isToday ? openTasksBefore(ctx.all(), today) : [];
   counts = refCounts(ctx.all());
@@ -217,7 +220,7 @@ export function renderJournal(box, ctx) {
     box.innerHTML = `<div class="jn-nav jn-pagehead"><span class="jn-pageicon" aria-hidden="true">📄</span>
       <input class="jn-title" value="${esc(n.title || '')}" placeholder="Page title" aria-label="Page title" autocomplete="off" spellcheck="false">
       ${ctx.syncBadge ? ctx.syncBadge() : ''}<button type="button" class="jn-find" aria-label="Search everything" title="Search pages, days and lines (Ctrl+K)">🔍</button></div>
-      <ul class="jn-items" role="list"></ul>${refsHTML}`;
+      <ul class="jn-items" role="list"></ul>${padHTML(ctx, true)}${refsHTML}`;
     const ul = box.querySelector('.jn-items');
     for (const it of items) ul.append(itemEl(it, items.length === 1, true));
     return;
@@ -231,7 +234,7 @@ export function renderJournal(box, ctx) {
       ${ctx.syncBadge ? ctx.syncBadge() : ''}<button type="button" class="jn-find" aria-label="Search everything" title="Search pages, days and lines (Ctrl+K)">🔍</button>
       <label class="jn-cal" title="Go to a day">📅<input type="date" class="jn-pick" value="${esc(n.day)}" aria-label="Go to a day"></label>
     </div>
-    <ul class="jn-items" role="list"></ul>
+    <ul class="jn-items" role="list"></ul>${padHTML(ctx, false)}
     <p class="jn-help">Enter: a new line · Tab: indent · Ctrl+Enter: make it a task, then done · <code>TODO</code> or <code>[ ]</code> a task · <code>#</code> heading · <code>**bold**</code> · <code>[[</code> a page · <code>((</code> a line from another day · <code>#tag</code> · Ctrl+K search</p>
     ${carried.length ? `<details class="jn-carry" open><summary>Still to do from earlier days <span class="jn-count">${carried.length}</span></summary><ul role="list">${carried.map(({ note, item }) => {
       const l = mdLine(taskOf(item.text).rest);
@@ -241,6 +244,12 @@ export function renderJournal(box, ctx) {
   for (const it of items) ul.append(itemEl(it, items.length === 1));
 }
 
+/** A big area to write in with Apple Pencil (or type): what's written there becomes the next lines of the day or page. */
+const padHTML = (ctx, page) => ctx.writePad && ctx.writePad() ? `<div class="jn-padbox">
+    <textarea class="jn-pad" inputmode="${ctx.inputMode ? ctx.inputMode() : 'text'}" autocapitalize="sentences" spellcheck="true" aria-label="Writing area"
+      placeholder="✍ Write here with Apple Pencil: as much as you like, on as many lines as you like"></textarea>
+    <div class="jn-padbar"><span>It goes on the ${page ? 'page' : 'day'} as new lines when you tap ↵ Add, press Return, or tap anywhere else.</span><button type="button" class="jn-padadd">↵ Add</button></div>
+  </div>` : '';
 let counts = new Map();
 function itemEl(it, only, page = false) {
   const li = document.createElement('li');
@@ -295,6 +304,31 @@ export function wireJournal(box, getCtx) {
     place(ta, at);
     c.focused && c.focused();
   }
+  /** The writing area's words: on the day (or page) as new lines, after the last one (an empty last line is used first). */
+  function addFromPad(pad, again = false) {
+    const lines = pad.value.split('\n').map((x) => x.trim()).filter(Boolean);
+    pad.value = '';
+    if (!lines.length) return;
+    const c = ctx(), list = items(), ul = box.querySelector('.jn-items'), page = isPage(c.note);
+    c.change();
+    let k = 0;
+    const last = list[list.length - 1];
+    if (last && !last.text.trim() && !(editing && editing.id === last.id)) { last.text = lines[k++]; const li = liOf(last.id); if (li) fillItem(li, last, false, page); }
+    for (const t of lines.slice(k)) { const ni = newItem(t, 0); list.push(ni); ul.append(itemEl(ni, false, page)); }
+    c.saved();
+    if (again) pad.focus({ preventScroll: true });
+  }
+  box.addEventListener('keydown', (e) => {
+    if (!e.target.classList.contains('jn-pad') || e.isComposing) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addFromPad(e.target, true); }
+  });
+  box.addEventListener('focusout', (e) => { if (e.target.classList.contains('jn-pad')) addFromPad(e.target); });
+  box.addEventListener('pointerdown', (e) => { if (e.target.closest('.jn-padadd')) e.preventDefault(); });     // the area keeps the cursor
+  box.addEventListener('click', (e) => {
+    if (!e.target.closest('.jn-padadd')) return;
+    const pad = box.querySelector('.jn-pad');
+    if (pad) addFromPad(pad, true);
+  });
   const place = (ta, at) => { const p = at == null ? ta.value.length : Math.max(0, Math.min(at, ta.value.length)); ta.setSelectionRange(p, p); };
   function commit() {
     acClose();
