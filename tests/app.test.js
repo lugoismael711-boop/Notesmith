@@ -1946,6 +1946,57 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await jp.close();
   }
 
+  console.log('Recording sound');
+  {
+    const rb = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+    const rctx = await rb.newContext({ viewport: { width: 1280, height: 860 }, permissions: ['microphone'] });
+    const rp = await rctx.newPage();
+    rp.on('pageerror', (e) => errs.push(e.message));
+    await rp.goto(URL_);
+    await rp.waitForSelector('#new-note');
+    await rp.click('#new-note');
+    await rp.click('.menu [data-v="t:note"]').catch(() => {});
+    if (await rp.isVisible('.info-dlg')) { await rp.fill('#info-title', 'Site walk'); await rp.click('.dlg button[value="ok"]'); await rp.waitForSelector('.info-dlg', { state: 'detached' }); }
+    await rp.click('#add-rec');
+    await rp.waitForSelector('#rec-bar');
+    await rp.waitForTimeout(2300);
+    ok((await rp.textContent('#rec-bar .rec-time')) >= '0:02' && (await rp.textContent('#add-rec')).includes('0:0'), '🎙 Record: a bar with the time, and the button shows it too');
+    await rp.click('#rec-bar .rec-pause');
+    ok((await rp.textContent('#rec-bar .rec-what')) === 'Paused' && (await rp.textContent('#rec-bar .rec-pause')).includes('Resume'), '⏸ pauses it');
+    await rp.click('#rec-bar .rec-pause');
+    await rp.waitForTimeout(800);
+    await rp.click('#rec-bar .rec-stop');
+    await rp.waitForSelector('.blk-file[data-kind="audio"]', { timeout: 8000 }).catch(() => {});
+    const nm = await rp.evaluate(() => (window.__notesmith.current.blocks.find((b) => b.type === 'file') || {}).name || '');
+    ok(/^Site walk – recording \d{4}-\d\d-\d\d \d\d\.\d\d\.(m4a|weba)$/.test(nm) && await rp.locator('.blk-file[data-kind="audio"]').count() === 1 && await rp.isHidden('#rec-bar'),
+      '■ Stop: the recording is on the page, as a sound file named for the note — ' + nm);
+    await rp.waitForSelector('.blk-file[data-kind="audio"] audio', { timeout: 8000 }).catch(() => {});
+    ok(await rp.locator('.blk-file[data-kind="audio"] audio').count() === 1, 'it plays there');
+    // cut short: what was recorded is kept, and offered the next time
+    await rp.click('#add-rec');
+    await rp.waitForSelector('#rec-bar');
+    await rp.waitForTimeout(2300);
+    await rp.evaluate(() => dispatchEvent(new Event('pagehide')));
+    await rp.waitForTimeout(500);
+    await rp.reload();
+    await rp.waitForSelector('#new-note');
+    await rp.waitForFunction(() => /cut short/.test(document.querySelector('#toast').textContent), null, { timeout: 6000 }).catch(() => {});
+    ok((await rp.textContent('#toast')).includes('A recording was cut short'), 'a recording cut short (the app closed): offered the next time');
+    await rp.click('#toast button');
+    await rp.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.blocks.filter((b) => b.type === 'file').length === 2, null, { timeout: 8000 }).catch(() => {});
+    ok(await rp.evaluate(() => window.__notesmith.current && window.__notesmith.current.title === 'Site walk' && window.__notesmith.current.blocks.filter((b) => b.type === 'file').length === 2), 'Keep it: it goes on the page it was made for');
+    // thrown away
+    await rp.click('#add-rec');
+    await rp.waitForSelector('#rec-bar');
+    await rp.waitForTimeout(1200);
+    await rp.click('#rec-bar .rec-x');
+    await rp.click('.dlg button[value="ok"]');
+    await rp.waitForSelector('#rec-bar', { state: 'detached' });
+    await rp.waitForTimeout(500);
+    ok(await rp.evaluate(() => window.__notesmith.current.blocks.filter((b) => b.type === 'file').length === 2), '✕ throws it away (asked first)');
+    await rb.close();
+  }
+
   console.log('Action items: filtered by a column');
   {
     const fp = await browser.newPage({ viewport: { width: 1280, height: 900 } });

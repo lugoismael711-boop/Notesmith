@@ -27,13 +27,13 @@ const KINDS = {
   csv: ['csv', 'tsv'],
   text: ['txt', 'md', 'log', 'json', 'xml', 'ini', 'yaml', 'yml'],
   video: ['mp4', 'mov', 'webm', 'm4v'],
-  audio: ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'oga', 'flac'],
+  audio: ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'oga', 'flac', 'weba'],
 };
 const MIME = {
   pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
   bmp: 'image/bmp', svg: 'image/svg+xml', avif: 'image/avif', ico: 'image/x-icon', heic: 'image/heic', heif: 'image/heif',
   mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', m4v: 'video/mp4',
-  mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', oga: 'audio/ogg', flac: 'audio/flac',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', weba: 'audio/webm', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', oga: 'audio/ogg', flac: 'audio/flac',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', docm: 'application/vnd.ms-word.document.macroEnabled.12',
   csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain', md: 'text/markdown', json: 'application/json',

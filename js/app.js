@@ -8,9 +8,10 @@ import * as F from './files.js';
 import * as J from './journal.js';
 import * as S from './sync.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
+import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.40.0';
+export const VERSION = '1.41.0';
 
 // ---------- state ----------
 
@@ -4751,6 +4752,58 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bigFile)
 
 $('#add-file').addEventListener('click', async () => { if (cur) addFiles(await F.pickFiles()); });
 
+// ---------- recording sound: it goes on the page as an audio file that plays there ----------
+for (const b of $$('#add-rec, #rec-top')) b.addEventListener('click', () => (recording() ? stopRecording() : startRec()));
+async function startRec() {
+  if (!cur) { toast('Open a note, then record: the recording goes on its page'); return; }
+  if (cur.agendaOf) return;
+  if (J.isOutline(cur) && !F.IN_PROGRAM) { toast('Record in a note: the recording goes on its page'); return; }
+  if (!canRecord()) { toast('This browser can’t record sound'); return; }
+  try {
+    await startRecording({ noteId: cur.id, title: noteTitle(cur), onDone: placeRecording, onChange: recButton });
+  } catch (e) {
+    toast(e && e.name === 'NotAllowedError' ? (F.IN_PROGRAM ? 'Notesmith can’t use the microphone: allow it in Windows Settings › Privacy › Microphone' : 'Notesmith isn’t allowed to use the microphone: allow it in Settings')
+      : e && e.name === 'NotFoundError' ? 'No microphone was found' : 'The recording couldn’t start: ' + ((e && e.message) || e), null, null, 8000);
+  }
+}
+function recButton() {
+  const b = $('#add-rec'), on = recording();
+  b.classList.toggle('on', on);
+  b.innerHTML = on ? `■<span class="btn-text"> ${recClock()}</span>` : '🎙<span class="btn-text"> Record</span>';
+  b.setAttribute('aria-label', on ? 'Stop recording' : 'Record sound');
+  const t = $('#rec-top');                 // the iPad's, at the top
+  t.classList.toggle('on', on);
+  t.textContent = on ? '■' : '🎙';
+  t.setAttribute('aria-label', on ? 'Stop recording' : 'Record sound');
+}
+/** The recording, on the page of the note it was made for (in the program: saved in Documents › Notesmith › Recordings, linked). */
+async function placeRecording(file, noteId) {
+  let item = { file };
+  if (F.IN_PROGRAM) {
+    try { const p = await window.notesmithDesktop.saveRecording(file.name, await file.arrayBuffer()); if (p) item = { path: p }; }
+    catch (e) { toast('The recording couldn’t be saved in Documents: it’s kept in Notesmith instead'); }
+  }
+  const n = all.find((x) => x.id === noteId);
+  if (n && (!cur || cur.id !== n.id)) { location.hash = '#/n/' + n.id; openNote(n.id); }
+  if (!cur) return;
+  if (J.isOutline(cur)) {
+    if (item.path) { journalUI.addLinks([{ path: item.path, dir: false }]); toast('Recording saved in Documents › Notesmith › Recordings, and linked here', 'Show', () => window.notesmithDesktop.reveal(item.path), 8000); }
+    return;
+  }
+  const blocks = await addFiles([item]);
+  if (blocks.length) { blocks[0].view = 's'; renderBlocks(); save(); }      // open: the player shows
+  if (blocks.length) toast(item.path ? 'Recording saved in Documents › Notesmith › Recordings, and on the page' : 'Recording saved on the page: it plays there', item.path ? 'Show' : null, () => window.notesmithDesktop.reveal(item.path), 8000);
+}
+addEventListener('beforeunload', (e) => { if (recording() && !F.IN_PROGRAM) { e.preventDefault(); e.returnValue = ''; } });
+/** A recording cut short last time (the app closed, the iPad slept): offered to keep. */
+function offerLeftover() {
+  leftover().then((l) => {
+    if (!l) return;
+    const m = Math.round(l.ms / 60000);
+    toast(`A recording was cut short${m ? ` (${m} min)` : ''}: keep what was recorded?`, 'Keep it', async () => { await placeRecording(l.file, l.noteId); dropLeftover(); }, 20000);
+  });
+}
+
 // a file on the page, dragged by its badge (mouse, finger or Pencil) to another line: it hangs under that line
 let fileDrag = null;
 blocksEl.addEventListener('pointerdown', (e) => {
@@ -5768,6 +5821,7 @@ $('#note-menu').addEventListener('click', async (e) => {
       { label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
     '-',
     { label: '📎 Add a file…', value: 'file-add' },
+    ...(!cur.agendaOf ? [{ label: recording() ? '■ Stop recording' : '🎙 Record sound', value: 'rec' }] : []),
     { label: typeOf(cur).id === 'agenda' ? '＋ Add an agenda item…' : '＋ Add a section…', value: 'sec-add' },
     ...(tpl && tpl.length && !secs.length ? [{ label: `＋ Add the ${tl} sections`, value: 'sec-tpl' }] : []),
     ...(secs.length ? [{ label: `Start new “${tl}” with these sections`, value: 'sec-save' }] : []),
@@ -5788,6 +5842,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   else if (v === 'ai-side') setAiSide(!aiSideOn());
   else if (v === 'series-log') seriesLog(cur);
   else if (v === 'file-add') addFiles(await F.pickFiles());
+  else if (v === 'rec') { if (recording()) stopRecording(); else startRec(); }
   else if (v === 'sec-add') { const name = await askSectionName(typeOf(cur).id === 'agenda' ? 'Add an agenda item' : 'Add a section'); if (name) addSection(name); }
   else if (v === 'sec-tpl') {
     pushUndo();
@@ -5876,6 +5931,7 @@ async function start() {
 }
 function finishStart() {
   syncBackupNag();
+  setTimeout(offerLeftover, 1500);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (cur) renderBlocks(); });
   // photos no note refers to any more (kept 3 days so Undo can bring them back)
   const refs = new Set();

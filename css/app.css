@@ -1722,3 +1722,26 @@ html.focus-on #focus-btn { color: var(--accent); }
 .jn-pad::placeholder { color: color-mix(in srgb, var(--note-ink) 40%, transparent); font-style: italic; }
 .jn-padbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; font: 12px/1.4 var(--font); color: #6b6b70; }
 .jn-padadd { flex: none; padding: 6px 14px; border-radius: 999px; background: var(--accent); color: #fff; font: 600 14px/1.2 var(--font); }
+
+/* ---------- recording sound ---------- */
+#bottombar #add-rec.on { color: #fff; background: #c0392b; border-radius: 10px; font-variant-numeric: tabular-nums; }
+.rec { position: fixed; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top) + 64px); z-index: 46;
+  display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px); padding: 6px 8px 6px 14px; border-radius: 999px;
+  background: #2b1d1b; color: #fff; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); font: 14px/1.2 var(--font); }
+.rec-dot { width: 12px; height: 12px; border-radius: 50%; background: #e5483b; animation: rec-blink 1.2s ease-in-out infinite; }
+.rec.paused .rec-dot { animation: none; background: #999; }
+@keyframes rec-blink { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
+.rec-time { min-width: 44px; font-variant-numeric: tabular-nums; font-size: 16px; }
+.rec-level { width: 60px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+.rec-level i { display: block; width: 0; height: 100%; background: #6fd08c; transition: width 0.08s; }
+.rec-what { color: rgba(255, 255, 255, 0.7); font-size: 12px; }
+.rec button { padding: 6px 12px; border-radius: 999px; color: #fff; font: 600 13px/1 var(--font); background: rgba(255, 255, 255, 0.12); }
+.rec .rec-stop { background: #e5483b; }
+.rec .rec-x { padding: 6px 9px; background: transparent; opacity: 0.7; }
+@media (max-width: 600px) { .rec-what, .rec-level { display: none; } }
+@media print { .rec { display: none !important; } }
+html:not(.desktop) #add-rec { display: none; }      /* the iPad: at the top instead (the keys need the room) */
+html.desktop #rec-top { display: none; }
+#rec-top.on { color: #fff; background: #c0392b; border-radius: 10px; }
+.blk-file[data-kind="audio"]:not([data-view="name"]) .fl-view { height: auto; }

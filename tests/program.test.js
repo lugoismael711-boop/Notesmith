@@ -28,7 +28,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const ms = await msmock.start();
   const app = await electron.launch({
     executablePath: require(path.join(ROOT, 'desktop', 'node_modules', 'electron')),
-    args: [path.join(ROOT, 'desktop'), '--no-sandbox'],
+    args: [path.join(ROOT, 'desktop'), '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
     env: { ...process.env, NOTESMITH_DATA: path.join(tmp, 'data'), NOTESMITH_NO_OUTLOOK: '1', NOTESMITH_MS_MOCK: ms.url },
   });
   // stand-ins for what needs a person or another program: the pickers, opening a file, showing it in its folder
@@ -201,6 +201,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(clips.length === 4 && clips.includes('RFI log.xlsx') && clips.includes('Door hardware transmittal.pdf') && names.size() === 8, 'a copy of each file kept in the PDF, the action item’s too: its card opens it (Acrobat, Bluebeam), nothing drawn over it, and the attachments list has them — ' + clips.join(' | '));
     ok(!uris.some((u) => /notesmith\.attach/.test(u)), 'no placeholder links left');
   }
+  console.log('Recording sound: saved in Documents › Notesmith › Recordings');
+  {
+    const before = await page.evaluate(() => window.__notesmith.current.blocks.filter((b) => b.type === 'file').length);
+    await page.click('#add-rec');
+    await page.waitForSelector('#rec-bar', { timeout: 8000 }).catch(() => {});
+    ok(await page.isVisible('#rec-bar'), 'the microphone records (a bar with the time)');
+    await wait(2200);
+    await page.click('#rec-bar .rec-stop');
+    await page.waitForFunction((k) => window.__notesmith.current.blocks.filter((b) => b.type === 'file').length === k + 1, before, { timeout: 10000 }).catch(() => {});
+    const dir = path.join(docs, 'Notesmith', 'Recordings'), made = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+    const b = await page.evaluate(() => window.__notesmith.current.blocks.filter((x) => x.type === 'file').pop());
+    ok(made.length === 1 && /recording .*\.(m4a|weba)$/.test(made[0]) && fs.statSync(path.join(dir, made[0])).size > 1000 && b && b.name === made[0],
+      'stopped: a sound file in Documents › Notesmith › Recordings, linked on the page — ' + made.join(', '));
+    ok(await page.locator('.blk-file[data-kind="audio"] .fl-path').count() > 0 && (await page.locator('.blk-file[data-kind="audio"] .fl-path').last().textContent()).includes('Recordings'), 'it shows where it is, like any file');
+  }
   console.log('The journal: links to files and folders, and sync');
   {
     await page.click('#new-day');
@@ -270,7 +285,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.click('.menu [data-v="backup"]');
   await page.waitForFunction(() => /Backed up/.test(document.querySelector('#toast').textContent), null, { timeout: 10000 }).catch(() => {});
   const bk = fs.existsSync(path.join(docs, 'backup.json')) ? JSON.parse(fs.readFileSync(path.join(docs, 'backup.json'), 'utf8')) : { media: [] };
-  ok(bk.media.length === 3 && bk.media.every((m) => m.path && m.data === null), 'a backup: where each file is (not the file)');
+  ok(bk.media.length === 4 && bk.media.every((m) => m.path && m.data === null), 'a backup: where each file is (not the file)');
 
   console.log(errs.length ? 'Page errors:\n' + errs.join('\n') : 'No page errors');
   ok(!errs.length, 'no errors');

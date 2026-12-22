@@ -169,6 +169,18 @@ ipcMain.handle('save', async (_e, { name, data }) => {
   return r.filePath;
 });
 
+// a recording made in Notesmith: kept in Documents › Notesmith › Recordings (a name already there: “… (2)”)
+ipcMain.handle('save-recording', async (_e, { name, data }) => {
+  const dir = path.join(app.getPath('documents'), 'Notesmith', 'Recordings');
+  await fsp.mkdir(dir, { recursive: true });
+  const clean = safeName(path.basename(String(name || 'Recording.m4a'))), ext = path.extname(clean), base = clean.slice(0, clean.length - ext.length);
+  for (let i = 1; i < 200; i++) {
+    const p = path.join(dir, i === 1 ? clean : `${base} (${i})${ext}`);
+    try { await fsp.writeFile(p, Buffer.from(data), { flag: 'wx' }); return p; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+  throw new Error('The recordings folder is full of that name');
+});
+
 // ---------- PDF and email ----------
 
 const safeName = (s) => String(s || 'Notesmith').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Notesmith';

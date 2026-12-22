@@ -1,9 +1,9 @@
 // Offline: the app's files are kept in a cache. Bump VERSION with every release (and in js/app.js).
-const VERSION = '1.40.0';
+const VERSION = '1.41.0';
 const CACHE = 'notesmith-' + VERSION;
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/db.js', 'js/focus.js', 'js/files.js', 'js/journal.js', 'js/sync.js', 'js/ink.js', 'js/lists.js', 'js/photos.js', 'js/ui.js',
+  'js/app.js', 'js/db.js', 'js/focus.js', 'js/record.js', 'js/files.js', 'js/journal.js', 'js/sync.js', 'js/ink.js', 'js/lists.js', 'js/photos.js', 'js/ui.js',
   'icons/icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
