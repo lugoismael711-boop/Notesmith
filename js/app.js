@@ -1,6 +1,12 @@
 // Notesmith: notes for iPhone and iPad. No server, no account: everything stays on the device.
 
-import { notes as noteStore, media, askPersist, cleanMedia } from './db.js';
+import { notes as db, media, askPersist, cleanMedia } from './db.js';
+/** The notes kept on this device. What's saved or deleted here is synced soon after. */
+const noteStore = {
+  all: db.all,
+  put: (n) => { S.changed(syncKey(n)); syncSoon(); return db.put(n); },
+  delete: (id) => { syncSoon(); return db.delete(id); },
+};
 import * as L from './lists.js';
 import * as R from './rich.js';
 import { getFmt, setFmt, cutFmt, joinTexts, trimText, inlineHTML, linesOf, stepLevels, clipHTML, sameFmt } from './format.js';
@@ -13,7 +19,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.45.0';
+export const VERSION = '1.46.0';
 
 // ---------- state ----------
 
@@ -1355,14 +1361,114 @@ function renamePage(title) {
   renderList();
   if (k) toast(`Renamed: ${k} link${k === 1 ? '' : 's'} to it changed too`);
 }
-// ---------- syncing the journal and pages through OneDrive (js/sync.js) ----------
+// ---------- syncing through OneDrive (js/sync.js) ----------
 
-const syncKey = (n) => (J.isJournal(n) ? (n.day ? 'day-' + n.day : null) : J.isPage(n) ? 'page-' + n.id : null);
+function syncKey(n) { return J.isJournal(n) ? (n.day ? 'day-' + n.day : null) : J.isPage(n) ? 'page-' + n.id : 'doc-' + n.id; }
+/** The photos and files a document has: on its page, and attached to its action items. */
+function mediaOf(n) {
+  const ids = new Set();
+  for (const b of n.blocks || []) { if (b.media) ids.add(b.media); if (b.orig) ids.add(b.orig); }
+  for (const a of (n.meeting && Array.isArray(n.meeting.actions) ? n.meeting.actions : [])) for (const f of (Array.isArray(a.files) ? a.files : [])) if (f && f.media) ids.add(f.media);
+  return [...ids];
+}
+/** Where Notesmith is on the web, for the phone and the tablet. */
+const HOME = F.IN_PROGRAM ? 'https://lugoismael711-boop.github.io/Notesmith/' : location.origin + location.pathname;
+let loaded = false;             // the notes are read (until then nothing is synced)
+let lastInput = 0;
+for (const t of ['keydown', 'pointerdown', 'input']) addEventListener(t, () => { lastInput = Date.now(); }, { capture: true, passive: true });
+/** The open document is being written in: another device's changes wait. */
+function docBusy(n) {
+  if (n !== cur) return false;
+  if (pad.isOpen || (side && !sideEl.hidden) || recording() || document.querySelector('dialog[open], .photo-editor')) return true;
+  const a = document.activeElement, writing = a && a.closest('#note-pane') && /TEXTAREA|INPUT/.test(a.tagName) && !document.hidden && document.hasFocus();
+  return Date.now() - lastInput < (writing ? 45000 : 3000);
+}
+/** The open document changed on another device: drawn again, where it was. */
+function redrawOpen() {
+  const sc = $('#note-scroll'), top = sc.scrollTop, a = document.activeElement;
+  const on = a && a.closest('#blocks, #note-meeting') && a.closest('[data-ai], .blk'), sel = on && a.classList[0] ? [a.selectionStart, a.selectionEnd] : null;
+  const find = on && `${on.dataset.ai ? `[data-ai="${CSS.escape(on.dataset.ai)}"]` : `.blk[data-id="${CSS.escape(on.dataset.id || '')}"]`} .${CSS.escape(a.classList[0] || '-')}`;
+  closeParties();
+  hist = { undo: [], redo: [], lastT: 0 };          // undoing past it would undo the other device's changes
+  syncUndo();
+  if (document.activeElement !== $('#note-title')) $('#note-title').value = cur.title || '';
+  renderInfo();
+  applyStyle();
+  renderBlocks();
+  syncStylePanel();
+  const f = find && $(find);
+  if (f && sel) { f.focus({ preventScroll: true }); try { f.setSelectionRange(...sel); } catch { /* a day or a box */ } }
+  sc.scrollTop = top;
+  requestAnimationFrame(() => { sc.scrollTop = top; });
+}
+/** A document from OneDrive: put into this one (or a new one). */
+function takeDoc(n, doc, updated = '') {
+  const v = JSON.parse(JSON.stringify(doc));
+  if (!n) all.push(n = {});
+  for (const k of Object.keys(n)) if (!(k in v)) delete n[k];
+  Object.assign(n, v, { updated: updated > (n.updated || '') ? updated : now() });
+  if (n === cur) n.blocks = normalize(n.blocks);
+  db.put(JSON.parse(JSON.stringify(n))).catch((e) => toast('Could not save: ' + e.message));
+  if (n === cur) redrawOpen();
+  listSoon();
+  return n;
+}
+const listSoon = () => { clearTimeout(listT); listT = setTimeout(() => { renderList(); if (cur && J.isJournal(cur)) drawMine(); }, 300); };
+/** After two devices' changes are put together: the page as the app keeps it, and no two action items with one number. */
+function tidyDoc(doc, theirs) {
+  doc.blocks = normalize(Array.isArray(doc.blocks) ? doc.blocks : []);
+  const acts = doc.meeting && Array.isArray(doc.meeting.actions) ? doc.meeting.actions : null;
+  if (!acts) return doc;
+  const there = new Set(((theirs.meeting && theirs.meeting.actions) || []).map((a) => a.id));
+  const number = (list, k) => {                    // the ones the other devices have seen keep theirs
+    const used = new Set();
+    let top = Math.max(0, ...list.map((a) => +a[k] || 0));
+    for (const a of [...list].sort((x, y) => there.has(y.id) - there.has(x.id))) if (+a[k]) { if (used.has(+a[k])) a[k] = ++top; used.add(+a[k]); }
+  };
+  number(acts.filter((a) => !a.carried && !a.parent), 'seq');
+  for (const p of new Set(acts.map((a) => a.parent).filter(Boolean))) number(acts.filter((a) => a.parent === p), 'sub');
+  return doc;
+}
+const abc = (l) => [...l].sort((a, b) => a.localeCompare(b));
+/** What's kept beside the documents, the same on each device: whose notebook it is, projects and their people, folders, types, sections. */
+const sharedSettings = () => JSON.parse(JSON.stringify({ owner: { name: ownerName(), also: pref('ownerAlso', '') }, projects: abc(savedProjects()), folders: savedFolders(), types: abc(savedTypes()), people: loadRosters() || {}, templates: savedTemplates() }));
+function takeSettings(s) {
+  const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()) : []), mix = (have, l) => [...have.filter((x) => l.includes(x)), ...l.filter((x) => !have.includes(x))];
+  if (s.owner && typeof s.owner.name === 'string' && (s.owner.name !== ownerName() || (s.owner.also || '') !== pref('ownerAlso', ''))) setOwner(s.owner.name, String(s.owner.also || ''));
+  setSavedProjects(mix(savedProjects(), list(s.projects)));
+  setSavedFolders(list(s.folders).map(cleanFolderPath).filter(Boolean));
+  setSavedTypes(mix(savedTypes(), list(s.types)));
+  if (s.people && typeof s.people === 'object') saveRosters(Object.fromEntries(Object.entries(s.people).filter(([, e]) => e && Array.isArray(e.people))));
+  if (s.templates && typeof s.templates === 'object') setPref('templates', JSON.stringify(s.templates));
+  listSoon();
+}
 S.initSync({
-  notes: () => all.filter(J.isOutline),
+  ready: () => loaded,
+  notes: () => all,
   keyOf: syncKey,
-  busy: (n) => n === cur && !!journalUI.editing,
-  apply(key, data, n) {
+  busy: (n) => (J.isOutline(n) ? n === cur && !!journalUI.editing : docBusy(n)),
+  soon: (ms) => syncSoon(ms),
+  tidy: tidyDoc,
+  settings: sharedSettings,
+  setSettings: takeSettings,
+  filesOf: mediaOf,
+  fileOf: async (rec) => (await F.latest(rec)).file,
+  isHere: async (f) => { if (!F.IN_PROGRAM) return false; const s = await window.notesmithDesktop.stat(f.path); return !s.error && !s.dir; },
+  /** A photo or file came: shown, if it's on the open page. */
+  got(id) {
+    if (cur && mediaOf(cur).includes(id)) for (const b of cur.blocks) {
+      if (b.media !== id) continue;
+      const e = $(`#blocks > .blk[data-id="${CSS.escape(b.id)}"]`);
+      if (!e) continue;
+      if (b.type === 'photo') media.load(id).then(() => { e.querySelector('img').src = media.url(id) || ''; });
+      else if (b.type === 'file') showFile(b, e, true);
+    }
+    if (!listDetails()) listSoon();
+  },
+  kept: (doc) => toast(`“${doc.title || 'A document'}” was changed on two devices. The newer is here; the older is kept in OneDrive › Apps › Notesmith › older copies`, null, null, 9000),
+  apply(key, data, n, result) {
+    if (key.startsWith('doc-')) return takeDoc(n, result, data.updated);
+    data = { ...data, ...result };
     if (!n) {
       n = newNote(data.type === 'page' ? 'page' : 'journal');
       delete n.folder;
@@ -1375,17 +1481,16 @@ S.initSync({
     if (data.folder) n.folder = data.folder; else delete n.folder;
     n.items = data.items.length ? data.items : [J.newItem()];
     n.updated = (data.updated || '') > (n.updated || '') ? data.updated : now();
-    noteStore.put(JSON.parse(JSON.stringify(n)));
+    db.put(JSON.parse(JSON.stringify(n)));
     if (n === cur) renderDay();
-    clearTimeout(listT);
-    listT = setTimeout(renderList, 300);
+    listSoon();
     return n;
   },
   drop(n) {
     all = all.filter((x) => x !== n);
-    noteStore.delete(n.id).catch(() => {});
-    if (cur === n) location.hash = '';
-    renderList();
+    db.delete(n.id).catch(() => {});
+    if (cur === n) { clearTimeout(saveT); saveT = null; location.hash = ''; toast(`“${noteTitle(n)}” was deleted on your other device`); }
+    listSoon();
   },
   /** A page made on both devices before they synced: one page, with both's lines. */
   mergeDup(n) {
@@ -1414,7 +1519,7 @@ const startedAt = Date.now();
 let syncState = { state: 'off' };
 S.onStatus((st) => {
   syncState = st;
-  for (const b of $$('.jn-sync')) b.outerHTML = syncBadge();
+  drawSync();
   // the iPad, after a day or so away: Microsoft wants the sign-in again. Right after opening, that's a quick trip there and back.
   if (st.state === 'signin') setTimeout(() => {          // (after the app has loaded)
     if (!F.IN_PROGRAM && !IS_DESKTOP && Date.now() - startedAt < 20000 && pref('msSilent', '') !== J.dayKey() && !/[?&](code|error)=/.test(location.search)) {
@@ -1423,34 +1528,55 @@ S.onStatus((st) => {
     }
   }, 0);
 });
+/** How syncing is going, on the list and on the day's page. */
+function drawSync() {
+  for (const b of $$('.jn-sync')) b.outerHTML = syncBadge();
+  const b = $('#sync-btn'), [icon, says] = syncSays();
+  b.textContent = icon;
+  b.title = says;
+  b.setAttribute('aria-label', says);
+  b.className = 'sync-' + (syncState.files && syncState.state === 'idle' ? 'files' : syncState.state);
+}
+function syncSays() {
+  const st = syncState;
+  if (st.state === 'off') return S.needsSignInAgain() ? ['☁ !', 'Sign in again to keep syncing'] : ['☁ Sign in', 'Sign in with Microsoft, to have your notebook on your phone, tablet and computer'];
+  if (st.state === 'signin') return ['☁ !', 'Sign in again to keep syncing'];
+  if (st.state === 'error') return ['☁ !', 'Couldn’t sync: ' + (st.error || 'no connection')];
+  if (st.state === 'syncing') return [st.total ? `⟳ ${st.done}/${st.total}` : '⟳', st.total ? `Syncing: ${st.done} of ${st.total} documents` : 'Syncing…'];
+  if (st.files) return [`☁ ${st.files}`, `Documents are synced. ${st.files} photo${st.files > 1 ? 's and files' : ' or file'} to go: keep Notesmith open`];
+  if (st.filesError) return ['☁ !', 'Documents are synced, but not every photo and file: ' + st.filesError];
+  return ['☁ ✓', `Synced ${S.lastSync() ? sinceTime(S.lastSync()) : ''}`];
+}
+$('#sync-btn').addEventListener('click', () => syncDialog());
 function syncBadge() {
   const st = syncState.state;
   if (st === 'off' && !S.needsSignInAgain()) return `<button type="button" class="jn-sync jn-sync-off" title="Sync with your other devices: sign in with Microsoft">☁ Sync</button>`;
   const t = st === 'syncing' ? ['⟳', 'Syncing…'] : st === 'idle' ? ['☁ ✓', `Synced ${S.lastSync() ? sinceTime(S.lastSync()) : ''}`] : st === 'signin' ? ['☁ !', 'Sign in again to keep syncing'] : ['☁ !', 'Couldn’t sync: ' + (syncState.error || 'no connection') + ' (it tries again)'];
   return `<button type="button" class="jn-sync jn-sync-${esc(st)}" title="${esc(t[1])}" aria-label="${esc(t[1])}">${esc(t[0])}</button>`;
 }
-const sinceTime = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : sinceText(t); };
+function sinceTime(t) { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : sinceText(t); }
 async function syncDialog() {
   const acct = S.account(), again = S.needsSignInAgain();
   if (acct) {
     const r = await dialog({
       title: 'Sync',
       body: `<p>Signed in as <b>${esc(acct.name || acct.email)}</b>${acct.name && acct.email ? ` (${esc(acct.email)})` : ''}.</p>
-        <p>Your journal and pages are kept in your OneDrive (Apps › Notesmith) and synced with your other devices.</p>
-        <p class="dlg-hint">Last synced: ${S.lastSync() ? esc(sinceTime(S.lastSync())) : 'not yet'}${syncState.state === 'error' ? ` · ${esc(syncState.error || '')}` : ''}. Documents (agendas, minutes…) stay on each device: back those up.</p>`,
+        <p>${esc(syncSays()[1])}.</p>
+        <p>Your whole notebook (meetings, notes, the journal, photos and files) is kept in your OneDrive, in Apps › Notesmith.</p>
+        ${F.IN_PROGRAM || IS_DESKTOP ? `<p class="dlg-hint"><b>On your phone or tablet:</b> open <span class="sync-at">${esc(HOME)}</span> in Safari, Share › Add to Home Screen, open it, and tap ☁ Sign in with the same account.</p>` : ''}`,
       buttons: [{ label: 'Sign out', value: 'out' }, { label: 'Close', value: 'close' }, { label: 'Sync now', value: 'sync', primary: true }],
     });
     if (r.value === 'sync') { await S.syncNow(); toast(syncState.state === 'idle' ? 'Synced' : 'Couldn’t sync: ' + (syncState.error || 'try again')); }
-    else if (r.value === 'out' && await confirmBox('Sign out? Your notes stay on this device; they just stop syncing.', 'Sign out', false)) { await S.signOut(); syncState = { state: 'off' }; for (const b of $$('.jn-sync')) b.outerHTML = syncBadge(); toast('Signed out'); }
+    else if (r.value === 'out' && await confirmBox('Sign out? Your notes stay on this device; they just stop syncing.', 'Sign out', false)) { await S.signOut(); toast('Signed out'); }
     return;
   }
-  const needId = !S.BUILT_IN_CLIENT_ID;
+  const needId = !S.BUILT_IN_CLIENT_ID;        // until Notesmith's registration with Microsoft is built in
   const r = await dialog({
-    title: again ? 'Sign in again' : 'Sync with your other devices',
-    body: `<p>Sign in with your Microsoft account (Outlook.com, Hotmail, Live) to keep your <b>journal and pages</b> the same on this ${F.IN_PROGRAM ? 'computer' : 'device'} and your others.</p>
-      <p class="dlg-hint">They're kept in your OneDrive, in Apps › Notesmith. Notesmith can't see anything else in your OneDrive. Documents (agendas, minutes…) stay on each device.</p>
-      ${needId ? `<label class="lbl" for="ms-id">Notesmith’s app ID from Microsoft</label><input id="ms-id" name="msid" class="info-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" value="${esc(S.clientId())}" autocomplete="off" spellcheck="false">
-      <p class="dlg-hint">From portal.azure.com › App registrations (see “Sync” in the README). Needed once on each device.</p>` : ''}`,
+    title: again ? 'Sign in again' : 'Your notebook on every device',
+    body: `<p>Sign in with your Microsoft account (Outlook.com, Hotmail, Live) to have your <b>meetings, notes, journal, photos and files</b> on your phone, tablet and computer.</p>
+      <p class="dlg-hint">They're kept in your own OneDrive, in Apps › Notesmith. Notesmith can't see your email or anything else in your OneDrive. What's on this ${F.IN_PROGRAM ? 'computer' : 'device'} now is added, not replaced.</p>
+      ${needId ? `<label class="lbl" for="ms-id">Notesmith’s ID from Microsoft</label><input id="ms-id" name="msid" class="info-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" value="${esc(S.clientId())}" autocomplete="off" spellcheck="false">
+      <p class="dlg-hint">Microsoft gives each app an ID when it’s registered with them (once). It isn’t a password.</p>` : ''}`,
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Sign in with Microsoft', value: 'ok', primary: true }],
   });
   if (r.value !== 'ok') return;
@@ -1468,8 +1594,8 @@ async function syncDialog() {
 }
 /** Signed in (the program): sync at once. */
 async function setSynced() {
-  for (const b of $$('.jn-sync')) b.outerHTML = syncBadge();
-  toast('Signed in: syncing your journal and pages');
+  drawSync();
+  toast('Signed in: syncing your notebook…', null, null, 60000);
   await S.syncNow();
   if (syncState.state === 'idle') toast('Synced');
 }
@@ -6072,7 +6198,7 @@ async function backupAll() {
   await flush();
   toast('Preparing backup…');
   const ids = new Set();
-  for (const n of all) for (const b of n.blocks) { if (b.media) ids.add(b.media); if (b.orig) ids.add(b.orig); }
+  for (const n of all) for (const id of mediaOf(n)) ids.add(id);
   const list = [];
   for (const id of ids) {
     const r = await media.load(id);
@@ -6111,6 +6237,7 @@ function sinceText(t) {
 function backupDue() {
   if (pref('backupRemind', 'on') !== 'on' || !all.length) return false;
   if (Date.now() < (Date.parse(pref('backupSnooze', '')) || 0)) return false;
+  if (S.signedIn() && Date.now() - S.lastSync() < 3 * 864e5) return false;       // it's all in OneDrive
   const last = lastBackupAt();
   if (!all.some((n) => (Date.parse(n.updated || n.created) || 0) > last)) return false;     // nothing new since
   if (last) return Date.now() - last >= WEEK;
@@ -6177,7 +6304,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   const fm = fingersMode();
   const v = await menu(e.currentTarget, [
     ...(installPrompt ? [{ label: '🖥 Install Notesmith on this computer', value: 'install' }, '-'] : []),
-    { label: S.signedIn() ? '☁ Sync: on' : '☁ Sync with your other devices…', value: 'sync' },
+    { label: S.signedIn() ? '☁ Synced through OneDrive…' : '☁ Sign in with Microsoft…', value: 'sync' },
     '-',
     { label: '⇪ Back up all notes', value: 'backup' },
     { label: '⤓ Restore from a backup…', value: 'restore' },
@@ -6331,6 +6458,7 @@ async function start() {
   syncKbdKey();
   try {
     all = await noteStore.all();
+    loaded = true;
   } catch (e) {
     toast('Could not open the notes on this device: ' + e.message);
     all = [];
@@ -6352,11 +6480,8 @@ function finishStart() {
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (cur) renderBlocks(); });
   // photos no note refers to any more (kept 3 days so Undo can bring them back)
   const refs = new Set();
-  for (const n of all) {
-    for (const b of n.blocks) { if (b.media) refs.add(b.media); if (b.orig) refs.add(b.orig); }
-    for (const a of (n.meeting && Array.isArray(n.meeting.actions) ? n.meeting.actions : [])) for (const f of (Array.isArray(a.files) ? a.files : [])) if (f && f.media) refs.add(f.media);   // files attached to action items
-  }
-  setTimeout(() => cleanMedia(refs), 4000);
+  for (const n of all) for (const id of mediaOf(n)) refs.add(id);
+  if (loaded) setTimeout(() => { for (const n of all) for (const id of mediaOf(n)) refs.add(id); cleanMedia(refs); }, 4000);
 
   if (F.IN_PROGRAM) {
     // the program downloads a new version by itself; Update restarts into it (closing Notesmith does too)
@@ -6387,6 +6512,6 @@ function finishStart() {
 }
 
 // for tests
-window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), sync: () => S.syncNow(), get syncState() { return syncState; }, shown: agedColor, text: (id) => noteText(all.find((n) => n.id === id)), exportName: (id) => exportName(all.find((n) => n.id === id)), VERSION };
+window.__notesmith = { get notes() { return all; }, get current() { return cur; }, get debug() { return { undo: hist.undo.length, redo: hist.redo.length, tap: { ...tap, start: undefined }, lastPenT, now: performance.now(), blocked: gestureBlocked(), active: document.activeElement && document.activeElement.className }; }, flush: () => flush(), sync: () => S.syncNow(), filesDone: () => S.filesDone(), mergeDocs: S.mergeDocs, get syncState() { return syncState; }, shown: agedColor, text: (id) => noteText(all.find((n) => n.id === id)), exportName: (id) => exportName(all.find((n) => n.id === id)), VERSION };
 
 start();
