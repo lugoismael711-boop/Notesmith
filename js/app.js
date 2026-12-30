@@ -13,7 +13,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.43.0';
+export const VERSION = '1.44.0';
 
 // ---------- state ----------
 
@@ -1186,6 +1186,7 @@ const journalCtx = () => ({
   openDay: (day) => openDay(day), openPage: (title) => openPage(title), searchTag: (tag) => searchFor('#' + tag),
   saveOther: (n) => { noteStore.put(JSON.parse(JSON.stringify(n))); renderList(); syncSoon(); },
   syncBadge, openSync: () => syncDialog(),
+  mine: () => { mineTicked.clear(); drawMine(); },
   pageNames, findLines, openLine, renamePage, openFile: openLinkedFile,
   showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch(),
   // a big area to write in with the Pencil: on an iPad (or wherever a Pencil has been used)
@@ -1561,10 +1562,11 @@ function renderMeeting() {
 
 /** The open note's action items (made tidy and kept on the note, so each keeps its id). */
 const actionsBox = document.getElementById('note-actions');
-function noteActions() {
-  const m = cur.meeting;
-  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created || typeof a.nextAct !== 'string' || typeof a.nextDue !== 'string' || typeof a.nextOwner !== 'string' || !Array.isArray(a.files))) cur.meeting = meetingOf(cur);
-  return cur.meeting.actions;
+const noteActions = () => keptActions(cur);
+function keptActions(n) {
+  const m = n.meeting;
+  if (!m || !Array.isArray(m.actions) || !Array.isArray(m.attendees) || !Array.isArray(m.dropped) || m.actions.some((a) => !a || !a.id || !a.status || (!a.seq && !a.parent) || !a.created || typeof a.nextAct !== 'string' || typeof a.nextDue !== 'string' || typeof a.nextOwner !== 'string' || !Array.isArray(a.files))) n.meeting = meetingOf(n);
+  return n.meeting.actions;
 }
 /** The action items with their notes dropped down. */
 const aiNotesOpen = new Set();
@@ -2177,6 +2179,7 @@ function openParties(a, f = 'owner') {
   if (!row || !cur) return;
   const people = meetingOf(cur).attendees;
   const more = projectPeople(cur.project).filter((p) => !people.some((x) => personKey(x) === personKey(p)));
+  const me = ownerName(), meToo = me && ![...people, ...more].some((p) => ownerKeys().has(nameKey(p.name)));   // you can always pick yourself
   const pop = el('<div class="rp-pop" role="group" aria-label="Responsible parties"></div>');
   pop.dataset.ai = a.id;
   pop.dataset.f = f;
@@ -2186,6 +2189,7 @@ function openParties(a, f = 'owner') {
     const chip = (p) => `<button type="button" class="rp-chip" data-name="${esc(p.name)}" aria-pressed="${on.has(p.name.toLowerCase())}">${on.has(p.name.toLowerCase()) ? '✓ ' : ''}${esc(p.name)}${p.company ? ` <i>${esc(p.company)}</i>` : ''}</button>`;
     pop.innerHTML = (people.length ? `<div class="rp-label">Attendees</div><div class="rp-chips">${people.map(chip).join('')}</div>` : '') +
       (more.length ? `<div class="rp-label">Also on ${esc(cur.project)}</div><div class="rp-chips">${more.map(chip).join('')}</div>` : '') +
+      (meToo ? `<div class="rp-label">You</div><div class="rp-chips">${chip({ name: me })}</div>` : '') +
       (!people.length && !more.length ? '<p class="rp-none">Add the meeting’s attendees to pick them here.</p><button type="button" class="rp-att">＋ Attendees…</button>' : '') +
       `<div class="rp-foot"><span>${f === 'owner' ? 'Pick one or more, or write names with commas' : `For the next action${a.owner ? ` (left empty: ${esc(a.owner)})` : ''}`}</span>` + '<button type="button" class="rp-done">Done</button></div>';
   };
@@ -5146,6 +5150,163 @@ async function nextInSeries(src) {
   toast(`Agenda for #${no}${carried.length ? `: ${carried.length} open item${carried.length > 1 ? 's' : ''} carried over, to review first` : ''}${ns.closed ? ` · ${ns.closed} closed topic${ns.closed > 1 ? 's' : ''} left off` : ''}`, 'Details', () => editInfo('meeting'), 7000);
 }
 
+// ---------- my action items ----------
+// The notebook's owner: a name (⋯ › Notebook owner), and other ways it's written. The open action items they're
+// responsible for, at any meeting, are on today's page as they stand now: nothing is copied, so an item given to
+// someone else goes, and one ticked there is closed in its meeting.
+
+const nameKey = (s) => tidy(String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\./g, ' ')).toLowerCase();
+const ownerName = () => tidy(pref('ownerName', ''));
+const ownerKeys = (name = ownerName(), also = pref('ownerAlso', '')) => new Set([name, ...String(also).split(/[,;]/)].map(nameKey).filter(Boolean));
+/** Is one of `keys` a responsible party (“Paul & Jane Doe (ACME)”)? */
+const isNamed = (owner, keys) => [owner, ...String(owner || '').replace(/\([^)]*\)/g, ' ').split(/[,;&/+\n]|\s+and\s+/i)].some((x) => keys.has(nameKey(x)));
+
+/** Every action item as it stands now: { a, n (the last meeting of its series it's in), num }, but those taken off since. */
+function standingItems() {
+  const groups = new Map(), out = [];
+  for (const n of all) {
+    if (!isMeeting(n) || n.agendaOf) continue;
+    const key = seriesKey(n);
+    if (!groups.has(key || n.id)) groups.set(key || n.id, key ? seriesMeetings(key) : [n]);
+  }
+  for (const list of groups.values()) {
+    const at = new Map();
+    for (const n of list) {
+      const no = meetingNo(n), acts = keptActions(n);
+      for (const id of n.meeting.dropped) at.delete(id);
+      for (const a of acts) { if (a.text.trim()) at.set(a.id, { a, n, num: itemNum(a, no) }); else at.delete(a.id); }
+    }
+    out.push(...at.values());
+  }
+  return out;
+}
+/** Ticked on today's page: shown struck through (to untick) until the page is drawn again. note id : item id → the status it had. */
+const mineTicked = new Map();
+const mineKey = (n, a) => n.id + ':' + a.id;
+/** The next action written on an item, while it isn't an action item of its own yet. */
+function pendingNext(n, a) {
+  const t = tidy(a.nextAct);
+  return a.status !== 'closed' && t && !n.meeting.actions.some((x) => x.parent === (a.parent || a.id) && !x.carried && tidy(x.text) === t) ? t : '';
+}
+/** What `keys` is responsible for: { a, n, num, due, next } (`only`: just the next action of someone else's item), the most pressing first. */
+function itemsFor(keys) {
+  if (!keys.size) return [];
+  const out = [];
+  for (const { a, n, num } of standingItems()) {
+    if (a.status === 'closed' && !mineTicked.has(mineKey(n, a))) continue;
+    const next = pendingNext(n, a);
+    if (isNamed(a.owner, keys)) out.push({ a, n, num, due: a.due, next });
+    else if (next && isNamed(nextOwnerOf(a), keys)) out.push({ a, n, num, due: a.nextDue, next, only: true });
+  }
+  // by target: days, the oldest first (ASAP: as if today), then the rest; on hold at the end
+  const rank = (x) => ((mineTicked.get(mineKey(x.n, x.a)) || x.a.status) === 'hold' ? '2' : isISODay(x.due) ? '0' + x.due : /^asap\b/i.test(x.due) ? '0' + todayISO() : '1');
+  const nk = (x) => x.num.split('.').map((y) => y.padStart(6, '0')).join('.');
+  return out.map((x) => [rank(x) + ' ' + nk(x), x]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map((x) => x[1]);
+}
+/** The names on the open action items, those on the most first: [[name, how many]]. */
+function partyNames() {
+  const by = new Map();
+  for (const { a } of standingItems()) if (a.status !== 'closed') for (const p of partiesOf(a.owner.replace(/\([^)]*\)/g, ' '))) { const k = nameKey(p), e = by.get(k); if (e) e[1]++; else by.set(k, [p, 1]); }
+  return [...by.values()].sort((x, y) => y[1] - x[1]);
+}
+/** A meeting, by name, with its project if that isn't in it. */
+function meetingName(n) {
+  const s = meetingOf(n).series ? seriesLabel(n) : noteTitle(n);
+  return n.project && !s.toLowerCase().includes(n.project.toLowerCase()) ? `${n.project} · ${s}` : s;
+}
+/** The card on today's page. */
+function drawMine() {
+  const box = $('.jn-mine', journalBox);
+  if (!box) return;
+  const name = ownerName();
+  if (!name) {               // not said yet: asked here, once there are items with someone's name
+    const names = pref('ownerAsk', 'on') === 'on' ? partyNames().slice(0, 8) : [];
+    box.innerHTML = names.length ? `<div class="jn-carry my-ask"><b>Whose notebook is this?</b><p>Pick your name, and the action items you’re responsible for show here every day.</p>
+      <div class="rp-chips">${names.map(([p, k]) => `<button type="button" class="rp-chip" data-me="${esc(p)}">${esc(p)} <i>${k}</i></button>`).join('')}<button type="button" class="rp-chip my-other">Another name…</button></div>
+      <button type="button" class="my-later">Don’t show this</button></div>` : '';
+    return;
+  }
+  const list = itemsFor(ownerKeys()), done = (x) => !x.only && x.a.status === 'closed', late = (x) => isOverdue({ done: done(x), due: x.due });
+  const k = list.filter((x) => !done(x)).length, lk = list.filter(late).length;
+  if (!list.length) { box.innerHTML = partyNames().length ? `<p class="my-none">No open action items for ${esc(name)}. <button type="button" class="my-other">Change the name</button></p>` : ''; return; }
+  box.innerHTML = `<details class="jn-carry" ${pref('mineOpen', 'on') === 'on' ? 'open' : ''}><summary>My action items <span class="jn-count">${k}</span>${lk ? ` <span class="my-late">${lk} overdue</span>` : ''}</summary><ul role="list">${list.map((x) => {
+    const { a, n, num } = x, own = tidy(a.nextOwner) && nameKey(nextOwnerOf(a)) !== nameKey(a.owner) ? nextOwnerOf(a) : '';
+    return `<li class="my-i${done(x) ? ' jn-ticked' : ''}${late(x) ? ' my-over' : ''}" data-note="${esc(n.id)}" data-ai="${esc(a.id)}">
+      ${x.only ? '<span class="my-arrow" aria-hidden="true">→</span>' : `<button type="button" class="my-box" aria-pressed="${done(x)}" aria-label="Closed: ${esc(num)}"></button>`}
+      <div class="my-w"><button type="button" class="my-t" title="Open it in its meeting">${esc(x.only ? x.next : a.text.trim())}</button>
+        <div class="my-m">${x.only ? `Next action on ${esc(num)} ${esc(tidy(a.text))}` : esc(num)} · ${esc(meetingName(n))}${a.status === 'hold' ? ' · <b>On hold</b>' : ''}</div>
+        ${x.next && !x.only ? `<div class="my-m my-n">Next: ${esc(x.next)}${nextWhoWhen(own, a.nextDue)}</div>` : ''}</div>
+      <span class="my-d"${late(x) ? ' title="Overdue"' : ''}>${esc(fmtDue(x.due))}</span></li>`;
+  }).join('')}</ul></details>`;
+}
+/** Tick one (closed in its meeting), or untick it. */
+function tickMine(id, aid) {
+  const n = all.find((x) => x.id === id), a = n && keptActions(n).find((x) => x.id === aid);
+  if (!a) return drawMine();
+  const k = mineKey(n, a), closing = a.status !== 'closed';
+  if (closing) mineTicked.set(k, a.status);
+  setStatus(a, closing ? 'closed' : mineTicked.get(k) || 'open');
+  if (!closing) mineTicked.delete(k);
+  n.updated = now();
+  noteStore.put(JSON.parse(JSON.stringify(n))).catch((e) => toast('Could not save: ' + e.message));
+  renderList();
+  drawMine();
+  if (closing) toast(`${itemNum(a, meetingNo(n))} is closed in ${meetingName(n)}`, 'Undo', () => { if (a.status === 'closed') tickMine(id, aid); });
+}
+/** Open a meeting at one of its action items. */
+function openAction(id, aid) {
+  const n = all.find((x) => x.id === id);
+  if (!n) return;
+  if (!aiSideOn()) setAiOpen(n, true);
+  aiFilters.delete(n.id);
+  openNote(n.id);
+  location.hash = '#/n/' + n.id;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const row = $(`.ai-row[data-ai="${CSS.escape(aid)}"]`);
+    if (row) { row.scrollIntoView({ block: 'center' }); row.classList.add('ai-flash'); }
+  }));
+}
+function setOwner(name, also = pref('ownerAlso', '')) {
+  setPref('ownerName', tidy(name)); setPref('ownerAlso', tidy(also));
+  renderOwner(); drawMine();
+}
+/** The owner's name on the notebook's label. */
+function renderOwner() { const b = $('#owner-name'), name = ownerName(); b.textContent = name; b.hidden = !name; }
+async function ownerDialog() {
+  const names = partyNames().slice(0, 8);
+  const r = await dialog({
+    title: 'Whose notebook is this?',
+    cls: 'owner-dlg',
+    body: `<p class="own-p">Your name goes on the notebook, and the action items you’re responsible for, at any meeting, show on your Today page.</p>
+      <label class="own-l" for="own-name">Your name</label><input id="own-name" name="owner" class="info-input" value="${esc(ownerName())}" placeholder="As it’s written on action items" autocomplete="off" inputmode="text">
+      ${names.length ? `<div class="rp-chips">${names.map(([p, k]) => `<button type="button" class="rp-chip" data-me="${esc(p)}">${esc(p)} <i>${k}</i></button>`).join('')}</div>` : ''}
+      <label class="own-l" for="own-also">Also written as (optional)</label><input id="own-also" name="also" class="info-input" value="${esc(pref('ownerAlso', ''))}" placeholder="Other ways it’s written, with commas" autocomplete="off" inputmode="text">
+      <p class="own-n" role="status"></p>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const name = d.querySelector('#own-name'), also = d.querySelector('#own-also');
+      const count = () => { const k = itemsFor(ownerKeys(name.value, also.value)).filter((x) => x.a.status !== 'closed').length; d.querySelector('.own-n').textContent = name.value.trim() ? `${k} open action item${k === 1 ? '' : 's'}` : ''; };
+      d.addEventListener('input', count);
+      d.addEventListener('click', (e) => { const c = e.target.closest('[data-me]'); if (c) { e.preventDefault(); name.value = c.dataset.me; count(); } });
+      for (const i of [name, also]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); } });
+      count(); name.focus();
+    },
+  });
+  if (r.value === 'ok') setOwner(r.form.elements.namedItem('owner').value, r.form.elements.namedItem('also').value);
+}
+$('#owner-name').addEventListener('click', ownerDialog);
+journalBox.addEventListener('click', (e) => {
+  const me = e.target.closest('.jn-mine');
+  if (!me) return;
+  const li = e.target.closest('.my-i'), c = e.target.closest('[data-me]');
+  if (c) setOwner(c.dataset.me);
+  else if (e.target.closest('.my-other')) ownerDialog();
+  else if (e.target.closest('.my-later')) { setPref('ownerAsk', 'off'); drawMine(); }
+  else if (li && e.target.closest('.my-box')) tickMine(li.dataset.note, li.dataset.ai);
+  else if (li && e.target.closest('.my-t, .my-arrow')) openAction(li.dataset.note, li.dataset.ai);
+});
+journalBox.addEventListener('toggle', (e) => { if (e.target.closest('.jn-mine')) setPref('mineOpen', e.target.open ? 'on' : 'off'); }, true);
+
 /** A series at a glance: its meetings, and every action item with where it stands now and where it came from. */
 async function seriesLog(n) {
   const key = seriesKey(n);
@@ -5830,7 +5991,7 @@ async function backupAll() {
       ...(r.kind === 'file' ? { kind: 'file', size: r.size, modified: r.modified, linked: !!(r.handle || r.linked || r.path), ...(r.path ? { path: r.path } : {}) } : {}),
       data: r.blob ? await blobToDataURL(r.blob) : null, thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
-  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), folders: savedFolders(), projectPeople: loadRosters() || {}, templates: savedTemplates(), media: list };
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), folders: savedFolders(), projectPeople: loadRosters() || {}, templates: savedTemplates(), owner: { name: ownerName(), also: pref('ownerAlso', '') }, media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
   const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
   $('#toast').hidden = true;
@@ -5886,6 +6047,7 @@ async function restoreFrom(file) {
   if (data.projectPeople && typeof data.projectPeople === 'object') {
     for (const [k, e] of Object.entries(data.projectPeople)) if (e && Array.isArray(e.people)) rememberProjectPeople(e.name || k, e.people.filter((a) => a && a.name));
   }
+  if (data.owner && typeof data.owner.name === 'string' && !ownerName()) setOwner(data.owner.name, String(data.owner.also || ''));
   if (Array.isArray(data.projects)) setSavedProjects([...savedProjects(), ...data.projects.filter((x) => typeof x === 'string' && x.trim())]);
   if (Array.isArray(data.folders)) setSavedFolders([...savedFolders(), ...data.folders.map(cleanFolderPath).filter(Boolean)]);
   if (Array.isArray(data.types)) setSavedTypes([...savedTypes(), ...data.types.filter((x) => typeof x === 'string' && x.trim())]);
@@ -5933,6 +6095,7 @@ $('#app-menu').addEventListener('click', async (e) => {
     { label: 'Remind me to back up each week', value: 'remind', checked: pref('backupRemind', 'on') === 'on' },
     '-',
     { label: focusOpen() ? '🎧 Focus music: another video…' : '🎧 Focus music', value: 'focus' },
+    { label: ownerName() ? `👤 Notebook owner: ${ownerName()}…` : '👤 Notebook owner: your name…', value: 'owner' },
     { label: '🏷 Letterhead for minutes…', value: 'letterhead' },
     '-',
     { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
@@ -5955,6 +6118,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   ]);
   if (v === 'install') installApp();
   else if (v === 'letterhead') letterheadDialog();
+  else if (v === 'owner') ownerDialog();
   else if (v === 'focus') { if (focusOpen()) pickVideo(e.currentTarget); else openFocus(); }
   else if (v === 'minutes-folder') window.notesmithDesktop.info().then((i) => window.notesmithDesktop.reveal(i.minutesFolder));
   else if (v === 'backup') backupAll();
@@ -6082,6 +6246,7 @@ async function start() {
     all = [];
   }
   seedRosters();
+  renderOwner();
   dropEmptyDays();
   const back = await S.finishSignIn().catch((e) => 'error: ' + e.message);      // back from signing in to Microsoft
   if (back === 'in') setTimeout(setSynced, 0);

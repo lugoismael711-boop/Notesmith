@@ -230,7 +230,7 @@ export function openTasksBefore(all, day) {
 
 /**
  * Draw a day in `box`. `ctx`: { note, all(), change(coalesce) (before a change: for undo), saved() (after),
- * openDay(day), openPage(title), searchTag(tag), saveOther(note), today() }.
+ * openDay(day), openPage(title), searchTag(tag), saveOther(note), today(), mine() (today's page is drawn: fill .jn-mine) }.
  */
 export function renderJournal(box, ctx) {
   // what's being written in the writing area stays, if the page is drawn again meanwhile (a sync…)
@@ -267,7 +267,8 @@ export function renderJournal(box, ctx) {
     ${carried.length ? `<details class="jn-carry" open><summary>Still to do from earlier days <span class="jn-count">${carried.length}</span></summary><ul role="list">${carried.map(({ note, item }) => {
       const l = mdLine(taskOf(item.text).rest);
       return `<li class="jn-ci" data-note="${esc(note.id)}" data-item="${esc(item.id)}"><button type="button" class="jn-box" aria-pressed="false" aria-label="Done"></button><span class="jn-md ${l.cls}">${l.html}</span><a href="#" class="jn-from" data-day="${esc(note.day)}">${esc(dayShort(note.day))}</a></li>`;
-    }).join('')}</ul></details>` : ''}`;
+    }).join('')}</ul></details>` : ''}${isToday ? '<div class="jn-mine"></div>' : ''}`;
+  if (isToday && ctx.mine) ctx.mine();       // the action items of meetings you're responsible for (js/app.js)
   const ul = box.querySelector('.jn-items');
   for (const it of items) ul.append(itemEl(it, items.length === 1));
 }
@@ -612,7 +613,7 @@ export function wireJournal(box, getCtx) {
       const ci = box2.closest('.jn-ci');
       if (ci) {           // a task from an earlier day: ticked there
         const n = c.all().find((x) => x.id === ci.dataset.note), it = n && itemsOf(n).find((x) => x.id === ci.dataset.item);
-        if (it) { it.text = toggleTask(it.text); n.updated = new Date().toISOString(); c.saveOther(n); ci.classList.add('jn-ticked'); box2.setAttribute('aria-pressed', 'true'); }
+        if (it) { it.text = toggleTask(it.text); n.updated = new Date().toISOString(); c.saveOther(n); const d = taskOf(it.text).done; ci.classList.toggle('jn-ticked', d); box2.setAttribute('aria-pressed', d); }
         return;
       }
       const li = box2.closest('.jn-item'), it = items()[find(li.dataset.id)];
