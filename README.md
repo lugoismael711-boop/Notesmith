@@ -122,6 +122,11 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 - **Pencil first.** On iPad the on-screen keyboard never comes up by itself; write with Apple Pencil, or tap **⌨** when you want the keyboard. (iPhone has no Pencil, so it keeps its keyboard.)
 - **Writing goes where the cursor is.** Handwriting turned into text lands at the blinking cursor, on the same line, wherever on the page you write it. Only Enter starts a new line. Tap to move the cursor.
 - **Export names:** a web page, PDF or emailed PDF is named by the date (the meeting's, or the day the document was made), the project and the title: *2026.12.09 - 45 Malta - Weekly Team Check-In*.
+- **Bold, italic, underline**, with Word's keys (⌘ instead of Ctrl on a Mac or an iPad's keyboard), or **B**, **I**, **U** on the key bar. They work in the page, in a meeting's sections, in an action item's notes, and in the journal (as Markdown):
+  - **Ctrl+B** bold, **Ctrl+I** italic, **Ctrl+U** underline, **Ctrl+Shift+X** struck through, **Ctrl+Alt+H** highlight. With nothing selected: the word the cursor is in, or what you type next.
+  - **Ctrl+]** and **Ctrl+[** (or Ctrl+Shift+> and <) bigger and smaller, **Ctrl+Space** clears the formatting, **Ctrl+Shift+L** makes bullets.
+  - **Ctrl+Alt+C** copies only the formatting of what's selected, and **Ctrl+Alt+V** puts it on something else.
+- **Copy and paste with the formatting.** What you paste from Word, Outlook, Excel, Google Docs or a web page keeps its bold, italics, underline, color, highlight, sizes, links, bullets and numbering. What you copy goes to Word or an email the same way, with real lists. **Ctrl+Shift+V** pastes only the text. A table comes in as lines with tabs between its cells, and the note's own font is used. **⋯ › Copy the whole note** copies all of it, with a meeting's action items as a table.
 - **A long space bar** on the key bar, beside Enter, puts a space at the cursor: in the page, the Clue notes pad, an action item or the title. The writing you add next carries on after it.
 - **Finger taps:** tap with **two fingers to undo**, **three fingers to redo**, in a note and on the handwriting pad.
 - **Undo on a keyboard:** **Ctrl+Z** undoes and **Ctrl+Y** (or Ctrl+Shift+Z) redoes, the same as ↶ and ↷ at the top of the page (⌘Z on a Mac or an iPad keyboard). Right after deleting a note, Ctrl+Z brings it back.
@@ -157,7 +162,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 - **🎧 Focus music.** The 🎧 button at the top (or ⋯ › 🎧 Focus music) plays a YouTube video in a small player in the corner while you work: focus music to start with, or any YouTube link you paste (a video, a live stream or a playlist), kept to pick again from 🎧. It loops, keeps playing as you go from note to note, ▾ folds it down to its bar (the sound goes on), ⏸ pauses, ✕ stops it. It needs the internet; on the iPad, tap play in the player if it doesn't start by itself.
 - **Undo / Redo** for every change. Deleting a photo or a note offers **Undo**.
 - **A reminder to back up.** Your notes are only on this device. When something has changed and the last backup is a week old, a note on the list says so: **Back up now** saves a copy (to Files, say), and **Later** asks again tomorrow. The ⋯ menu says when the last backup was, and turns the reminder off.
-- **Export** a note as a web page with its photos and handwriting. Open it and use Print › Save to PDF to get a PDF. **Copy as text** is there too.
+- **Export** a note as a web page with its photos and handwriting. Open it and use Print › Save to PDF to get a PDF. **Copy the whole note** is there too, for Word or an email (a journal day or a page: **Copy as text**).
 - **Back up all notes** to one file, and **restore** it on the same or another device (⋯ menu in the list).
 - **Works offline** once it has been opened.
 
@@ -252,6 +257,7 @@ The tests use Playwright with Chromium emulating an iPad, an iPhone and a comput
 ```sh
 python3 -m http.server 8765 &
 node tests/app.test.js
+node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting
 node tests/sync.test.js                 # a computer and an iPad syncing, through a stand-in for Microsoft (tests/msmock.js)
 ```
 
