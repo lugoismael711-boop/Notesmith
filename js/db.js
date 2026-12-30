@@ -50,10 +50,12 @@ export const media = {
   mem: new Map(),
   pending: new Map(),
 
+  fetcher: null,          // syncing: gets a photo or file that isn't here
+  onput: null,            // syncing: one was put here, or changed
   put(rec) {
     this.mem.set(rec.id, rec);
     const { url, thumbUrl, ...data } = rec; // object URLs are not stored
-    return tx('media', 'readwrite', (s) => s.put({ ...data, t: Date.now() }));
+    return tx('media', 'readwrite', (s) => s.put({ ...data, t: Date.now() })).then((r) => { if (this.onput) this.onput(rec.id); return r; });
   },
 
   load(id) {
@@ -61,10 +63,9 @@ export const media = {
     if (this.mem.has(id)) return Promise.resolve(this.mem.get(id));
     if (!this.pending.has(id)) {
       this.pending.set(id, tx('media', 'readonly', (s) => s.get(id)).then((r) => {
-        this.pending.delete(id);
         if (r) this.mem.set(id, r);
-        return r || null;
-      }));
+        return r || (this.fetcher ? this.fetcher(id) : null);         // not on this device: from OneDrive, if it's there
+      }).finally(() => this.pending.delete(id)));
     }
     return this.pending.get(id);
   },
@@ -84,6 +85,7 @@ export const media = {
     return tx('media', 'readonly', (s) => s.getAllKeys());
   },
 
+  /** What's kept on this device of one, or undefined. */
   async meta(id) {
     return tx('media', 'readonly', (s) => s.get(id));
   },

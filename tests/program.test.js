@@ -278,6 +278,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ms.drive.set(`day-${today}.json`, { text: JSON.stringify(d), etag: '"{iPad},1"' });
     await page.evaluate(() => window.__notesmith.sync());
     ok((await page.evaluate(() => window.__notesmith.current.items.map((i) => i.text))).includes('From the iPad: crane at 7') && await page.isVisible('.jn-item[data-id="ipad1"]'), 'the iPad’s change comes in, onto the page');
+    // the documents and their linked files: a copy in OneDrive, for the tablet and the phone
+    await page.evaluate(() => window.__notesmith.filesDone());
+    const docs2 = [...ms.drive.keys()].filter((k) => k.startsWith('documents/doc-')).map((k) => JSON.parse(ms.drive.get(k).text)), linked = docs2.flatMap((x) => Object.entries(x.files)).filter(([, x]) => x.path);
+    const up = ([id, x]) => ms.drive.get(`files/${id}.${x.name.split('.').pop().toLowerCase()}`), there = linked.filter(([, x]) => fs.existsSync(x.path));
+    ok(there.length >= 2 && there.every((x) => up(x) && up(x).data.equals(fs.readFileSync(x[1].path))), 'a linked file: a copy of it goes to OneDrive with its document, byte for byte');
+    const [lid, lx] = there[0], was = fs.readFileSync(lx.path);
+    fs.writeFileSync(lx.path, Buffer.concat([was, Buffer.from('\n')]));
+    await page.evaluate(() => { const D = Date.now; window.__was = D; Date.now = () => D() + 6 * 60 * 1000; });
+    await page.evaluate(async () => { for (let k = 0; k < 2; k++) { await window.__notesmith.sync(); await window.__notesmith.filesDone(); } });
+    ok(up([lid, lx]).data.length === was.length + 1 && docs2.length && [...ms.drive.keys()].filter((k) => k.startsWith('documents/doc-')).some((k) => { const x = JSON.parse(ms.drive.get(k).text).files[lid]; return x && x.size === was.length + 1; }), 'saved again on the computer: the new version goes up');
+    await page.evaluate(() => { Date.now = window.__was; });
+    fs.writeFileSync(lx.path, was);
     if (OUT) await page.screenshot({ path: OUT + '/program-journal.png' });
   }
   await main((_e, p) => { global.__saveTo = p; }, path.join(docs, 'backup.json'));
@@ -285,7 +297,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.click('.menu [data-v="backup"]');
   await page.waitForFunction(() => /Backed up/.test(document.querySelector('#toast').textContent), null, { timeout: 10000 }).catch(() => {});
   const bk = fs.existsSync(path.join(docs, 'backup.json')) ? JSON.parse(fs.readFileSync(path.join(docs, 'backup.json'), 'utf8')) : { media: [] };
-  ok(bk.media.length === 4 && bk.media.every((m) => m.path && m.data === null), 'a backup: where each file is (not the file)');
+  const ids = new Set(bk.notes.flatMap((n) => [...n.blocks.map((b) => b.media), ...((n.meeting && n.meeting.actions) || []).flatMap((a) => (a.files || []).map((f) => f.media))]).filter(Boolean));
+  ok(bk.media.length === ids.size && ids.size > 4 && bk.media.every((m) => m.path && m.data === null), 'a backup: where each file is (not the file), the ones on action items too');
 
   console.log(errs.length ? 'Page errors:\n' + errs.join('\n') : 'No page errors');
   ok(!errs.length, 'no errors');

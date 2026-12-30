@@ -93,7 +93,7 @@ ipcMain.handle('stat', (_e, p) => stat(String(p)));
 const http = require('http');
 const crypto = require('crypto');
 const MS_MOCK = process.env.NOTESMITH_MS_MOCK || '';
-const MS_HOSTS = ['login.microsoftonline.com', 'graph.microsoft.com', '1drv.com', '1drv.ms', 'onedrive.com', 'live.com', 'live.net', 'sharepoint.com', 'microsoft.com'];
+const MS_HOSTS = ['login.microsoftonline.com', 'graph.microsoft.com', '1drv.com', '1drv.ms', 'onedrive.com', 'live.com', 'live.net', 'sharepoint.com', 'microsoftpersonalcontent.com', 'microsoft.com'];
 function msURL(u) {
   if (MS_MOCK) u = u.replace('https://login.microsoftonline.com', MS_MOCK + '/login').replace('https://graph.microsoft.com', MS_MOCK + '/graph');
   const x = new URL(u);
@@ -139,9 +139,10 @@ ipcMain.handle('ms-signin', async (_e, { clientId, scope, auth }) => {
   return msPost(auth, { client_id: clientId, scope, grant_type: 'authorization_code', code: got.code, redirect_uri: got.redirect, code_verifier: verifier });
 });
 ipcMain.handle('ms-token', (_e, { clientId, scope, refresh, auth }) => msPost(auth, { client_id: clientId, scope, grant_type: 'refresh_token', refresh_token: refresh }));
-ipcMain.handle('ms-fetch', async (_e, { url, method = 'GET', headers = {}, body }) => {
-  const r = await net.fetch(msURL(url), { method, headers, body });
-  return { status: r.status, text: await r.text() };
+ipcMain.handle('ms-fetch', async (_e, { url, method = 'GET', headers = {}, body, bin = false }) => {
+  const r = await net.fetch(msURL(url), { method, headers, body: body && typeof body !== 'string' ? Buffer.from(body) : body });
+  const after = +(r.headers.get('retry-after') || 0);
+  return bin && r.ok ? { status: r.status, after, data: new Uint8Array(await r.arrayBuffer()) } : { status: r.status, after, text: await r.text() };
 });
 ipcMain.handle('read', async (_e, p) => {
   const s = await stat(String(p));

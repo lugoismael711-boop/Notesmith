@@ -31,12 +31,14 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Click a link** and the file opens in its own program (Word, Excel, Bluebeam…), or the folder in File Explorer. **Shift+click** shows it in its folder. A file that was moved or deleted says so.
   - The files stay where they are: the link is to the file itself, so it's always the latest version.
   - On the iPad the links show (and sync), and tapping one copies its path: they open from the computer.
-- **Sync** (☁ on the day's page, or ⋯ › Sync): sign in with your **Microsoft account** (Outlook.com, Hotmail) and the journal and pages are the same on the computer and the iPad.
-  - They're kept in your OneDrive, in **Apps › Notesmith** (one file per day or page). Notesmith can't see anything else in your OneDrive, and there's no Notesmith server: each device talks to Microsoft.
-  - It syncs when Notesmith opens, a few seconds after you write, every minute while it's open, and when you come back to it. **☁ ✓** says it's synced; **☁ !** that it couldn't (it tries again) or wants you to sign in again.
-  - Written on both before they synced (offline, say)? Both are kept, line by line. A line changed on both keeps the newer, with the other under it.
-  - The iPad asks Microsoft again after a day or so away; when Notesmith opens that's a quick trip there and back. The Windows program stays signed in.
-  - Documents (agendas, minutes, site notes with photos) stay on each device: back those up.
+- **Your notebook on every device** (☁ **Sign in**, at the top of the list): sign in with your **personal Microsoft account** (Outlook.com, Hotmail) on the computer, the tablet and the phone, and each has it all: agendas, minutes, notes, the journal, pages, handwriting, photos and attached files, and your name, folders, projects and their people.
+  - It's kept in your OneDrive, in **Apps › Notesmith**. Notesmith can't see your email or anything else in your OneDrive, and there's no Notesmith server: each device talks to Microsoft.
+  - It syncs when Notesmith opens, a few seconds after you write, every minute while it's open, and when you come back to it. **☁ ✓** says it's synced; **☁ 12** that 12 photos or files are still going (keep Notesmith open); **☁ !** that it couldn't (it tries again) or wants you to sign in again. With no connection you keep working, and it catches up.
+  - **Changed on two devices?** Both changes are kept: action items one by one, notes line by line, handwriting stroke by stroke. A line changed on both keeps both. A single thing changed on both (a title, a date) keeps the newer, and the older version of the document goes to Apps › Notesmith › **older copies** (⋯ › *Restore from a backup* reads it).
+  - While you're typing, the page isn't touched: the other device's changes wait until you stop.
+  - **Photos and files:** documents of the last two months bring theirs; an older one's come when you open it. A file **linked** in the Windows program goes up as a copy, and again when it's saved, so you can read it on the tablet. Files over 100 MB stay on their computer.
+  - **Deleting** a document deletes it everywhere (OneDrive's recycle bin keeps it a while). Its photos stay in Apps › Notesmith › files. A document changed on one device while it was deleted on another is kept. If the folder in OneDrive is deleted, or most documents vanish at once, nothing is deleted on your devices: it goes back up.
+  - The tablet and phone ask Microsoft again after a day away; when Notesmith opens that's a quick trip there and back. The Windows program stays signed in.
 - **The list of documents, in detail:** a line each, in columns: its name, how many action items are open, and its date (a meeting's is the day it was held).
   - **The meetings of a series are together** under its name, by number: *45 Malta - Weekly Team Check-In*, then *#3*, *#2*, *#1*. Tap the name to fold them away. The agenda kept from before a meeting is under its minutes.
   - What a name repeats (its project, its series) isn't said twice. Rest the pointer on a line for its whole title, its attendees and when it was made.
@@ -182,7 +184,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 
 1. **Publish it with GitHub Pages.** On GitHub, open the repository's **Settings › Pages**. Under *Build and deployment*, set *Source* to **Deploy from a branch**, pick the branch (`main`) and the folder **/ (root)**, then **Save**. After a minute the page shows the address, like `https://<your-user>.github.io/Notesmith/`.
 2. **Install it.** On the iPhone or iPad, open that address in **Safari**. Tap **Share › Add to Home Screen**. Always open Notesmith from the Home Screen icon.
-3. **Back up now and then.** Use ⋯ › *Back up all notes* and save the file to iCloud Drive or Files. Safari keeps the app's data on the device, but a backup is your safety net if the app or Safari's website data gets deleted. Each device keeps its own notes; use backup and restore to move them between devices.
+3. **Back up now and then.** Use ⋯ › *Back up all notes* and save the file to iCloud Drive or Files. Safari keeps the app's data on the device, but a backup is your safety net if the app or Safari's website data gets deleted. Signed in with Microsoft (☁), your notebook is in your OneDrive too, and the reminder to back up stays quiet.
 
 GitHub Pages is free for public repositories.
 
@@ -199,7 +201,7 @@ What the program adds:
 - **Files start folded** (just the name and where it is): ▸ shows the preview, ▾ hides it again.
 - **Updates by itself:** a new version downloads in the background and Notesmith says *A new version of Notesmith is ready · Update* (closing the program installs it too).
 
-The program keeps its own notes, apart from the browser's: in the browser, ⋯ › *Back up all notes*, then in the program ⋯ › *Restore from a backup*.
+The program keeps its own notes, apart from the browser's: sign in on both (☁), or in the browser, ⋯ › *Back up all notes*, then in the program ⋯ › *Restore from a backup*.
 
 The program is in `desktop/` (Electron). Each version that reaches `main` is built on GitHub (`.github/workflows/windows-program.yml`) and published as a release, which installed programs pick up. To build it yourself on Windows: `cd desktop && npm install && npm run dist`.
 
@@ -209,23 +211,23 @@ The program is in `desktop/` (Electron). Each version that reaches `main` is bui
 2. **Install it:** the install button at the right end of the address bar, or the list's ⋯ menu › **Install Notesmith on this computer** (in Edge: ⋯ › Apps › Install this site as an app; in Chrome: ⋯ › Cast, save and share › Install page as app). No administrator rights are needed.
 3. It opens in its own window, from the Start menu, the taskbar, the Dock or Launchpad, and works offline. Typing uses the computer's keyboard, so the key bar keeps only the list and indent keys, and there's a 📎 **File** button.
 
-The computer keeps its own notes, apart from the iPad's: use backup and restore to move them. Files only stay linked (and update by themselves) in Edge and Chrome; Safari and Firefox keep copies.
+The computer keeps its own notes, apart from the iPad's: sign in on both (☁) to have the same ones, or move them with backup and restore. Files only stay linked (and update by themselves) in Edge and Chrome; Safari and Firefox keep copies.
 
 **A new icon** (or a fresh install) only shows on the Home Screen once Notesmith is added to it again, and taking the old icon off the Home Screen can delete the notes kept in it. So: ⋯ › *Back up all notes* to Files first, then remove the icon, open the address in Safari and **Add to Home Screen** again, open it, and ⋯ › *Restore from a backup*. Settings such as the notebook cover go back to their defaults.
 
 ## Setting up sync (once)
 
-Notesmith signs in to Microsoft as an app you register yourself (free; there's no Notesmith company in between). It takes about 10 minutes:
+Microsoft gives an ID to each app that offers “Sign in with Microsoft”. Notesmith's comes from a registration you make (free, and only once, not on each device):
 
-1. Go to **portal.azure.com** and sign in with your personal Microsoft account (Outlook.com / Hotmail). If it asks you to make a directory or a free account, do; registering an app costs nothing.
-2. Search for **App registrations** › **＋ New registration**:
+1. Go to **entra.microsoft.com** and sign in with your personal Microsoft account. Since June 2024 Microsoft wants each registration to be in a *directory*. If it says you have none, make one: signing up for a free Azure account (**azure.microsoft.com/free**) with the same account makes it.
+2. **App registrations** › **＋ New registration**:
    - Name: `Notesmith`
-   - Supported account types: **Personal Microsoft accounts only**
+   - Supported account types: **personal Microsoft accounts** (or *any directory and personal Microsoft accounts*)
    - Redirect URI: **Single-page application (SPA)**, `https://lugoismael711-boop.github.io/Notesmith/`
    - **Register**.
-3. **Authentication** › **＋ Add a platform** › **Mobile and desktop applications** › custom redirect URI `http://localhost` › **Configure** (this is for the Windows program).
-4. **API permissions** › **＋ Add a permission** › **Microsoft Graph** › **Delegated permissions**: tick `Files.ReadWrite.AppFolder`, `offline_access`, `openid`, `profile` › **Add permissions**.
-5. **Overview**: copy the **Application (client) ID**. Paste it in Notesmith (☁ Sync › *Notesmith’s app ID*) on each device, or have it built in (`BUILT_IN_CLIENT_ID` in `js/sync.js`) so no device asks.
+3. **Authentication** › add the platform **Mobile and desktop applications**, with the redirect URI `http://localhost` (for the Windows program).
+4. **API permissions** › add **Microsoft Graph** › **Delegated**: `Files.ReadWrite.AppFolder`, `offline_access`, `openid`, `profile`.
+5. **Overview**: copy the **Application (client) ID**. It isn't a secret. Built in (`BUILT_IN_CLIENT_ID` in `js/sync.js`), no device asks for it; until then ☁ Sign in has a place for it.
 
 ## Updating
 
@@ -240,7 +242,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/lists.js` | Bullets, numbering and indenting |
 | `js/ink.js` | The handwriting pad, palm rejection, stroke smoothing, and drawing ink as SVG |
 | `js/journal.js` | The daily journal and pages: lines, tasks, Markdown, `[[links]]`, `((lines))`, linked references, links to files |
-| `js/sync.js` | Signing in to Microsoft and syncing the journal and pages through OneDrive |
+| `js/sync.js` | Signing in to Microsoft and syncing the notebook through OneDrive |
+| `js/merge.js` | Two devices' versions of a document put together |
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
 | `js/files.js` | Files on the page: linking or copying them, keeping up with changes, and the previews (PDF, Excel, Word, CSV, text, pictures, video, sound) |
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
@@ -257,7 +260,7 @@ Each note can have a `folder`: `'Projects/NHSQ'` (`/` between a folder and the o
 Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ series, number, attendees: [{ name, company, at }], purpose, location, when, next, actions: [{ id, text, owner, created, due, status, done, seq, note, carried, from }], dropped, actionsAt }`. `owner` holds the responsible parties (“Paul, Dana Ruiz”), `created` a day, and `due` the target: a day (`YYYY-MM-DD`) or words (“TBD”); `actionsAt` is the heading the action items sit under. An action item keeps its `id` in every meeting of the series it's carried to; `at` is attendance (`present`, `absent`, `remote`) and `status` is `open`, `hold` or `closed`.
 
 - **Journal days** are notes with `type: 'journal'`, `day: 'YYYY-MM-DD'` and `items: [{ id, text, indent }]`, a line each, the text as typed (Markdown). **Pages** are `type: 'page'` with a `title` and `items`. A line's `id` is what `((id))` refers to. A link to a file is Markdown: `[RFI 104.pdf](file:///C:/Jobs/RFI%20104.pdf)` (a folder's ends in `/`).
-- **Sync:** each day or page is a file in OneDrive's app folder (`day-2026-12-09.json`, `page-<id>.json`). The `sync` store keeps each file's version and what it held when last synced, for merging line by line.
+- **Sync:** each day, page and document is a file in OneDrive's app folder (`notes/day-2026-12-09.json`, `notes/page-<id>.json`, `documents/doc-<id>.json`), photos and files are in `files/`. The `sync` store keeps each file's version and what it held when last synced, for merging.
 - **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
 - **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
 - **Files** live in the same store: `{ kind: 'file', name, type, size, modified, handle, blob }`. `handle` is the browser's link to the file on the computer (Edge and Chrome); `blob` is the last version read, kept when it's 25 MB or less (for a copy, it's the file itself). In the Windows program a file is `{ kind: 'file', name, type, size, modified, path }`: where it is on the computer, and nothing else. A file block is `{ type: 'file', media, name, view }`.
@@ -269,6 +272,8 @@ The tests use Playwright with Chromium emulating an iPad, an iPhone and a comput
 ```sh
 python3 -m http.server 8765 &
 node tests/app.test.js
+node tests/merge.test.js                # two devices' versions put together, thousands of random edits
+node tests/devices.test.js              # the whole notebook on a computer, a tablet and a phone, through OneDrive
 node tests/list.test.js                 # the list of documents, in detail and as cards
 node tests/mine.test.js                 # the notebook's owner, and their action items on today's page
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting
