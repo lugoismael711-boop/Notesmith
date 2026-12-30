@@ -352,6 +352,39 @@ const parts = {
     await q.tap('.tb-ta'); await q.keyboard.type('From the '); await q.locator('[data-key="bold"]').scrollIntoViewIfNeeded(); await q.tap('[data-key="bold"]'); await q.keyboard.type('field'); await q.tap('[data-key="bold"]'); await q.keyboard.type(' today');
     const b = await q.evaluate(() => window.__notesmith.current.blocks[0]); ok(b.text === 'From the field today' && J(b.fmt) === J([[9, 14, { b: 1 }]]) && !e2.length, 'iPhone: B on the bar while typing', [b, e2]);
   },
+  // the minutes: what's new at this meeting apart from what earlier ones said, and each with its bullets
+  async minutes(launch, ok) {
+    const L = (l, m, t) => N.repeat(4 * l) + m + N + t;
+    const c = await (await launch()).newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: 'block', acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
+    await c.addInitScript(() => { delete window.showSaveFilePicker; });
+    const p = await c.newPage(); p.setDefaultTimeout(8000); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+    await p.goto(URL_); await p.click('#new-note'); await p.click('.menu [data-v="t:meeting"]'); await p.waitForSelector('.info-dlg'); await p.fill('#info-title', 'Check-In #4'); await p.click('.dlg button[value="ok"]'); await p.waitForSelector('.info-dlg', { state: 'detached' });
+    const old = [L(0, '•', 'DOB Filings'), L(2, '›', 'GC filing approved'), L(3, '•', 'PL submitted 12/9'), '', L(0, '•', 'Tracking'), L(2, '›', 'One tracker <proposed>')].join('\n');
+    await p.evaluate(([old, now]) => {
+      const cur = window.__notesmith.current, A = (o) => ({ owner: 'Joe', status: 'open', done: false, note: '', nextAct: '', nextDue: '', nextOwner: '', files: [], due: '', ...o });
+      const mk = (no, day, actions) => ({ ...JSON.parse(JSON.stringify(cur)), id: 'm' + no, title: 'Check-In #' + no, created: day + 'T17:00:00.000Z', blocks: [{ id: 'b' + no, type: 'text', text: '' }], meeting: { series: 'Check-In', number: no, when: day + 'T17:00:00.000Z', attendees: [], dropped: [], actions } });
+      const a = { id: 'a1', text: 'Follow up on the filings', created: '2026-12-02', seq: 1 }, w = { id: 'a2', text: 'Cut sheets', created: '2026-12-16', seq: 1 }, on = (x, o = {}) => A({ ...x, carried: true, from: 1, ...o });
+      window.__notesmith.notes.push(mk(1, '2026-12-02', [A({ ...a, note: '•\u00a0First words' })]), mk(2, '2026-12-09', [on(a, { note: '•\u00a0Second words', noteFmt: [[2, 8, { b: 1 }]], noteFmtOf: '•\u00a0Second words' })]),
+        mk(3, '2026-12-16', [on(a, { note: old, status: 'hold' }), A(w)]), mk(4, '2026-12-23', [on(a, { note: now }), on(w), A({ id: 'a3', text: 'Brand new', created: '2026-12-23', seq: 1, note: '•\u00a0Just raised' })]));
+      location.hash = '#/n/m4';
+    }, [old, L(0, '•', 'Tracker updated')]);
+    await p.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.id === 'm4');
+    const [dl] = await Promise.all([p.waitForEvent('download'), (async () => { await p.click('#note-menu'); await p.click('.menu [data-v="html"]'); })()]);
+    const v = await c.newPage(); await v.setContent(fs.readFileSync(await dl.path(), 'utf8'));
+    const m = await v.evaluate(() => [...document.querySelectorAll('.ai tbody.item')].map((b) => ({ now: b.querySelector('.nt').innerText.replace(/\s+/g, ' ').trim(), raised: (b.querySelector('.rz') || {}).textContent || '',
+      past: [...b.querySelectorAll('.pe')].map((e) => ({ when: e.querySelector('.pw').innerText.replace(/\s+/g, ' '), lines: [...e.querySelectorAll('.li')].map((l) => l.style.getPropertyValue('--l') + l.innerText.replace(/\s+/g, ' ')), html: e.innerHTML })), before: [...b.querySelectorAll('.pb > .pf')].map((x) => x.textContent).join('') })));
+    ok(m[0].now === 'This meeting #4 · 12/23/26 • Tracker updated' && m[0].raised === 'Raised at #1 (Dec 2)', 'the minutes: this meeting’s notes beside the item, by themselves', m[0]);
+    ok(J(m[0].past.map((e) => e.when)) === J(['#3 · 12/16/26 On hold', '#2 · 12/9/26']), 'and under it the last two meetings, the latest first', m[0].past);
+    ok(J(m[0].past[0].lines) === J(['0• DOB Filings', '1– GC filing approved', '2› PL submitted 12/9', '0• Tracking', '1– One tracker <proposed>']), 'a line for each bullet, one step in at a time', m[0].past[0].lines);
+    ok(m[0].past[1].html.includes('<b>Second</b> words') && m[0].before === 'Earlier notes: see the minutes of #1 · 12/2/26', 'with their formatting, and the older ones named', m[0]);
+    ok(m[1].now === 'No update at this meeting' && !m[1].past.length && m[2].now === '• Just raised' && !m[2].raised && !m[2].past.length, 'an item with nothing new says so; a new one has only its notes', m);
+    await p.bringToFront(); await p.click('#note-menu'); await p.click('.menu [data-v="copy"]'); await p.waitForFunction(() => /^Copied/.test(document.querySelector('#toast').textContent));
+    const [text, html] = await p.evaluate(async () => { const it = (await navigator.clipboard.read())[0]; return [await (await it.getType('text/plain')).text(), await (await it.getType('text/html')).text()]; });
+    ok(/This meeting:\n +• Tracker updated\n +Raised at #1 \(Dec 2\)\n +Previous meeting #3 · 12\/16\/26 \(on hold\):\n +• DOB Filings\n/.test(text.replace(/\u00a0/g, ' ')) && text.includes('Earlier notes: see the minutes of #1'), 'the copy as text, the same way', text);
+    await v.setContent(html); const rows = await v.evaluate(() => [...document.querySelectorAll('table')].map((t) => [...t.rows].map((r) => r.innerText.replace(/\s+/g, ' ').trim())));
+    ok(/THIS MEETING #4 · 12\/23\/26 • Tracker updated$/.test(rows[0][1]) && /^PREVIOUS MEETINGS #3 · 12\/16\/26 \(on hold\) • DOB Filings – GC filing approved › PL/.test(rows[0][2]) && rows[1].length === 2, 'and in an email or Word', rows);
+    ok(!errs.length, 'no errors', errs);
+  },
 };
 
 // each part in a browser of its own (and a clipboard of its own), side by side
