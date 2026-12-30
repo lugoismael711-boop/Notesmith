@@ -426,7 +426,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(n.title === 'Stand-up — Level 4' && n.type === 'standup' && when === '2025,3,14,8,30', 'document info sets the title, type and date created');
   await page.waitForFunction(() => { const p = document.querySelector('.note-item.current .type-pill'); return p && p.textContent === 'Daily stand-up'; });
   card = page.locator('.note-item.current');
-  ok((await card.locator('.ni-meta').textContent()).includes('Mar 14, 2025'), 'the card shows the type, title and date created');
+  ok((await card.locator('.nd-date').textContent()) === '3/14/25' && (await card.getAttribute('title')).includes('Mar 14, 2025'), 'its line in the list shows the type, title and date created');
   ok((await page.textContent('#note-type')) === 'Daily stand-up' && (await page.textContent('#note-date')).includes('Mar 14, 2025'), 'the page shows the type and date');
   ok((await page.textContent('#note-list li:last-child')).includes('Stand-up — Level 4'), 'the list is in order of date created');
   await page.click('#note-info');
@@ -480,7 +480,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   if (OUT) await page.screenshot({ path: OUT + '/sorted.png' });
   await page.click('#sort-btn');
   await page.click('.menu [data-v="sort:created-asc"]');
-  ok((await page.textContent('#note-list li:first-child')).includes('Stand-up'), 'by date created, oldest first');
+  ok((await page.textContent('#note-list li.nd-li >> nth=0')).includes('Stand-up'), 'by date created, oldest first');
   await page.click('#sort-btn');
   await page.click('.menu [data-v="sort:created"]');
   ok((await page.locator('#note-list .group-head').count()) === 0 && (await page.textContent('#sort-label')) === 'Date created', 'back to date created');
@@ -557,7 +557,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     'the attendees and details are saved');
   const mbox = await page.textContent('#note-meeting');
   ok(mbox.includes('Jane Doe') && mbox.includes('Architect') && mbox.includes('Site trailer') && mbox.includes('Weekly OAC'), 'the page shows them');
-  await page.waitForFunction(() => { const c = document.querySelector('.note-item.current .ni-meta'); return c && c.textContent.includes('2 attendees'); });
+  await page.waitForFunction(() => { const c = document.querySelector('.note-item.current'); return c && c.title.includes('2 attendees'); });
   ok(true, 'the card counts the attendees');
   await page.click('#new-note');
   await page.click('.menu [data-v="t:meeting"]');
@@ -644,7 +644,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(a1.created === await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }),
     'each action item has the date it was created');
   ok(await page.evaluate(() => document.querySelectorAll('.ai-row')[1].classList.contains('overdue')), 'past their due date, open items are marked overdue');
-  await page.waitForFunction(() => { const c = document.querySelector('.note-item.current .ni-meta'); return c && c.textContent.includes('2 open action items'); });
+  await page.waitForFunction(() => { const c = document.querySelector('.note-item.current'); return c && c.title.includes('2 open action items') && c.querySelector('.nd-open').textContent === '2'; });
   ok(true, 'the card counts the open action items');
   await page.click('.ai-row >> nth=1 >> .ai-check');
   n = await noteWhen((x) => x.meeting.actions[1].done);

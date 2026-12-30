@@ -184,6 +184,36 @@ html.aged #new-folder { background: rgba(255, 236, 200, 0.12); }
 .ni-meta { font-size: 12px; color: var(--muted); font-family: var(--label-font); }
 .ni-snip { font-size: 14px; color: #3a3a3c; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ni-thumb { width: 56px; height: 56px; object-fit: cover; flex: none; background: #fff; border: 3px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transform: rotate(2deg); }
+/* in detail: a line each, in columns, on one sheet */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#note-list.details { --row: #fdf9ec; --row-2: #f1e8cd; --row-rule: rgba(90, 70, 30, 0.16); --row-on: #ffe9a3; --row-ink: #2b2b2b; --row-soft: #6b6250; }
+html.aged #note-list.details { --row: #f0e4c4; --row-2: #e2d1a4; --row-rule: rgba(90, 55, 20, 0.2); --row-on: #f6d98a; --row-ink: #33230f; --row-soft: #6f5836; }
+#note-list.details li { margin: 0; }
+#note-list.details .folder-row { margin-bottom: 4px; }
+#note-list.details .fo-open { min-height: 38px; padding: 3px 10px; } #note-list.details .fo-open b { font-size: 15px; } #note-list.details .fo-icon { font-size: 16px; }
+.details .nd-head { position: sticky; top: -2px; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 5px 5px 0 0; background: var(--row-2); color: var(--row-soft); box-shadow: 0 1px 0 var(--row-rule); font: 700 11px/1 var(--font); letter-spacing: 0.05em; text-transform: uppercase; }
+.nd-head button { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; padding: 8px 0; } .nd-head button:hover { color: var(--row-ink); }
+.nd-head span[aria-hidden] { font-size: 8px; }
+.nd-h-name { flex: 1; text-align: left; }
+.details .nd-open { flex: none; width: 34px; text-align: right; } .details .nd-date { flex: none; width: 54px; text-align: right; white-space: nowrap; }
+.details .nd-series { background: var(--row-2); border-bottom: 1px solid var(--row-rule); }
+.nd-fold { display: flex; align-items: center; gap: 5px; width: 100%; min-height: 32px; padding: 6px 8px; text-align: left; color: var(--row-ink); font: 700 13.5px/1.3 var(--font); }
+.nd-arrow { flex: none; width: 11px; font-size: 11px; color: var(--row-soft); } .nd-sname { flex: 1; min-width: 0; overflow-wrap: anywhere; } .nd-count { flex: none; font-weight: 500; font-size: 11.5px; color: var(--row-soft); white-space: nowrap; }
+#note-list.details li.nd-li .note-item.nd { position: relative; align-items: center; gap: 6px; min-height: 32px; padding: 4px 8px; border-radius: 0; background: var(--row); color: var(--row-ink); box-shadow: none; transform: none; border-bottom: 1px solid var(--row-rule); font: 13px/1.3 var(--font); }
+#note-list.details li.nd-li .note-item.nd:hover { background: color-mix(in srgb, var(--row) 70%, var(--row-2)); }
+#note-list.details li.nd-li .note-item.nd.current { background: var(--row-on); box-shadow: inset 4px 0 0 #d99a00; }
+#note-list.details li.nd-li.nd-in .note-item.nd { padding-left: 24px; } #note-list.details li.nd-li.nd-kept .note-item.nd { padding-left: 26px; } #note-list.details li.nd-in + li.nd-kept .note-item.nd { padding-left: 52px; }
+.details .note-item .nd-open:empty { display: none; }
+.nd-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nd-name b { font: 600 14px/1.3 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nd-sub, .nd-line { display: flex; align-items: center; gap: 6px; min-width: 0; } .nd-line { flex: 1; }
+.nd-line b { min-width: 0; font: 500 13px/1.3 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nd-no { flex: none; min-width: 24px; font: 700 14px/1.2 var(--font); } .nd-tree { flex: none; color: var(--row-soft); }
+.details .type-pill { flex: none; padding: 1px 6px; font-size: 10px; line-height: 1.5; } .details .ni-kept { margin: 0; flex: none; text-transform: none; letter-spacing: 0; font-size: 11px; padding: 0; background: none; color: var(--row-soft); }
+.details .ni-project, .details .ni-folder { flex: 0 1 auto; min-width: 0; font: 12px/1.3 var(--font); color: var(--row-soft); } .details .ni-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.3 var(--font); color: var(--row-soft); }
+.details .note-item .nd-open { font: 700 12.5px/18px var(--font); color: #1f5fbf; } .details .note-item .nd-date { font: 12.5px/18px var(--font); color: var(--row-soft); }
+#note-list.details .group-head { padding: 12px 4px 5px; }
+@media (pointer: coarse) { #note-list.details li.nd-li .note-item.nd, .nd-fold { min-height: 44px; } .nd-head button { padding: 12px 0; } }
 #list-empty, .no-match { color: var(--cover-ink); opacity: 0.85; text-align: center; padding: 32px 16px; list-style: none; }
 
 /* ---------- the page ---------- */

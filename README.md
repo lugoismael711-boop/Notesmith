@@ -37,6 +37,11 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - Written on both before they synced (offline, say)? Both are kept, line by line. A line changed on both keeps the newer, with the other under it.
   - The iPad asks Microsoft again after a day or so away; when Notesmith opens that's a quick trip there and back. The Windows program stays signed in.
   - Documents (agendas, minutes, site notes with photos) stay on each device: back those up.
+- **The list of documents, in detail:** a line each, in columns: its name, how many action items are open, and its date (a meeting's is the day it was held).
+  - **The meetings of a series are together** under its name, by number: *45 Malta - Weekly Team Check-In*, then *#3*, *#2*, *#1*. Tap the name to fold them away. The agenda kept from before a meeting is under its minutes.
+  - What a name repeats (its project, its series) isn't said twice. Rest the pointer on a line for its whole title, its attendees and when it was made.
+  - Tap **Name** or **Date** to sort by it, and Date again for the oldest first. ⇅ has the other ways to sort.
+  - Prefer the small pages, with a few of their words? ⇅ › **Cards**.
 - **Folders** to file documents in, with folders inside folders.
   - **＋ Folder** makes one in the folder you're in (type `Projects / NHSQ` for a folder inside a folder). Folders show at the top of the list; tap one to open it, and **📁 All › Projects › NHSQ** above the list takes you back up.
   - File a document: **drag it onto a folder** (on a computer, or onto 📁 All to take it out), or tap **📁** under its date at the top of the page (or ⋯ › *Move to folder*). Undo puts it back.
@@ -264,6 +269,7 @@ The tests use Playwright with Chromium emulating an iPad, an iPhone and a comput
 ```sh
 python3 -m http.server 8765 &
 node tests/app.test.js
+node tests/list.test.js                 # the list of documents, in detail and as cards
 node tests/mine.test.js                 # the notebook's owner, and their action items on today's page
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting
 node tests/sync.test.js                 # a computer and an iPad syncing, through a stand-in for Microsoft (tests/msmock.js)

@@ -13,7 +13,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.44.0';
+export const VERSION = '1.45.0';
 
 // ---------- state ----------
 
@@ -334,23 +334,31 @@ const openActions = (n) => (isMeeting(n) ? meetingOf(n).actions.filter((a) => !a
 /** The series a meeting is in ('' when neither its project nor a series is named). */
 function seriesKey(n) {
   if (!n || !isMeeting(n)) return '';
-  const p = rosterKey(n.project), s = rosterKey(meetingOf(n).series);
+  const p = rosterKey(n.project), s = rosterKey((n.meeting || {}).series);      // as it's kept: asked of every meeting, often
   return p || s ? p + '|' + s : '';
 }
-const meetingDate = (n) => meetingOf(n).when || n.created || '';
+const meetingDate = (n) => String((n.meeting || {}).when || '') || n.created || '';
 /** The meetings of a series, the first one first. */
 function seriesMeetings(key) {
   if (!key) return [];
-  return all.filter((n) => isMeeting(n) && !n.agendaOf && seriesKey(n) === key).sort((a, b) => {
-    const x = meetingOf(a).number, y = meetingOf(b).number;
-    if (x && y && x !== y) return x - y;
-    return meetingDate(a) < meetingDate(b) ? -1 : meetingDate(a) > meetingDate(b) ? 1 : 0;
-  });
+  return all.filter((n) => isMeeting(n) && !n.agendaOf && seriesKey(n) === key).sort(meetingOrder);
+}
+/** The number a meeting was given (0: none). */
+const givenNo = (n) => Math.max(0, Math.floor(+(n.meeting || {}).number || 0));
+function meetingOrder(a, b) {
+  const x = givenNo(a), y = givenNo(b), d = meetingDate(a), e = meetingDate(b);
+  return x && y && x !== y ? x - y : d < e ? -1 : d > e ? 1 : 0;
+}
+/** Every series: its key → its meetings, the first one first. */
+function allSeries() {
+  const out = new Map();
+  for (const n of all) { const k = n.agendaOf ? '' : seriesKey(n); if (k) (out.get(k) || out.set(k, []).get(k)).push(n); }
+  for (const l of out.values()) l.sort(meetingOrder);
+  return out;
 }
 /** A meeting's number: the one it was given, or its place in the series. */
 function meetingNo(n, list = seriesMeetings(seriesKey(n))) {
-  const m = meetingOf(n);
-  if (m.number) return m.number;
+  if (givenNo(n)) return givenNo(n);
   const i = list.indexOf(n);
   return i < 0 ? 0 : i + 1;
 }
@@ -850,6 +858,75 @@ const SORT_BY = {
 };
 const GROUP_BY = { type: (n) => typeOf(n).label, project: (n) => n.project || 'No project' };
 
+// The list shows documents in detail: a line each, in columns (name, open action items, date), the meetings of a series
+// together under its name, and a kept agenda under its minutes. Or as cards, small pages with a few of their words.
+const listDetails = () => pref('listView', 'details') !== 'cards';
+function foldedSeries() { try { const l = JSON.parse(pref('listFold', '[]')); return new Set(Array.isArray(l) ? l : []); } catch { return new Set(); } }
+/** A title in three: what's said already beside it (its series, its project, its number), what tells it apart, and its number if it's at the end. */
+function splitTitle(title, said, no = 0) {
+  let at = 0;
+  const left = said.map(tidy).filter(Boolean).sort((a, b) => b.length - a.length);
+  for (let k = 0; k < left.length;) {
+    const rest = title.slice(at), s = left[k];
+    if (rest.toLowerCase().startsWith(s.toLowerCase()) && !/^[\p{L}\p{N}]/u.test(rest.slice(s.length))) {
+      at += s.length + /^[\s\-–—:·,|]*/.exec(rest.slice(s.length))[0].length;
+      left.splice(k, 1); k = 0;
+    } else k++;
+  }
+  const lead = no ? new RegExp(`^(?:#|no\\.? ?)0*${no}(?!\\d)[\\s\\-–—:·,|]*`, 'i').exec(title.slice(at)) : null;
+  if (lead) at += lead[0].length;
+  const m = no ? new RegExp(`[\\s\\-–—:·,|]*(?:#|no\\.? ?)?0*${no}$`, 'i').exec(title.slice(at)) : null;
+  return [title.slice(0, at), m ? title.slice(at, at + m.index) : title.slice(at), m ? title.slice(at + m.index) : ''];
+}
+const SHORT_TYPES = { meeting: 'Minutes', agenda: 'Agenda', site: 'Site visit' };
+function detailRows(shown, { mode, words, inFolders, drag }) {
+  if (!shown.length) return '';
+  const group = GROUP_BY[mode], edited = mode === 'edited', ids = new Set(shown.map((n) => n.id)), fold = foldedSeries();
+  // days in a column: Dec 30, or 12/30/25 for another year's (one of each to write them all with: making them is slow)
+  const near = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' }), far = new Intl.DateTimeFormat([], { month: 'numeric', day: 'numeric', year: '2-digit' }), full = new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' }), year = new Date().getFullYear();
+  const say = (iso, f) => { const d = new Date(iso || NaN); return isNaN(d) ? '' : (f || (d.getFullYear() === year ? near : far)).format(d); };
+  const vh = (t) => (t ? `<span class="vh">${esc(t)}</span>` : '');
+  const row = (n, { no = 0, said = [], kept = false } = {}) => {
+    const t = typeOf(n), title = noteTitle(n), m = isMeeting(n) ? meetingOf(n) : null, when = edited ? n.updated : m ? m.when || n.created : n.created;
+    const items = m ? m.actions.filter((a) => !a.done && a.text.trim()).length : 0, open = n.agendaOf ? 0 : items, who = m ? m.attendees.length : 0;
+    const photos = n.blocks.filter((b) => b.type === 'photo').length, files = n.blocks.filter((b) => b.type === 'file').length;
+    const proj = n.project && mode !== 'project' && !no ? n.project : '';
+    let [pre, mid, post] = no ? splitTitle(title, said, no) : splitTitle(title, [n.project]);
+    if (!no && (!mid || !n.project)) [pre, mid] = ['', title];
+    const pill = `<span class="type-pill ${t.cls}">${esc(SHORT_TYPES[t.id] || t.label)}</span>${n.agendaOf ? '<span class="ni-kept">as it was</span>' : ''}`;
+    const extra = `${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}${files ? ` · ${files} file${files > 1 ? 's' : ''}` : ''}`;
+    const tip = `${title}\n${t.label}${n.project ? ' · ' + n.project : ''}${n.folder ? ' · 📁 ' + folderLabel(n.folder) : ''}\n${m && m.when ? `Meeting: ${say(m.when, full)}\n` : ''}Created ${say(n.created, full)}${extra}${who ? ` · ${who} attendee${who > 1 ? 's' : ''}` : ''}${items ? ` · ${items} open action item${items > 1 ? 's' : ''}` : ''}`;
+    const name = `<b>${vh(pre)}${esc(mid)}${vh(post)}</b>`;
+    return `<li class="nd-li${no ? ' nd-in' : ''}${kept ? ' nd-kept' : ''}"><button type="button" class="note-item nd ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"${drag} title="${esc(tip)}">
+      ${kept ? `<span class="nd-tree" aria-hidden="true">↳</span><span class="nd-line">${pill}<b>${vh(title)}</b></span>`
+        : no && !mid.trim() ? `<span class="nd-no" aria-hidden="true">#${no}</span><span class="nd-line">${pill}${name}</span>`
+        : `${no ? `<span class="nd-no" aria-hidden="true">#${no}</span>` : ''}<span class="nd-name">${name}<span class="nd-sub">${pill}${proj ? `<span class="ni-project">${esc(proj)}</span>` : ''}${n.folder && !inFolders ? `<span class="ni-folder">📁 ${esc(folderLabel(n.folder))}</span>` : ''}<span class="ni-meta">${esc((extra + clueMeta(n)).replace(/^ · /, ''))}</span></span></span>`}
+      <span class="nd-open">${open ? `<span aria-label="${open} open action item${open > 1 ? 's' : ''}">${open}</span>` : ''}</span><span class="nd-date">${kept ? '' : esc(say(when))}</span></button></li>`;
+  };
+  // the meetings of a series, together where its first one comes; a kept agenda, under its minutes
+  const series = new Map(), together = !words.length && mode !== 'type';
+  if (together) for (const n of shown) { const k = n.agendaOf ? '' : seriesKey(n); if (k) (series.get(k) || series.set(k, []).get(k)).push(n); }
+  const copies = new Map(together ? shown.filter((n) => n.agendaOf).map((n) => [n.agendaOf, n]) : []), whole = together ? allSeries() : null;
+  const under = (n) => (copies.has(n.id) ? row(copies.get(n.id), { kept: true }) : '');
+  const done = new Set();
+  let last = null;
+  const arrow = (on, up) => (on ? `<span aria-hidden="true">${up ? '▲' : '▼'}</span>` : ''), byDate = mode === 'created' || mode === 'created-asc';
+  return `<li class="nd-head"><button type="button" class="nd-h-name" data-sort="title" title="Sort by title">Name ${arrow(mode === 'title', true)}</button><span class="nd-open" title="Open action items">Open</span><button type="button" class="nd-date" data-sort="${mode === 'created' ? 'created-asc' : 'created'}" title="Sort by date">${edited ? 'Edited' : 'Date'} ${arrow(byDate || edited, mode === 'created-asc')}</button></li>` + shown.map((n) => {
+    let head = '';
+    if (group && group(n) !== last) { last = group(n); head = `<li class="group-head">${esc(last)}</li>`; }
+    if (together && n.agendaOf && ids.has(n.agendaOf)) return head;          // shown under its minutes
+    const key = n.agendaOf ? '' : seriesKey(n), ms = series.get(key);
+    if (!ms || ms.length < 2) return head + row(n) + under(n);
+    if (done.has(key)) return head;
+    done.add(key);
+    const list = whole.get(key), nos = new Map(ms.map((x) => [x.id, meetingNo(x, list)])), up = mode === 'created-asc' || mode === 'title';
+    if (!edited) ms.sort((a, b) => (up ? 1 : -1) * (nos.get(a.id) - nos.get(b.id)));
+    const sn = meetingOf(ms[0]).series, p = n.project, name = !sn ? `${p} · Meetings` : p && mode !== 'project' && !sn.toLowerCase().includes(p.toLowerCase()) ? `${p} · ${sn}` : sn, shut = fold.has(key);
+    return head + `<li class="nd-series"><button type="button" class="nd-fold" data-series="${esc(key)}" aria-expanded="${!shut}"><span class="nd-arrow" aria-hidden="true">${shut ? '▸' : '▾'}</span><span class="nd-sname">${esc(name)}</span><span class="nd-count">${ms.length} meetings</span></button></li>` +
+      ms.filter((x) => !shut || (cur && (cur.id === x.id || cur.agendaOf === x.id))).map((x) => row(x, { no: nos.get(x.id), said: [sn, p] }) + under(x)).join('');
+  }).join('');
+}
+
 function renderList() {
   const q = $('#search').value.trim().toLowerCase();
   const mode = sortMode().id, group = GROUP_BY[mode];
@@ -859,7 +936,8 @@ function renderList() {
   if (here && !folders.includes(here)) here = '';
   const inFolders = !words.length && !flat;            // looking in a folder (not searching, not every folder at once)
   const shown = all.filter((n) => (words.length ? words.every((w) => searchText(n).includes(w)) : !J.isJournal(n) && (flat || (n.folder || '') === here)));
-  const ul = $('#note-list');
+  const ul = $('#note-list'), details = listDetails();
+  ul.classList.toggle('details', details);
   renderFolderBar(inFolders && (here || folders.length));
   const counts = new Map();
   if (inFolders) for (const n of all) if (n.folder && !J.isJournal(n)) for (const f of folders) if (within(n.folder, f)) counts.set(f, (counts.get(f) || 0) + 1);
@@ -869,7 +947,7 @@ function renderList() {
   ul.innerHTML = subs.map((f) => `<li class="folder-row"><div class="folder-item" data-folder="${esc(f)}">
       <button type="button" class="fo-open" aria-label="Folder ${esc(leafOf(f))}"><span class="fo-icon" aria-hidden="true">📁</span><b>${esc(leafOf(f))}</b><span class="fo-count">${counts.get(f) || ''}</span></button>
       <button type="button" class="fo-more" aria-label="Folder ${esc(leafOf(f))}: more" aria-haspopup="menu">⋯</button></div></li>`).join('') +
-    shown.map((n) => {
+    (details ? detailRows(shown, { mode, words, inFolders, drag }) : shown.map((n) => {
     let head = '';
     if (group && group(n) !== lastGroup) { lastGroup = group(n); head = `<li class="group-head">${esc(lastGroup)}</li>`; }
     const p = n.blocks.find((b) => b.type === 'photo');
@@ -885,7 +963,7 @@ function renderList() {
       <span class="ni-snip">${esc(snippet(n))}</span></span>
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
     </button></li>`;
-  }).join('');
+  }).join(''));
   const docs = all.filter((n) => !J.isJournal(n)).length;      // the journal's days are kept apart (📅 Today), but found by search
   $('#list-empty').hidden = docs > 0 || !!words.length || !!here || subs.length > 0;
   const count = $('#note-count'), k = inFolders && folders.length ? shown.length : docs;
@@ -906,17 +984,33 @@ $('#search').addEventListener('input', renderList);
 $('#sort-btn').addEventListener('click', async (e) => {
   const m = sortMode().id;
   const v = await menu(e.currentTarget, [{ note: 'Sort by' }, ...SORTS.map((x) => ({ label: x.menu, value: 'sort:' + x.id, checked: x.id === m })),
-    ...(allFolders().length ? ['-', { label: 'Every folder’s documents together', value: 'flat', checked: flatList() }] : [])]);
+    ...(allFolders().length ? ['-', { label: 'Every folder’s documents together', value: 'flat', checked: flatList() }] : []),
+    '-', { note: 'Show as' }, { label: 'Details: a line each, by series', value: 'view:details', checked: listDetails() }, { label: 'Cards', value: 'view:cards', checked: !listDetails() }]);
   if (!v) return;
   if (v === 'flat') { setPref('flatList', flatList() ? 'off' : 'on'); renderList(); $('#note-list').scrollTop = 0; return; }
-  setPref('sort', v.slice(5));
+  if (v.startsWith('view:')) { setPref('listView', v.slice(5)); renderList(); $('#note-list').scrollTop = 0; return; }
+  sortBy(v.slice(5));
+});
+function sortBy(id) {
+  setPref('sort', id);
   syncSortLabel();
   renderList();
   $('#note-list').scrollTop = 0;
-});
+}
 $('#note-list').addEventListener('click', (e) => {
   const fo = e.target.closest('.folder-item');
   if (fo) { if (e.target.closest('.fo-more')) folderMenu(e.target.closest('.fo-more'), fo.dataset.folder); else goFolder(fo.dataset.folder); return; }
+  const by = e.target.closest('[data-sort]'), se = e.target.closest('[data-series]');
+  if (by) { sortBy(by.dataset.sort); return; }
+  if (se) {           // a series: folded to its name, or not
+    const f = foldedSeries(), k = se.dataset.series;
+    if (!f.delete(k)) f.add(k);
+    setPref('listFold', JSON.stringify([...f].slice(-200)));
+    renderList();
+    const again = $(`#note-list [data-series="${CSS.escape(k)}"]`);
+    if (again) again.focus({ preventScroll: true });
+    return;
+  }
   const b = e.target.closest('.note-item');
   if (b) location.hash = '#/n/' + b.dataset.id;
 });
@@ -5163,16 +5257,12 @@ const isNamed = (owner, keys) => [owner, ...String(owner || '').replace(/\([^)]*
 
 /** Every action item as it stands now: { a, n (the last meeting of its series it's in), num }, but those taken off since. */
 function standingItems() {
-  const groups = new Map(), out = [];
-  for (const n of all) {
-    if (!isMeeting(n) || n.agendaOf) continue;
-    const key = seriesKey(n);
-    if (!groups.has(key || n.id)) groups.set(key || n.id, key ? seriesMeetings(key) : [n]);
-  }
+  const groups = allSeries(), out = [];
+  for (const n of all) if (isMeeting(n) && !n.agendaOf && !seriesKey(n)) groups.set(n.id, [n]);
   for (const list of groups.values()) {
     const at = new Map();
     for (const n of list) {
-      const no = meetingNo(n), acts = keptActions(n);
+      const no = seriesKey(n) ? meetingNo(n, list) : 0, acts = keptActions(n);
       for (const id of n.meeting.dropped) at.delete(id);
       for (const a of acts) { if (a.text.trim()) at.set(a.id, { a, n, num: itemNum(a, no) }); else at.delete(a.id); }
     }
