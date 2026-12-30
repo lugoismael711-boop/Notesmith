@@ -202,6 +202,17 @@ export function linesOf(text, fmt) {
   return out;
 }
 
+/** Lines with no level skipped (• then › is • then –), for reading: each one's level is how many it's under. */
+export function stepLevels(lines) {
+  const under = [];
+  return lines.map((l) => {
+    if (!l.text.trim() && !l.kind) return l;
+    while (under.length && under[under.length - 1] >= l.lvl) under.pop();
+    const lvl = under.push(l.lvl) - 1;
+    return lvl === l.lvl ? l : { ...l, lvl, mark: l.kind === 'bullet' ? listItem(lvl, 'bullet', 1, '').trim() : l.mark };
+  });
+}
+
 const DISC = ['disc', 'circle', 'square'], NUM = ['decimal', 'lower-alpha', 'lower-roman'], NUM_T = ['1', 'a', 'i'];
 const ROMAN = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
 const fromRoman = (s) => [...s].reduce((n, ch, i) => n + (ROMAN[ch] < (ROMAN[s[i + 1]] || 0) ? -1 : 1) * (ROMAN[ch] || 0), 0);

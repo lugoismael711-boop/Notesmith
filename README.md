@@ -78,7 +78,8 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
     - ⋯ › **Next meeting in this series** (or ＋ Next meeting in the series log) makes the next agenda: the next number, the date the last meeting set, the same people, place, purpose and agenda items, and the open items to review.
     - **Attendance:** in the minutes, tap a name to mark it **Present**, **Absent** or **Remote** (or ✓ *Mark the rest present*).
     - ☰ **Series log** (on the action items, or ⋯): every meeting of the series, and every action item with its owner, due date, status and the last meeting it came up at.
-    - Copy, export, PDF and email list the open items from earlier meetings (with their updates and history) apart from the new ones, and who was present.
+    - Copy, export, PDF and email list the open items from earlier meetings apart from the new ones, and who was present.
+    - **What's new and what isn't:** beside each item, under **This meeting**, is what was written at this meeting (or *No update at this meeting*). Under it, in a gray band, **Previous meetings** has the notes of the last two meetings, each by its number and date, with their bullets. Older ones are named by meeting. Under the item's name is the meeting it was raised at.
   - The type, project and meeting details are saved with the document, for the Word / PDF export.
 - **Clue tracker** (＋ New › Games): a detective's sheet for the board game.
   - Every suspect, weapon and room against each player, in seating order. Tap a box to cycle ✗ / ✓ / ? / blank.

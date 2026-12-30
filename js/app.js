@@ -3,7 +3,7 @@
 import { notes as noteStore, media, askPersist, cleanMedia } from './db.js';
 import * as L from './lists.js';
 import * as R from './rich.js';
-import { getFmt, setFmt, cutFmt, joinTexts, trimText, inlineHTML, linesOf, clipHTML, sameFmt } from './format.js';
+import { getFmt, setFmt, cutFmt, joinTexts, trimText, inlineHTML, linesOf, stepLevels, clipHTML, sameFmt } from './format.js';
 import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode } from './ink.js';
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import * as F from './files.js';
@@ -13,7 +13,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.42.0';
+export const VERSION = '1.43.0';
 
 // ---------- state ----------
 
@@ -495,12 +495,19 @@ function itemHistory(id, n) {
   return out;
 }
 const shortDate = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
-/** An item's history, in a line: "Raised at #12 (Nov 18) · #13: waiting on the architect" (`html`: with its formatting). */
-function historyText(h, html = false) {
-  const note = (e) => (html ? inlineHTML(e.note, e.noteFmt) : e.note);
-  return h.map((e) => e.raised ? `Raised at #${e.no}${e.date ? ` (${shortDate(e.date)})` : ''}${e.note ? ': ' + note(e) : ''}`
-    : e.note || e.status === 'hold' ? `#${e.no}: ${[e.status === 'hold' ? 'On hold' : '', note(e)].filter(Boolean).join(', ')}` : '').filter(Boolean).join(' · ');
+/**
+ * An item's earlier meetings, for the minutes: { any, raised: 'Raised at #12 (Nov 18)', list, before }. The list has what
+ * was written on it at the last two, the latest first: { when: '#13 · 12/2/26', note, noteFmt, status, files }; `before`
+ * says which older meetings have notes on it ("Earlier notes: see the minutes of #11 · 11/4/26").
+ */
+function pastOf(a, n) {
+  const h = itemHistory(a.id, n), r = h.find((e) => e.raised);
+  const said = h.filter((e) => e.note || e.status === 'hold' || e.files.length).reverse().map((e) => ({ ...e, when: meetingTag(e.no, e.date) }));
+  return { any: h.length > 0, raised: r ? `Raised at #${r.no}${r.date ? ` (${shortDate(r.date)})` : ''}` : '',
+    list: said.slice(0, NOTES_SHOWN), before: said.length > NOTES_SHOWN ? 'Earlier notes: see the minutes of ' + said.slice(NOTES_SHOWN).reverse().map((e) => e.when).join(', ') : '' };
 }
+/** A meeting, in short: "#13 · 12/2/26". */
+const meetingTag = (no, date) => [no ? '#' + no : '', date ? fmtDue(dayOf(date)) : ''].filter(Boolean).join(' · ');
 /** An action item's notes as HTML, with their formatting: a line each. */
 const noteLines = (a) => { const t = trimText(a.note, getFmt(a, 'note')); return inlineHTML(t.text, t.fmt).replace(/\n/g, '<br>'); };
 /** The series' title for a meeting: "OAC Meeting #14". */
@@ -524,8 +531,18 @@ function actionTables(n, td = '', att = null) {
   };
   const filesOf = (a) => a.files.length ? `<div class="afiles"${td ? ' style="margin-top:4px"' : ''}><i>Attached:</i><br>${a.files.map(clip).join('<br>')}</div>` : '';
   const hasNotes = (a) => a.note.trim() || a.nextAct.trim() || a.files.length;
-  const row = (a, notes) => `<tr${isKid(a, m.actions) ? ' class="sub"' : ''}><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
-    (notes ? `<td${st}>${[[a.note.trim() ? noteLines(a) : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}` : ''].filter(Boolean).join('<br>') + filesOf(a), historyText(itemHistory(a.id, n), true)].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
+  // each item's notes: this meeting's beside it; those of earlier meetings in a row of their own under it, by meeting
+  const lines = (text, fmt) => stepLevels(linesOf(text, fmt)).filter((l) => l.text.trim()).map((l) =>
+    `<p style="margin:0 0 1pt ${(l.lvl * 0.18 + (l.kind ? 0.16 : 0)).toFixed(2)}in${l.kind ? ';text-indent:-.16in' : ''}">${l.kind ? esc(l.mark) + '&nbsp; ' : ''}${l.html.trim()}</p>`).join('');
+  const cap = (t, color) => `<p style="margin:0 0 2pt;font-size:8pt;color:${color}"><b>${t}</b></p>`;
+  const row = (a, notes) => {
+    const p = pastOf(a, n), t = trimText(a.note, getFmt(a, 'note'));
+    const said = (t.text ? lines(t.text, t.fmt) : '') + (a.nextAct.trim() ? `<p style="margin:2pt 0 0"><i>Next action:</i> ${esc(a.nextAct)}${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}</p>` : '') + filesOf(a);
+    return `<tr${isKid(a, m.actions) ? ' class="sub"' : ''}><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}${p.raised ? `<div style="color:#666;font-size:8.5pt">${esc(p.raised)}</div>` : ''}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
+      (notes ? `<td${st}>${said && p.any ? cap(`THIS MEETING ${esc(meetingTag(no, meetingDate(n)))}`, '#1f5fbf') : ''}${said || (p.any && typeOf(n).id !== 'agenda' ? '<i>No update at this meeting</i>' : '')}</td>` : '') + '</tr>' +
+      (notes && p.list.length ? `<tr><td${st}></td><td colspan="6" style="${td};background:#f4f5f8;color:#444;font-size:9pt">${cap('PREVIOUS MEETINGS', '#666')}${p.list.map((e) =>
+        `<p style="margin:3pt 0 1pt"><b>${esc(e.when)}</b>${e.status === 'hold' ? ' (on hold)' : ''}</p>${lines(e.note, e.noteFmt)}${e.files.length ? `<p style="margin:0">📎 ${e.files.map(esc).join(', ')}</p>` : ''}`).join('')}${p.before ? `<p style="margin:3pt 0 0"><i>${esc(p.before)}</i></p>` : ''}</td></tr>` : '');
+  };
   const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Responsible party</th><th${st}>Created</th><th${st}>Target</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
   return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
     (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(now_.some(hasNotes))}${now_.map((a) => row(a, now_.some(hasNotes))).join('')}</table>` : '');
@@ -5436,10 +5453,13 @@ function noteText(n) {
       out.push('Open items from earlier meetings:');
       for (const a of old) {
         out.push(ind(a) + line(a));
-        if (a.note.trim()) out.push('   Update: ' + a.note.trim().replace(/\n/g, '\n           '));
+        if (a.note.trim()) out.push('   This meeting:\n      ' + a.note.trim().replace(/\n/g, '\n      '));
         if (a.nextAct.trim()) out.push('   Next action: ' + a.nextAct.trim() + nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue, true));
-        const h = historyText(itemHistory(a.id, n));
-        if (h) out.push('   ' + h);
+        const p = pastOf(a, n);
+        if (p.raised) out.push('   ' + p.raised);
+        if (p.any && !a.note.trim() && !a.nextAct.trim() && !a.files.length && typeOf(n).id !== 'agenda') out.push('   No update at this meeting');
+        for (const e of p.list) out.push(`   Previous meeting ${e.when}${e.status === 'hold' ? ' (on hold)' : ''}:${e.note ? '\n      ' + e.note.replace(/\n/g, '\n      ') : ''}${e.files.length ? '\n      Files: ' + e.files.join(', ') : ''}`);
+        if (p.before) out.push('   ' + p.before);
       }
     }
     if (fresh.length) {
@@ -5537,7 +5557,7 @@ function logoURL(file) {
 /** Text with the app's bullets and numbers (• – ›, 1. a. i.) as lists with hanging indents, in its formatting; other lines as they are. */
 function richText(text, fmt = []) {
   const t = String(text || '').replace(/\s+$/, '');
-  return linesOf(t, fmt).map((l) => l.kind ? `<div class="li" style="--l:${l.lvl}"><span class="mk">${esc(l.mark)}</span><span>${l.html}</span></div>`
+  return stepLevels(linesOf(t, fmt)).map((l) => l.kind ? `<div class="li" style="--l:${l.lvl}"><span class="mk">${esc(l.mark)}</span><span>${l.html}</span></div>`
     : l.text.trim() ? `<div class="ln" style="--l:${l.lvl}">${l.html.trim()}</div>` : '<div class="gap"></div>').join('');
 }
 const longDay = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); };
@@ -5555,26 +5575,32 @@ function fileCard(name, p, att, style = '') {
   const how = att.mail && p ? 'Attached to the email' : i < 0 ? 'Attached in Notesmith' : att.embed ? 'Saved in this PDF · opens in Acrobat or Bluebeam' : esc(F.folderOf(p));
   return `${href ? `<a class="card" href="${esc(href)}"` : '<div class="card"'} title="${esc(name)}"${style}><span class="bdg b-${F.kindOf(name)}">${esc(F.badge(name))}</span><span><span class="fn">${esc(name)}</span><span class="how">📎 ${how}</span></span>${href ? '</a>' : '</div>'}`;
 }
-/** The action items, for the minutes: in two groups (from earlier meetings, then new), status, notes, next action, files. */
+/** The action items, for the minutes: in two groups (from earlier meetings, then new), status, notes, next action, files, and under each what earlier meetings said. */
 function minutesActions(n, att) {
   const m = meetingOf(n), no = meetingNo(n);
   const sec = actionSections(m.actions), old = sec.old.filter((a) => a.text.trim()), now_ = sec.fresh.filter((a) => a.text.trim());
   if (!old.length && !now_.length) return '';
   const all_ = [...old, ...now_], tally = Object.keys(STATUSES).map((k) => [k, all_.filter((a) => a.status === k).length]).filter(([, c]) => c);
   const card = (f) => fileCard(f.name, att && att.paths.get(f.media), att);
-  const row = (a) => {
-    const h = historyText(itemHistory(a.id, n), true);
-    const notes = [a.note.trim() ? richText(a.note, getFmt(a, 'note')) : '',
+  const when = meetingTag(no, meetingDate(n)), agenda = typeOf(n).id === 'agenda';
+  // an item: what's new at this meeting beside it; what was written at earlier ones in a gray band under it, by meeting
+  const item = (a) => {
+    const p = pastOf(a, n);
+    const said = [a.note.trim() ? richText(a.note, getFmt(a, 'note')) : '',
       a.nextAct.trim() ? `<div class="next"><b>Next action</b>${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}: ${esc(a.nextAct.trim())}</div>` : '',
-      a.files.map(card).join(''),
-      h ? `<div class="hist">${h}</div>` : ''].join('');
-    return `<tr class="${isKid(a, m.actions) ? 'kid' : ''} ${a.status}"><td class="n">${esc(itemNum(a, no))}</td><td class="it">${esc(a.text)}</td><td>${esc(a.owner)}</td><td>${esc(fmtDue(a.created))}</td><td>${esc(fmtDue(a.due))}</td><td><span class="pill ${PILL[a.status]}">${STATUSES[a.status]}</span></td><td class="nt">${notes}</td></tr>`;
+      a.files.map(card).join('')].join('');
+    const notes = said ? (p.any ? `<div class="now"><b>This meeting</b> ${esc(when)}</div>` : '') + said : p.any && !agenda ? '<div class="none">No update at this meeting</div>' : '';
+    const past = p.list.map((e) => `<div class="pe"><div class="pw">${esc(e.when)}${e.status === 'hold' ? '<br><span class="pill h">On hold</span>' : ''}</div><div>${e.note ? richText(e.note, e.noteFmt) : ''}${e.files.length ? `<div class="pf">📎 ${e.files.map(esc).join(', ')}</div>` : ''}</div></div>`).join('');
+    // a long one may go on to the next page; the rest are kept in one piece
+    const tall = p.list.reduce((k, e) => k + 1 + e.note.split('\n').length, 0) > 16;
+    return `<tbody class="item${tall ? ' tall' : ''}"><tr class="${isKid(a, m.actions) ? 'kid' : ''} ${a.status}${past ? ' more' : ''}"><td class="n">${esc(itemNum(a, no))}</td><td class="it">${esc(a.text)}${p.raised ? `<div class="rz">${esc(p.raised)}</div>` : ''}</td><td>${esc(a.owner)}</td><td>${esc(fmtDue(a.created))}</td><td>${esc(fmtDue(a.due))}</td><td><span class="pill ${PILL[a.status]}">${STATUSES[a.status]}</span></td><td class="nt">${notes}</td></tr>
+${past ? `<tr class="past"><td></td><td colspan="6"><div class="pb"><div class="ph">Previous meetings</div>${past}${p.before ? `<div class="pf">${esc(p.before)}</div>` : ''}</div></td></tr>` : ''}</tbody>`;
   };
-  const grp = (t) => `<tr class="grp"><td colspan="7">${t}</td></tr>`;
+  const grp = (t) => `<tbody class="gh"><tr class="grp"><td colspan="7">${t}</td></tr></tbody>`;
   return `<section class="acts"><div class="acts-top"><h2>Action items</h2><div class="tally">${tally.map(([k, c]) => `<span class="pill ${PILL[k]}">${c} ${STATUSES[k].toLowerCase()}</span>`).join('')}</div></div>
 <table class="ai"><colgroup><col style="width:7%"><col style="width:23%"><col style="width:11%"><col style="width:7%"><col style="width:9%"><col style="width:8%"><col></colgroup>
-<thead><tr><th>#</th><th>Action item</th><th>Responsible</th><th>Created</th><th>Target</th><th>Status</th><th>Notes &amp; attachments</th></tr></thead><tbody>
-${old.length ? grp('Open items from earlier meetings') + old.map(row).join('') : ''}${now_.length ? (old.length ? grp('New action items') : '') + now_.map(row).join('') : ''}</tbody></table></section>`;
+<thead><tr><th>#</th><th>Action item</th><th>Responsible</th><th>Created</th><th>Target</th><th>Status</th><th>Notes &amp; attachments</th></tr></thead>
+${old.length ? grp('Open items from earlier meetings') + old.map(item).join('') : ''}${now_.length ? (old.length ? grp('New action items') : '') + now_.map(item).join('') : ''}</table></section>`;
 }
 const MINUTES_CSS = `
 @page{size:letter landscape;margin:.5in .55in .6in}
@@ -5609,13 +5635,20 @@ figure{margin:6px 0 12px;break-inside:avoid}figure img{display:block;max-width:1
 .ai{border-collapse:collapse;width:100%;table-layout:fixed;font-size:11.5px}
 .ai th{font:700 9px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);text-align:left;padding:6px 7px;border-bottom:1.5px solid var(--band);background:#fafbfc}
 .ai td{padding:6px 7px;border-bottom:1px solid var(--rule);vertical-align:top;overflow-wrap:anywhere}
-.ai tr{break-inside:avoid}.ai tbody tr:nth-child(even):not(.grp) td{background:#fbfbfd}
+.ai tbody.item,.ai .grp{break-inside:avoid}.ai tr.more,.ai tbody.tall tr.more{break-inside:avoid;break-after:avoid}.ai tbody.tall,.ai tbody.tall .pe{break-inside:auto}.ai tbody.gh{break-after:avoid}.ai tr.more td{border-bottom:0}
 .ai tr.grp td{font:700 9.5px/1 "Segoe UI",Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#fff;background:var(--band);padding:6px 10px}
 .ai .n{font-weight:700;white-space:nowrap}
 .ai tr.kid td.it{padding-left:22px;position:relative}.ai tr.kid td.it::before{content:"↳";position:absolute;left:8px;color:var(--mute)}
 .ai tr.closed td.it{color:var(--mute)}
 .next{margin-top:4px;padding:3px 8px;background:var(--ob);border-radius:5px;font-size:11px}.next b{color:var(--o)}
-.hist{margin-top:4px;font-size:10.5px;color:var(--mute)}
+.rz{margin-top:2px;font-size:10px;color:var(--mute)}
+.now{margin-bottom:3px;font-size:10px;color:var(--o)}.now b{margin-right:3px}
+.none{font-size:11px;font-style:italic;color:var(--mute)}
+.ai tr.past td{padding-top:0;padding-bottom:9px}.ai tr.past td:first-child{padding:0}
+.pb{-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:6px 10px 7px;background:var(--soft);border-left:3px solid #c3c9d6;border-radius:0 6px 6px 0;font-size:11px;color:#454c5b}
+.ph{font:700 8.5px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.pe{display:grid;grid-template-columns:88px 1fr;gap:10px;margin-top:4px;break-inside:avoid}.pe+.pe{margin-top:6px;padding-top:6px;border-top:1px solid var(--rule)}
+.pw{font-weight:700;color:var(--ink);white-space:nowrap}.pw .pill{margin-top:2px}.pb .gap{height:3px}.pf{color:var(--mute);margin-top:2px}
 .card{display:flex;gap:8px;align-items:flex-start;margin-top:5px;padding:5px 8px;border:1px solid var(--rule);border-radius:7px;background:#fff;color:inherit;break-inside:avoid}
 .bdg{flex:none;font:700 8.5px/1 "Segoe UI",Arial,sans-serif;color:#fff;background:#5d6472;border-radius:4px;padding:4px 5px;margin-top:1px}
 .b-pdf{background:#c0392b}.b-sheet,.b-csv{background:#1d7a46}.b-doc{background:#2b579a}.b-image{background:#7b4fa0}
