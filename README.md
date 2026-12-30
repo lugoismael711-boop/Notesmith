@@ -10,7 +10,13 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - On a computer, Notesmith opens on **today's page**, ready to type (turn it off in ⋯ › *Open on today’s journal*).
   - One line at a time, like an outline: **Enter** starts the next line, **Tab** / **Shift+Tab** indents or outdents (with the lines under it), **Alt+Shift+↑/↓** moves a line, **Shift+Enter** a new line within a line, **Esc** stops writing.
   - **Tasks:** start a line with `TODO` or `[ ]`, or press **Ctrl+Enter** (again for done, again for a plain line). Tick the box to finish one. A task's next line is a task too; Enter on an empty one makes it a plain line.
-  - **Tasks still open from earlier days** show at the top of today's page. Tick one there and it's done on its own day.
+  - **Tasks still open from earlier days** show on today's page. Tick one there and it's done on its own day.
+  - **My action items:** the open action items you're responsible for, from every meeting, show on today's page too, by target (what's overdue in red, what's on hold last).
+    - The first time, today's page asks *Whose notebook is this?* Pick your name. It goes on the notebook's label; tap it there, or ⋯ › **Notebook owner**, to change it or to add other ways it's written (*J. Doe*).
+    - Each item shows as it stands at the last meeting it was in: once, however many meetings it's been carried through. Give it to someone else and it goes; give one to yourself and it comes.
+    - **Tick one** and it's closed in that meeting (Undo opens it again). **Tap its words** to open its meeting at it.
+    - A next action given to you shows under its item, or with an → when the item is someone else's. At the next meeting it's an item of its own, with a box to tick.
+    - It lists the meetings that are on the device you're using (meetings don't sync). The name is in the backup.
   - Markdown: `#` headings, `**bold**`, `*italic*`, `~~struck~~`, `` `code` ``, links, `[[Page]]` (opens, or makes, the note with that title) and `#tag` (searches for it).
   - **‹ ›** go to the day before or after (or **Alt+←/→**), and the date opens a calendar. A day you didn't write on isn't kept.
   - The days stay out of the list of documents, but search finds them.
@@ -258,6 +264,7 @@ The tests use Playwright with Chromium emulating an iPad, an iPhone and a comput
 ```sh
 python3 -m http.server 8765 &
 node tests/app.test.js
+node tests/mine.test.js                 # the notebook's owner, and their action items on today's page
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting
 node tests/sync.test.js                 # a computer and an iPad syncing, through a stand-in for Microsoft (tests/msmock.js)
 ```
