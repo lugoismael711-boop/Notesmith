@@ -11,6 +11,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   const ms = await mock.start();
   const browser = await chromium.launch();
   const setup = (ctx) => ctx.addInitScript((m) => {
+    localStorage.setItem('cloud', 'ms');
     localStorage.setItem('msEndpoints', JSON.stringify({ auth: m + '/login/consumers/oauth2/v2.0', graph: m + '/graph/v1.0' }));
     localStorage.setItem('msClientId', '00000000-1111-2222-3333-444444444444');
   }, ms.url);

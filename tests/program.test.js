@@ -1,7 +1,7 @@
 // The Windows program (Electron): files kept by where they are, opened in their own program, kept up to date,
 // and minutes emailed with the files attached. Run: cd desktop && npm install; then xvfb-run node tests/program.test.js
 const { _electron: electron } = require('playwright');
-const msmock = require('./msmock');
+const msmock = require('./msmock'), gmock = require('./gmock');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -25,11 +25,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   fs.copyFileSync(path.join(FX, 'rfi.docx'), docx);
   fs.writeFileSync(csv, 'Activity,Start\nL4 embeds,12/10\n');
 
-  const ms = await msmock.start();
+  const ms = await msmock.start(), g = await gmock.start();
   const app = await electron.launch({
     executablePath: require(path.join(ROOT, 'desktop', 'node_modules', 'electron')),
     args: [path.join(ROOT, 'desktop'), '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
-    env: { ...process.env, NOTESMITH_DATA: path.join(tmp, 'data'), NOTESMITH_NO_OUTLOOK: '1', NOTESMITH_MS_MOCK: ms.url },
+    env: { ...process.env, NOTESMITH_DATA: path.join(tmp, 'data'), NOTESMITH_NO_OUTLOOK: '1', NOTESMITH_MS_MOCK: ms.url, NOTESMITH_G_MOCK: g.url },
   });
   // stand-ins for what needs a person or another program: the pickers, opening a file, showing it in its folder
   await app.evaluate(({ app: a, dialog, shell }, d) => {
@@ -263,7 +263,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(true, 'a file that was moved or deleted: says so');
 
     // sync: sign in (the computer's browser, back to the program)
-    await page.evaluate(() => localStorage.setItem('msClientId', '00000000-1111-2222-3333-444444444444'));
+    await page.evaluate(() => { localStorage.setItem('cloud', 'ms'); localStorage.setItem('msClientId', '00000000-1111-2222-3333-444444444444'); });
     await page.click('.jn-sync');
     await page.click('.dlg button[value="ok"]');
     await page.waitForSelector('.jn-sync-idle', { timeout: 20000 });
@@ -290,6 +290,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(up([lid, lx]).data.length === was.length + 1 && docs2.length && [...ms.drive.keys()].filter((k) => k.startsWith('documents/doc-')).some((k) => { const x = JSON.parse(ms.drive.get(k).text).files[lid]; return x && x.size === was.length + 1; }), 'saved again on the computer: the new version goes up');
     await page.evaluate(() => { Date.now = window.__was; });
     fs.writeFileSync(lx.path, was);
+    // over to Google: a code, entered in the computer's browser
+    await page.click('#sync-btn'); await page.click('.dlg button[value="out"]'); await page.click('.dlg button[value="ok"]');
+    await page.waitForFunction(() => document.querySelector('#sync-btn').textContent === '☁ Sign in');
+    await page.click('#sync-btn'); await page.click('#other-cloud'); await page.waitForSelector('#g-id');
+    await page.fill('#g-id', g.client.id); await page.fill('#g-secret', g.client.secret); await page.click('.dlg button[value="ok"]');
+    await page.waitForSelector('#g-open');
+    await page.waitForFunction(() => document.querySelector('#sync-btn').textContent === '☁ ✓', null, { timeout: 20000 });
+    await page.evaluate(async () => { await window.__notesmith.sync(); await window.__notesmith.filesDone(); });
+    ok(g.drive.has(`day-${today}.json`) && [...g.drive.keys()].filter((k) => k.startsWith('documents/doc-')).length === docs2.length, 'signed in with Google instead: the whole notebook goes to Google Drive', [...g.drive.keys()]);
+    const upG = g.drive.get(`files/${lid}.${lx.name.split('.').pop().toLowerCase()}`); ok(upG && upG.data.equals(was) && ms.stats.deletes === 0, 'linked files too, byte for byte; what’s in OneDrive is left alone');
+    ok(await page.evaluate(() => window.notesmithDesktop.msFetch({ url: 'https://example.com/' }).then(() => false, (e) => /Not an address/.test(e.message))), 'and the program talks to no other address');
     if (OUT) await page.screenshot({ path: OUT + '/program-journal.png' });
   }
   await main((_e, p) => { global.__saveTo = p; }, path.join(docs, 'backup.json'));
@@ -303,7 +314,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log(errs.length ? 'Page errors:\n' + errs.join('\n') : 'No page errors');
   ok(!errs.length, 'no errors');
   await app.close();
-  await ms.close();
+  await ms.close(); await g.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(failed ? `${failed} failed` : 'All passed');
   process.exit(failed ? 1 : 0);

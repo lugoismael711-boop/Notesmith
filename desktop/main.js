@@ -86,19 +86,22 @@ async function stat(p) {
 }
 ipcMain.handle('stat', (_e, p) => stat(String(p)));
 
-// ---------- signing in to Microsoft, for OneDrive sync ----------
+// ---------- signing in, and syncing through Google Drive or OneDrive ----------
+// Google: the page shows a code to enter on google.com/device; everything goes through ms-fetch. Microsoft:
 // The computer's own browser signs in (where Microsoft already knows you), then comes back to a page this
 // program serves on 127.0.0.1 for a moment, with a code that's swapped for tokens here (PKCE: no secret).
-// Tests: NOTESMITH_MS_MOCK=http://127.0.0.1:<port> stands in for Microsoft.
+// Tests: NOTESMITH_MS_MOCK=http://127.0.0.1:<port> stands in for Microsoft, NOTESMITH_G_MOCK for Google.
 const http = require('http');
 const crypto = require('crypto');
-const MS_MOCK = process.env.NOTESMITH_MS_MOCK || '';
+const MS_MOCK = process.env.NOTESMITH_MS_MOCK || '', G_MOCK = process.env.NOTESMITH_G_MOCK || '';
 const MS_HOSTS = ['login.microsoftonline.com', 'graph.microsoft.com', '1drv.com', '1drv.ms', 'onedrive.com', 'live.com', 'live.net', 'sharepoint.com', 'microsoftpersonalcontent.com', 'microsoft.com'];
+const G_HOSTS = ['www.googleapis.com', 'oauth2.googleapis.com'];
 function msURL(u) {
   if (MS_MOCK) u = u.replace('https://login.microsoftonline.com', MS_MOCK + '/login').replace('https://graph.microsoft.com', MS_MOCK + '/graph');
+  if (G_MOCK) u = u.replace('https://oauth2.googleapis.com', G_MOCK + '/auth').replace('https://www.googleapis.com', G_MOCK + '/api');
   const x = new URL(u);
-  const ok = (x.protocol === 'https:' && MS_HOSTS.some((h) => x.hostname === h || x.hostname.endsWith('.' + h))) || (MS_MOCK && u.startsWith(MS_MOCK));
-  if (!ok) throw new Error('Not a Microsoft address');
+  const ok = (x.protocol === 'https:' && (G_HOSTS.includes(x.hostname) || MS_HOSTS.some((h) => x.hostname === h || x.hostname.endsWith('.' + h)))) || [MS_MOCK, G_MOCK].some((m) => m && u.startsWith(m + '/'));
+  if (!ok) throw new Error('Not an address Notesmith syncs with');
   return u;
 }
 async function msPost(auth, params) {
@@ -142,7 +145,8 @@ ipcMain.handle('ms-token', (_e, { clientId, scope, refresh, auth }) => msPost(au
 ipcMain.handle('ms-fetch', async (_e, { url, method = 'GET', headers = {}, body, bin = false }) => {
   const r = await net.fetch(msURL(url), { method, headers, body: body && typeof body !== 'string' ? Buffer.from(body) : body });
   const after = +(r.headers.get('retry-after') || 0);
-  return bin && r.ok ? { status: r.status, after, data: new Uint8Array(await r.arrayBuffer()) } : { status: r.status, after, text: await r.text() };
+  const location = r.headers.get('location') || '';
+  return bin && r.ok ? { status: r.status, after, data: new Uint8Array(await r.arrayBuffer()) } : { status: r.status, after, location, text: await r.text() };
 });
 ipcMain.handle('read', async (_e, p) => {
   const s = await stat(String(p));

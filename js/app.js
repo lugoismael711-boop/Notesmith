@@ -19,7 +19,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.46.0';
+export const VERSION = '1.47.0';
 
 // ---------- state ----------
 
@@ -1361,7 +1361,7 @@ function renamePage(title) {
   renderList();
   if (k) toast(`Renamed: ${k} link${k === 1 ? '' : 's'} to it changed too`);
 }
-// ---------- syncing through OneDrive (js/sync.js) ----------
+// ---------- syncing, through Google Drive or OneDrive (js/sync.js, js/cloud.js) ----------
 
 function syncKey(n) { return J.isJournal(n) ? (n.day ? 'day-' + n.day : null) : J.isPage(n) ? 'page-' + n.id : 'doc-' + n.id; }
 /** The photos and files a document has: on its page, and attached to its action items. */
@@ -1401,7 +1401,7 @@ function redrawOpen() {
   sc.scrollTop = top;
   requestAnimationFrame(() => { sc.scrollTop = top; });
 }
-/** A document from OneDrive: put into this one (or a new one). */
+/** A document from another device: put into this one (or a new one). */
 function takeDoc(n, doc, updated = '') {
   const v = JSON.parse(JSON.stringify(doc));
   if (!n) all.push(n = {});
@@ -1465,7 +1465,7 @@ S.initSync({
     }
     if (!listDetails()) listSoon();
   },
-  kept: (doc) => toast(`“${doc.title || 'A document'}” was changed on two devices. The newer is here; the older is kept in OneDrive › Apps › Notesmith › older copies`, null, null, 9000),
+  kept: (doc) => toast(`“${doc.title || 'A document'}” was changed on two devices. The newer is here; the older is kept in ${S.words().at} › older copies`, null, null, 9000),
   apply(key, data, n, result) {
     if (key.startsWith('doc-')) return takeDoc(n, result, data.updated);
     data = { ...data, ...result };
@@ -1522,7 +1522,7 @@ S.onStatus((st) => {
   drawSync();
   // the iPad, after a day or so away: Microsoft wants the sign-in again. Right after opening, that's a quick trip there and back.
   if (st.state === 'signin') setTimeout(() => {          // (after the app has loaded)
-    if (!F.IN_PROGRAM && !IS_DESKTOP && Date.now() - startedAt < 20000 && pref('msSilent', '') !== J.dayKey() && !/[?&](code|error)=/.test(location.search)) {
+    if (S.which() === 'ms' && !F.IN_PROGRAM && !IS_DESKTOP && Date.now() - startedAt < 20000 && pref('msSilent', '') !== J.dayKey() && !/[?&](code|error)=/.test(location.search)) {
       setPref('msSilent', J.dayKey());
       flush().then(() => S.signIn({ silent: true })).catch(() => {});
     }
@@ -1539,7 +1539,7 @@ function drawSync() {
 }
 function syncSays() {
   const st = syncState;
-  if (st.state === 'off') return S.needsSignInAgain() ? ['☁ !', 'Sign in again to keep syncing'] : ['☁ Sign in', 'Sign in with Microsoft, to have your notebook on your phone, tablet and computer'];
+  if (st.state === 'off') return S.needsSignInAgain() ? ['☁ !', 'Sign in again to keep syncing'] : ['☁ Sign in', 'Sign in, to have your notebook on your phone, tablet and computer'];
   if (st.state === 'signin') return ['☁ !', 'Sign in again to keep syncing'];
   if (st.state === 'error') return ['☁ !', 'Couldn’t sync: ' + (st.error || 'no connection')];
   if (st.state === 'syncing') return [st.total ? `⟳ ${st.done}/${st.total}` : '⟳', st.total ? `Syncing: ${st.done} of ${st.total} documents` : 'Syncing…'];
@@ -1550,47 +1550,90 @@ function syncSays() {
 $('#sync-btn').addEventListener('click', () => syncDialog());
 function syncBadge() {
   const st = syncState.state;
-  if (st === 'off' && !S.needsSignInAgain()) return `<button type="button" class="jn-sync jn-sync-off" title="Sync with your other devices: sign in with Microsoft">☁ Sync</button>`;
+  if (st === 'off' && !S.needsSignInAgain()) return `<button type="button" class="jn-sync jn-sync-off" title="Sync with your other devices: sign in">☁ Sync</button>`;
   const t = st === 'syncing' ? ['⟳', 'Syncing…'] : st === 'idle' ? ['☁ ✓', `Synced ${S.lastSync() ? sinceTime(S.lastSync()) : ''}`] : st === 'signin' ? ['☁ !', 'Sign in again to keep syncing'] : ['☁ !', 'Couldn’t sync: ' + (syncState.error || 'no connection') + ' (it tries again)'];
   return `<button type="button" class="jn-sync jn-sync-${esc(st)}" title="${esc(t[1])}" aria-label="${esc(t[1])}">${esc(t[0])}</button>`;
 }
 function sinceTime(t) { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : sinceText(t); }
 async function syncDialog() {
-  const acct = S.account(), again = S.needsSignInAgain();
-  if (acct) {
-    const r = await dialog({
-      title: 'Sync',
-      body: `<p>Signed in as <b>${esc(acct.name || acct.email)}</b>${acct.name && acct.email ? ` (${esc(acct.email)})` : ''}.</p>
-        <p>${esc(syncSays()[1])}.</p>
-        <p>Your whole notebook (meetings, notes, the journal, photos and files) is kept in your OneDrive, in Apps › Notesmith.</p>
-        ${F.IN_PROGRAM || IS_DESKTOP ? `<p class="dlg-hint"><b>On your phone or tablet:</b> open <span class="sync-at">${esc(HOME)}</span> in Safari, Share › Add to Home Screen, open it, and tap ☁ Sign in with the same account.</p>` : ''}`,
-      buttons: [{ label: 'Sign out', value: 'out' }, { label: 'Close', value: 'close' }, { label: 'Sync now', value: 'sync', primary: true }],
-    });
-    if (r.value === 'sync') { await S.syncNow(); toast(syncState.state === 'idle' ? 'Synced' : 'Couldn’t sync: ' + (syncState.error || 'try again')); }
-    else if (r.value === 'out' && await confirmBox('Sign out? Your notes stay on this device; they just stop syncing.', 'Sign out', false)) { await S.signOut(); toast('Signed out'); }
-    return;
-  }
-  const needId = !S.BUILT_IN_CLIENT_ID;        // until Notesmith's registration with Microsoft is built in
+  if (!S.account()) return signInDialog();
+  const acct = S.account(), google = S.which() === 'google', secret = google && S.googleClient().secret;
   const r = await dialog({
-    title: again ? 'Sign in again' : 'Your notebook on every device',
-    body: `<p>Sign in with your Microsoft account (Outlook.com, Hotmail, Live) to have your <b>meetings, notes, journal, photos and files</b> on your phone, tablet and computer.</p>
-      <p class="dlg-hint">They're kept in your own OneDrive, in Apps › Notesmith. Notesmith can't see your email or anything else in your OneDrive. What's on this ${F.IN_PROGRAM ? 'computer' : 'device'} now is added, not replaced.</p>
-      ${needId ? `<label class="lbl" for="ms-id">Notesmith’s ID from Microsoft</label><input id="ms-id" name="msid" class="info-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" value="${esc(S.clientId())}" autocomplete="off" spellcheck="false">
-      <p class="dlg-hint">Microsoft gives each app an ID when it’s registered with them (once). It isn’t a password.</p>` : ''}`,
-    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Sign in with Microsoft', value: 'ok', primary: true }],
+    title: 'Sync',
+    body: `<p>Signed in as <b>${esc(acct.name || acct.email)}</b>${acct.name && acct.email ? ` (${esc(acct.email)})` : ''}.</p>
+      <p>${esc(syncSays()[1])}.</p>
+      <p>Your whole notebook (meetings, notes, the journal, photos and files) is kept in your ${esc(S.words().at)}.</p>
+      ${F.IN_PROGRAM || IS_DESKTOP ? `<p class="dlg-hint"><b>On your phone or tablet:</b> open <span class="sync-at">${esc(HOME)}</span> in Safari, Share › Add to Home Screen, open it, and tap ☁ Sign in with the same account.${secret ? ' It asks once for the client secret from Google: <button type="button" class="linkish" id="g-copy">copy it</button>' : ''}</p>` : ''}`,
+    buttons: [{ label: 'Sign out', value: 'out' }, { label: 'Close', value: 'close' }, { label: 'Sync now', value: 'sync', primary: true }],
+    onOpen: (d) => { const b = d.querySelector('#g-copy'); if (b) b.addEventListener('click', () => navigator.clipboard.writeText(secret).then(() => { b.textContent = 'copied'; }, () => { b.replaceWith(secret); })); },
   });
+  if (r.value === 'sync') { await S.syncNow(); toast(syncState.state === 'idle' ? 'Synced' : 'Couldn’t sync: ' + (syncState.error || 'try again')); }
+  else if (r.value === 'out' && await confirmBox('Sign out? Your notes stay on this device; they just stop syncing.', 'Sign out', false)) { await S.signOut(); toast('Signed out'); }
+}
+/** Sign in: with Google, or with Microsoft. */
+async function signInDialog(w = S.which()) {
+  const google = w === 'google', client = S.googleClient(), W = S.words(w);
+  const needId = google ? !S.BUILT_IN_GOOGLE_ID && !client.id : !S.BUILT_IN_CLIENT_ID, needSecret = google && !client.secret;
+  const field = (id, label, hint, value = '') => `<label class="lbl" for="${id}">${label}</label><input id="${id}" name="${id}" class="info-input" placeholder="${hint}" value="${esc(value)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">`;
+  const r = await dialog({
+    title: S.needsSignInAgain() && w === S.which() ? 'Sign in again' : 'Your notebook on every device',
+    body: `<p>Sign in with your ${google ? 'Google account (Gmail)' : 'Microsoft account (Outlook.com, Hotmail, Live)'} to have your <b>meetings, notes, journal, photos and files</b> on your phone, tablet and computer.</p>
+      <p class="dlg-hint">They're kept in your own ${esc(W.at)}. Notesmith can't see your email or anything else in your ${esc(W.place)}. What's on this ${F.IN_PROGRAM ? 'computer' : 'device'} now is added, not replaced.</p>
+      ${needId ? field(google ? 'g-id' : 'ms-id', google ? 'Client ID' : 'Notesmith’s ID from Microsoft', google ? '….apps.googleusercontent.com' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', google ? '' : S.clientId()) : ''}
+      ${needSecret ? field('g-secret', 'Client secret', 'GOCSPX-…') : ''}
+      ${needId || needSecret ? `<p class="dlg-hint">${google ? 'From Google, once on each device: console.cloud.google.com › Clients › Notesmith (“TVs and Limited Input devices”). Kept on this device only.' : 'Microsoft gives each app an ID when it’s registered with them (once). It isn’t a password.'}</p>` : ''}
+      <p class="dlg-hint"><button type="button" class="linkish" id="other-cloud">Use ${google ? 'a Microsoft account (Outlook)' : 'a Google account (Gmail)'} instead</button></p>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: `Sign in with ${W.company}`, value: 'ok', primary: true }],
+    onOpen: (d) => d.querySelector('#other-cloud').addEventListener('click', () => d.close('other')),
+  });
+  if (r.value === 'other') return signInDialog(google ? 'ms' : 'google');
   if (r.value !== 'ok') return;
-  if (needId) {
-    const id = String(r.form.elements.namedItem('msid').value || '').trim();
-    if (!/^[0-9a-f-]{36}$/i.test(id)) return toast('That isn’t an app ID (it looks like 1a2b3c4d-…, 36 characters)');
-    localStorage.setItem('msClientId', id);
+  const val = (n) => { const i = r.form.elements.namedItem(n); return i ? i.value.trim() : ''; };
+  if (google && (needId || needSecret)) {
+    const id = needId ? val('g-id') : client.id, secret = needSecret ? val('g-secret') : client.secret;
+    if (!/^\S+\.apps\.googleusercontent\.com$/.test(id)) return toast('That isn’t a client ID from Google (it ends in .apps.googleusercontent.com)');
+    if (!/^\S{10,}$/.test(secret)) return toast('Enter the client secret from Google too');
+    S.setGoogleClient(id, secret);
+  } else if (needId) {
+    if (!/^[0-9a-f-]{36}$/i.test(val('ms-id'))) return toast('That isn’t an app ID (it looks like 1a2b3c4d-…, 36 characters)');
+    localStorage.setItem('msClientId', val('ms-id'));
   }
   await flush();
   try {
+    if (google) return await googleDialog(await S.googleStart());
     if (F.IN_PROGRAM) toast('Sign in in your browser, then come back here', null, null, 60000);
     await S.signIn();
     await setSynced();
-  } catch (e) { toast('Couldn’t sign in: ' + (e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+  } catch (e) { signInFailed(e); }
+}
+function signInFailed(e) {
+  if (e.code === 'client' && S.which() === 'google') S.setGoogleClient(S.googleClient().id === S.BUILT_IN_GOOGLE_ID ? '' : S.googleClient().id, /know that ID/.test(e.message) ? '' : S.googleClient().secret);      // a wrong one is asked for again
+  toast('Couldn’t sign in: ' + (e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), null, null, 9000);
+}
+/** Google's code, and waiting until it's entered on Google's page (here, or on any other device). */
+async function googleDialog(p) {
+  let bad = null;
+  const r = await dialog({
+    title: 'Allow Notesmith on Google',
+    body: `<p>Enter this code on Google’s page, choose your account, and allow Notesmith:</p>
+      <p class="g-code" id="g-code">${esc(p.code)}</p>
+      <p><button type="button" class="primary g-open" id="g-open">Copy the code and open Google</button></p>
+      <p class="dlg-hint">Or open <b>${esc(p.url.replace(/^https?:\/\/(www\.)?/, ''))}</b> on any phone or computer. If Google says it hasn’t verified the app, that’s because Notesmith is your own.</p>
+      <p class="g-wait" role="status">Waiting for Google…</p>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }],
+    onOpen: (d) => {
+      d.querySelector('#g-open').addEventListener('click', () => {
+        const w = d.querySelector('.g-wait');
+        try { navigator.clipboard.writeText(p.code).catch(() => {}); } catch { /* not allowed: it's on the screen */ }
+        window.open(p.url, '_blank', 'noopener');
+        w.textContent = 'Waiting for Google… come back here when you’ve allowed it.';
+      });
+      S.googleWait(p, () => !d.open).then((ok) => { if (ok) d.close('in'); }, (e) => { bad = e; d.close('bad'); });
+    },
+  });
+  if (r.value === 'in') return setSynced();
+  if (bad) return signInFailed(bad);
+  S.googleForget();
 }
 /** Signed in (the program): sync at once. */
 async function setSynced() {
@@ -6237,7 +6280,7 @@ function sinceText(t) {
 function backupDue() {
   if (pref('backupRemind', 'on') !== 'on' || !all.length) return false;
   if (Date.now() < (Date.parse(pref('backupSnooze', '')) || 0)) return false;
-  if (S.signedIn() && Date.now() - S.lastSync() < 3 * 864e5) return false;       // it's all in OneDrive
+  if (S.signedIn() && Date.now() - S.lastSync() < 3 * 864e5) return false;       // it's all in Google Drive or OneDrive
   const last = lastBackupAt();
   if (!all.some((n) => (Date.parse(n.updated || n.created) || 0) > last)) return false;     // nothing new since
   if (last) return Date.now() - last >= WEEK;
@@ -6304,7 +6347,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   const fm = fingersMode();
   const v = await menu(e.currentTarget, [
     ...(installPrompt ? [{ label: '🖥 Install Notesmith on this computer', value: 'install' }, '-'] : []),
-    { label: S.signedIn() ? '☁ Synced through OneDrive…' : '☁ Sign in with Microsoft…', value: 'sync' },
+    { label: S.signedIn() ? `☁ Synced through ${S.words().place}…` : '☁ Sign in to sync…', value: 'sync' },
     '-',
     { label: '⇪ Back up all notes', value: 'backup' },
     { label: '⤓ Restore from a backup…', value: 'restore' },
@@ -6470,6 +6513,7 @@ async function start() {
   if (back === 'in') setTimeout(setSynced, 0);
   else if (back && back !== 'error: sign-in') setTimeout(() => toast('Couldn’t sign in: ' + back.slice(7)), 0);
   if (S.signedIn() && back !== 'in') setTimeout(() => S.syncNow(), 0);
+  else if (!back && !S.signedIn() && S.googlePending()) setTimeout(() => googleDialog(S.googlePending()).catch(signInFailed), 0);      // closed while Google's page was open: the same code
   if (!location.hash && IS_DESKTOP && pref('startDay', 'on') === 'on') { await openDay(); return finishStart(); }
   route();
   finishStart();
