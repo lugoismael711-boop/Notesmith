@@ -4,11 +4,13 @@
 //
 // A day is a note: { type: 'journal', day: 'YYYY-MM-DD', items: [{ id, text, indent }] }.
 // A page is a note: { type: 'page', title, items }, made by [[Its title]] or #its-title.
-// Markdown on a line: # heading, **bold**, *italic*, ~~struck~~, ==highlight==, `code`, [text](link),
+// Markdown on a line: # heading, **bold**, *italic*, <u>underlined</u>, ~~struck~~, ==highlight==, `code`, [text](link),
 // web addresses, [[Page]] (a link to that page), #tag (a page too), ((line id)) (a line shown where it's
 // referred to), [name](file:///C:/…) (a file or folder on the computer), > quote, --- a rule.
 
 import { esc } from './ui.js';
+import { clipLines, OWN } from './rich.js';
+import { toMarkdown } from './format.js';
 
 export const isJournal = (n) => !!n && n.type === 'journal';
 export const isPage = (n) => !!n && n.type === 'page';
@@ -127,9 +129,35 @@ export function mdInline(text, depth = 0) {
   s = esc(s);
   s = s.replace(/\*\*(?=\S)(.+?)\*\*/g, '<b>$1</b>').replace(/__(?=\S)(.+?)__/g, '<b>$1</b>');
   s = s.replace(/(^|[^*\w])\*(?=\S)([^*]+?)\*(?!\*)/g, '$1<i>$2</i>').replace(/(^|[^_\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<i>$2</i>');
+  s = s.replace(/&lt;u&gt;(.+?)&lt;\/u&gt;/gi, '<u>$1</u>');
   s = s.replace(/~~(?=\S)(.+?)~~/g, '<s>$1</s>').replace(/==(?=\S)(.+?)==/g, '<mark>$1</mark>');
   s = s.replace(/\n/g, '<br>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);
+}
+/**
+ * Word's keys on a line of Markdown: put a mark round what's selected (or the word the cursor is in), or take it off.
+ * With nothing there, a pair of marks to write between; at the end of them, on past them.
+ */
+const MARKS = { b: [['**', '**'], ['__', '__']], i: [['*', '*'], ['_', '_']], u: [['<u>', '</u>']], s: [['~~', '~~']], h: [['==', '==']] };
+export function markLine(ta, what) {
+  const v = ta.value, isW = (c) => !!c && /[\p{L}\p{N}'’]/u.test(c);
+  let s = ta.selectionStart, e = ta.selectionEnd;
+  const put = (nv, a, b) => { if (nv !== v) { ta.value = nv; } ta.setSelectionRange(a, b); if (nv !== v) ta.dispatchEvent(new Event('input', { bubbles: true })); };
+  const none = s === e;
+  if (none && isW(v[s - 1]) && isW(v[s])) { while (isW(v[s - 1])) s--; while (isW(v[e])) e++; }
+  while (s < e && /\s/.test(v[s])) s++;
+  while (e > s && /\s/.test(v[e - 1])) e--;
+  // * is italic, ** bold: of a row of them round it, an odd one is italic
+  const stars = (i, d) => { let k = 0; while (v[d < 0 ? i - 1 - k : i + k] === '*') k++; return k; };
+  const has = (o, c) => v.slice(Math.max(0, s - o.length), s) === o && v.startsWith(c, e) && (o === '*' ? stars(s, -1) % 2 === 1 && stars(e, 1) % 2 === 1 : o === '**' ? stars(s, -1) >= 2 && stars(e, 1) >= 2 : true);
+  for (const [o, c] of MARKS[what]) {
+    if (has(o, c)) return put(v.slice(0, s - o.length) + v.slice(s, e) + v.slice(e + c.length), s - o.length, e - o.length);
+    const t = v.slice(s, e);
+    if (t.length > o.length + c.length && t.startsWith(o) && t.endsWith(c) && !(o === '*' && t.startsWith('**') && !t.startsWith('***'))) return put(v.slice(0, s) + t.slice(o.length, -c.length) + v.slice(e), s, e - o.length - c.length);
+    if (s === e && v.startsWith(c, s) && v.lastIndexOf(o, s - 1) >= 0 && v.slice(0, s).split(o).length % 2 === 0) return put(v, s + c.length, s + c.length);
+  }
+  const near = v[s - 1] === '*' || v[e] === '*', [o, c] = MARKS[what][near && MARKS[what][1] ? 1 : 0];
+  put(v.slice(0, s) + o + v.slice(s, e) + c + v.slice(e), s + o.length, e + o.length);
 }
 const safeURL = (u) => /^(https?:|mailto:|file:)/i.test(u);
 /** A whole line: a heading, a quote, a rule, or text (a task's mark is shown as its box, not here). */
@@ -406,6 +434,11 @@ export function wireJournal(box, getCtx) {
     const list = items(), i = find(editing.id), it = list[i];
     if (!it) return;
     const s = ta.selectionStart, end = ta.selectionEnd, v = ta.value, c = ctx();
+    if ((e.ctrlKey || e.metaKey) && !e.isComposing) {
+      const k = e.key.toLowerCase(), what = !e.altKey && !e.shiftKey && /^[biu]$/.test(k) ? k : !e.altKey && e.shiftKey && k === 'x' ? 's' : e.altKey && !e.shiftKey && (k === 'h' || e.code === 'KeyH') ? 'h' : null;
+      if (what) { e.preventDefault(); markLine(ta, what); return; }
+      plainNext = k === 'v' && e.shiftKey ? performance.now() : -Infinity;
+    }
     if (ac) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (ac.list.length) { e.preventDefault(); acSel(e.key === 'ArrowDown' ? 1 : -1); } return; }
       if ((e.key === 'Enter' || e.key === 'Tab') && ac.list.length && !e.shiftKey) { e.preventDefault(); acPick(ac.sel); return; }
@@ -490,11 +523,39 @@ export function wireJournal(box, getCtx) {
     }
   });
 
-  // pasting several lines: a line each (“- ” and indents kept as indents)
+  // copying from a line: as Markdown, and for Word and email as it looks
+  for (const t of ['copy', 'cut']) box.addEventListener(t, (e) => {
+    const ta = e.target;
+    if (!ta.classList || !ta.classList.contains('jn-ta') || !e.clipboardData) return;
+    const s = ta.selectionStart, end = ta.selectionEnd, md = ta.value.slice(s, end);
+    if (!md) return;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', md);
+    e.clipboardData.setData('text/html', `<span style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${mdInline(md).replace(/<mark>/g, '<span style="background-color:#ffff00">').replace(/<\/mark>/g, '</span>')}</span>`);
+    e.clipboardData.setData(OWN, JSON.stringify({ md: true }));
+    if (t === 'cut') { ta.setRangeText('', s, end, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); }
+  });
+
+  // pasting several lines: a line each (“- ” and indents kept as indents). From Word, email, a web page: with its
+  // bold, italics, lists and links, as Markdown (Ctrl+Shift+V: only the text)
+  let plainNext = -Infinity;
   box.addEventListener('paste', (e) => {
     const ta = e.target;
     if (!ta.classList.contains('jn-ta') || !editing) return;
-    let text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+    const plain = performance.now() - plainNext < 1000;
+    plainNext = -Infinity;
+    let text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '', md = null;
+    if (e.clipboardData && !plain && !/"md":true/.test(e.clipboardData.getData(OWN)) && !pastedPath(text)) {
+      const got = clipLines(e.clipboardData);
+      if (got && got.rich) md = toMarkdown(got.lines);
+      if (md && md.length === 1) {
+        e.preventDefault();
+        ta.setRangeText(md[0].text, ta.selectionStart, ta.selectionEnd, 'end');
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
+      if (md && !md.length) md = null;
+    }
     const rows = text.replace(/\r/g, '').split('\n').filter((l) => l.trim());
     if (rows.length && rows.every((l) => pastedPath(l))) {        // a path (Explorer: Copy as path): a link to it
       text = rows.map((l) => fileLink(pastedPath(l), !/\.[A-Za-z0-9]{1,6}$/.test(pastedPath(l)))).join('\n');
@@ -507,13 +568,13 @@ export function wireJournal(box, getCtx) {
         return;
       }
     }
-    if (!text.includes('\n')) return;
+    if (!md && !text.includes('\n')) return;
     e.preventDefault();
     const c = ctx(), list = items(), i = find(editing.id), it = list[i];
     c.change();
     const lines = text.replace(/\r/g, '').split('\n').filter((l, k, a) => l.trim() || (k > 0 && k < a.length - 1));
     const s = ta.selectionStart, v = ta.value, tail = v.slice(ta.selectionEnd);
-    const parsed = lines.map((l) => {
+    const parsed = md || lines.map((l) => {
       const m = /^(\s*)(?:[-*+]\s+|\d+[.)]\s+)?(.*)$/.exec(l.replace(/\t/g, '  '));
       return { indent: Math.floor(m[1].length / 2), text: m[2] };
     });

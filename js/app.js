@@ -2,6 +2,8 @@
 
 import { notes as noteStore, media, askPersist, cleanMedia } from './db.js';
 import * as L from './lists.js';
+import * as R from './rich.js';
+import { getFmt, setFmt, cutFmt, joinTexts, trimText, inlineHTML, linesOf, clipHTML, sameFmt } from './format.js';
 import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode } from './ink.js';
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import * as F from './files.js';
@@ -11,7 +13,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.41.0';
+export const VERSION = '1.42.0';
 
 // ---------- state ----------
 
@@ -273,7 +275,8 @@ function meetingOf(n) {
         // the day it was raised (before there was one: the meeting's day)
         created: /^\d{4}-\d{2}-\d{2}$/.test(a.created || '') ? a.created : dayOf(m.when || (n && n.created)),
         due: tidy(a.due).slice(0, 80), status, done: status === 'closed',
-        seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''), nextAct: String(a.nextAct || ''), nextDue: tidy(a.nextDue).slice(0, 80),
+        seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''), ...(Array.isArray(a.noteFmt) && a.noteFmt.length ? { noteFmt: a.noteFmt, ...(typeof a.noteFmtOf === 'string' ? { noteFmtOf: a.noteFmtOf } : {}) } : {}),
+        nextAct: String(a.nextAct || ''), nextDue: tidy(a.nextDue).slice(0, 80),
         nextOwner: String(a.nextOwner || ''),
         files: (Array.isArray(a.files) ? a.files : []).filter((f) => f && f.media).map((f) => ({ id: String(f.id || uid('f')), media: String(f.media), name: String(f.name || 'File') })),
         ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}),
@@ -367,19 +370,23 @@ function itemNum(a, no) {
 /** A section's topic across a series: the id it was given at its first meeting (kept from one to the next), or its heading. */
 const topicOf = (b) => b.topic || b.id;
 const headKey = (h) => tidy(h).toLowerCase().replace(/^\d+[.)]\s*/, '');
-/** What a section holds: its text, and the files and photos in it (by name). */
-function sectionText(blocks, sec) {
-  return blocks.slice(sec.start, sec.end).map((x) => x.type === 'text' ? x.text.replace(/\s+$/, '') : x.type === 'file' ? '📎 ' + x.name : x.type === 'photo' ? '📷 ' + (x.desc || 'Photo') : '').filter((t) => t.trim()).join('\n');
+/** What a section holds: its text with its formatting ({ text, fmt }), and the files and photos in it (by name). */
+function sectionBody(blocks, sec) {
+  return joinTexts(blocks.slice(sec.start, sec.end).map((x) => {
+    if (x.type !== 'text') return { text: x.type === 'file' ? '📎 ' + x.name : x.type === 'photo' ? '📷 ' + (x.desc || 'Photo') : '' };
+    const text = x.text.replace(/\s+$/, '');
+    return { text, fmt: cutFmt(getFmt(x), 0, text.length) };
+  }).filter((x) => x.text.trim()));
 }
 /** A topic: the ids its sections had and the headings they went by (a section matching either is the topic). */
 const topicMatch = (b) => ({ ids: new Set([topicOf(b)]), heads: new Set([headKey(b.head)]) });
-/** A topic at each meeting of `list` it's in: { id, no, date, head, text, closed }. `all_` numbers the meetings. */
+/** A topic at each meeting of `list` it's in: { id, no, date, head, text, fmt, closed }. `all_` numbers the meetings. */
 function topicEntries(list, match, all_ = list) {
   const out = [];
   for (const x of list) {
     const secs = sectionsOf(x.blocks);
     const sec = secs.find((y) => match.ids.has(topicOf(y.b))) || secs.find((y) => match.heads.has(headKey(y.b.head)));
-    if (sec) out.push({ id: x.id, no: meetingNo(x, all_), date: meetingDate(x), head: sec.b.head, text: sectionText(x.blocks, sec), closed: !!sec.b.closed });
+    if (sec) out.push({ id: x.id, no: meetingNo(x, all_), date: meetingDate(x), head: sec.b.head, ...sectionBody(x.blocks, sec), closed: !!sec.b.closed });
   }
   return out;
 }
@@ -409,7 +416,7 @@ async function topicLog(n, match, name) {
     cls: 'dlg-wide topic-dlg',
     body: `<p class="tl-sub">${esc(meetingOf(n).series || n.project || 'Series')} · every meeting, the latest first</p>
       ${es.map((e) => `<div class="tl-e${e.id === n.id ? ' on' : ''}"><div class="tp-h"><b>#${e.no}</b>${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}${e.closed ? ' · <span class="tp-closed">Closed</span>' : ''}${e.id === n.id ? ' · this meeting' : ''}<button value="open:${esc(e.id)}" class="tp-open">Open #${e.no} →</button></div>
-        <div class="tp-t">${e.text ? richText(e.text) : '<i class="tl-none">Nothing written</i>'}</div></div>`).join('') || '<p class="ai-none">Not at any meeting yet.</p>'}`,
+        <div class="tp-t">${e.text ? richText(e.text, e.fmt) : '<i class="tl-none">Nothing written</i>'}</div></div>`).join('') || '<p class="ai-none">Not at any meeting yet.</p>'}`,
     buttons: [{ label: 'Close', value: 'cancel', primary: true }],
   });
   if (r.value && r.value.startsWith('open:')) location.hash = '#/n/' + r.value.slice(5);
@@ -483,16 +490,19 @@ function itemHistory(id, n) {
   for (const x of list) {
     if (x === n) break;
     const a = meetingOf(x).actions.find((y) => y.id === id);
-    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), next: a.nextAct.trim(), nextDue: a.nextDue, nextBy: a.nextOwner.trim() ? nextOwnerOf(a) : '', files: a.files.map((f) => f.name), raised: !a.carried });
+    if (a) out.push({ no: meetingNo(x, list), date: meetingDate(x), status: a.status, note: a.note.trim(), noteFmt: trimText(a.note, getFmt(a, 'note')).fmt, next: a.nextAct.trim(), nextDue: a.nextDue, nextBy: a.nextOwner.trim() ? nextOwnerOf(a) : '', files: a.files.map((f) => f.name), raised: !a.carried });
   }
   return out;
 }
 const shortDate = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
-/** An item's history, in a line: "Raised at #12 (Nov 18) · #13: waiting on the architect". */
-function historyText(h) {
-  return h.map((e) => e.raised ? `Raised at #${e.no}${e.date ? ` (${shortDate(e.date)})` : ''}${e.note ? ': ' + e.note : ''}`
-    : e.note || e.status === 'hold' ? `#${e.no}: ${[e.status === 'hold' ? 'On hold' : '', e.note].filter(Boolean).join(', ')}` : '').filter(Boolean).join(' · ');
+/** An item's history, in a line: "Raised at #12 (Nov 18) · #13: waiting on the architect" (`html`: with its formatting). */
+function historyText(h, html = false) {
+  const note = (e) => (html ? inlineHTML(e.note, e.noteFmt) : e.note);
+  return h.map((e) => e.raised ? `Raised at #${e.no}${e.date ? ` (${shortDate(e.date)})` : ''}${e.note ? ': ' + note(e) : ''}`
+    : e.note || e.status === 'hold' ? `#${e.no}: ${[e.status === 'hold' ? 'On hold' : '', note(e)].filter(Boolean).join(', ')}` : '').filter(Boolean).join(' · ');
 }
+/** An action item's notes as HTML, with their formatting: a line each. */
+const noteLines = (a) => { const t = trimText(a.note, getFmt(a, 'note')); return inlineHTML(t.text, t.fmt).replace(/\n/g, '<br>'); };
 /** The series' title for a meeting: "OAC Meeting #14". */
 function seriesLabel(n) {
   const m = meetingOf(n), no = meetingNo(n);
@@ -515,7 +525,7 @@ function actionTables(n, td = '', att = null) {
   const filesOf = (a) => a.files.length ? `<div class="afiles"${td ? ' style="margin-top:4px"' : ''}><i>Attached:</i><br>${a.files.map(clip).join('<br>')}</div>` : '';
   const hasNotes = (a) => a.note.trim() || a.nextAct.trim() || a.files.length;
   const row = (a, notes) => `<tr${isKid(a, m.actions) ? ' class="sub"' : ''}><td${st}>${esc(itemNum(a, no))}</td><td${st}>${esc(a.text)}</td><td${st}>${esc(a.owner)}</td><td${st}>${esc(fmtDue(a.created))}</td><td${st}>${esc(fmtDue(a.due))}</td><td${st}>${STATUSES[a.status]}</td>` +
-    (notes ? `<td${st}>${[[a.note.trim() ? esc(a.note.trim()).replace(/\n/g, '<br>') : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}` : ''].filter(Boolean).join('<br>') + filesOf(a), esc(historyText(itemHistory(a.id, n)))].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
+    (notes ? `<td${st}>${[[a.note.trim() ? noteLines(a) : '', a.nextAct.trim() ? `<i>Next action:</i> ${esc(a.nextAct)}${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}` : ''].filter(Boolean).join('<br>') + filesOf(a), historyText(itemHistory(a.id, n), true)].filter(Boolean).map((x, i) => i ? `<div class="hist"${td ? ' style="color:#666;font-size:9pt"' : ''}>${x}</div>` : x).join('')}</td>` : '') + '</tr>';
   const head = (notes) => `<tr><th${st}>#</th><th${st}>Action item</th><th${st}>Responsible party</th><th${st}>Created</th><th${st}>Target</th><th${st}>Status</th>${notes ? `<th${st}>Notes</th>` : ''}</tr>`;
   return (old.length ? h('Open items from earlier meetings') + `<table${cls}>${head(true)}${old.map((a) => row(a, true)).join('')}</table>` : '') +
     (now_.length ? h(old.length ? 'New action items' : 'Action items') + `<table${cls}>${head(now_.some(hasNotes))}${now_.map((a) => row(a, now_.some(hasNotes))).join('')}</table>` : '');
@@ -623,7 +633,11 @@ function normalize(blocks) {
   for (const b of blocks) {
     const last = out[out.length - 1];
     if (b.type === 'text') {
-      if (last && last.type === 'text' && !b.head) last.text = last.text && b.text ? last.text + '\n' + b.text : last.text || b.text;
+      if (last && last.type === 'text' && !b.head) {
+        const j = joinTexts([last, b].filter((x) => x.text).map((x) => ({ text: x.text, fmt: getFmt(x) })));
+        last.text = j.text;
+        setFmt(last, j.fmt);
+      }
       else out.push(b);
     } else {
       if (!last || last.type !== 'text') out.push({ id: uid('b'), type: 'text', text: '' });
@@ -1749,7 +1763,7 @@ function drawActions() {
         <button type="button" class="ai-notes-btn" aria-expanded="${down}" aria-label="Notes on ${esc(num)}">
           <span class="ai-nb-arrow">${down ? '▾' : '▸'}</span>Notes${count ? ` (${count})` : ''}${clips ? `<span class="ai-clips" title="${clips} attached">📎${clips > 1 ? clips : ''}</span>` : ''}${!down && peek ? `<span class="ai-peek">${esc(peek)}</span>` : ''}</button>
         ${down ? `<div class="ai-notes">
-          ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${esc([e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note].filter(Boolean).join(': '))}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}${nextWhoWhen(e.nextBy, e.nextDue)}</span>` : ''}${e.files.length ? `<span class="ai-hnext">📎 ${e.files.map(esc).join(', ')}</span>` : ''}</li>`).join('')}</ol>` : ''}
+          ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${[e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note && inlineHTML(e.note, e.noteFmt)].filter(Boolean).join(': ')}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}${nextWhoWhen(e.nextBy, e.nextDue)}</span>` : ''}${e.files.length ? `<span class="ai-hnext">📎 ${e.files.map(esc).join(', ')}</span>` : ''}</li>`).join('')}</ol>` : ''}
           <div class="ai-form">
             <label class="ai-fl" for="ais-${esc(a.id)}">Status</label>
             <div><select class="ai-status" id="ais-${esc(a.id)}" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
@@ -1793,6 +1807,7 @@ function drawActions() {
   aiWrap.hidden = false;
   box.hidden = !down;
   placeActions();
+  for (const t of $$('.ai-note', box)) { const a = actionOf(t), f = a ? getFmt(a, 'note') : []; if (f.length) R.enrich(t, f); }
   for (const t of $$('.ai-text, .ai-note, .ai-next, .ai-due, .ai-ndue', box)) fitCell(t);
 }
 
@@ -1919,7 +1934,8 @@ actionsEl.addEventListener('input', (e) => {
   else if (e.target.classList.contains('ai-nowner-in')) { pushUndo(true); a.nextOwner = e.target.value; if (rpPop && rpPop.dataset.ai === a.id) closeParties(); }
   else if (e.target.classList.contains('ai-note')) {
     if (!e.isComposing) { autoBullet(e.target); L.tidyLists(e.target); }
-    pushUndo(true); a.note = e.target.value; fitCell(e.target);
+    pushUndo(!keyStep); keyStep = false;
+    a.note = e.target.value; setFmt(a, R.fmtOf(e.target), 'note'); fitCell(e.target);
   }
   else if (e.target.classList.contains('ai-next')) {
     pushUndo(true); a.nextAct = e.target.value; fitCell(e.target);
@@ -2028,13 +2044,13 @@ function autoBullet(ta) {
 }
 actionsEl.addEventListener('focusin', (e) => {
   const t = e.target;
-  if (!t.classList || !t.classList.contains('ai-note') || t.readOnly || t.value) return;
+  if (!t.classList || !t.classList.contains('ai-note') || t.readOnly || t.value || R.isSwapping()) return;
   t.value = BULLET;
   t.setSelectionRange(BULLET.length, BULLET.length);
 });
 actionsEl.addEventListener('focusout', (e) => {
   const t = e.target;
-  if (!t.classList || !t.classList.contains('ai-note') || t.value.trim() !== BULLET.trim()) return;
+  if (!t.classList || !t.classList.contains('ai-note') || t.value.trim() !== BULLET.trim() || R.isSwapping()) return;
   t.value = '';
   const a = actionOf(t);
   if (a && a.note) { a.note = ''; save(); }
@@ -2042,12 +2058,14 @@ actionsEl.addEventListener('focusout', (e) => {
 // Enter: the next bullet · Tab: a sub-bullet · Shift+Tab: back out · ⌫ after a bullet: takes it off
 actionsEl.addEventListener('keydown', (e) => {
   const t = e.target;
-  if (!t.classList || !t.classList.contains('ai-note') || e.isComposing) return;
-  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) { if (L.listEnter(t)) e.preventDefault(); }
+  if (!t.classList || !t.classList.contains('ai-note') || t.readOnly || e.isComposing) return;
+  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) { if (nextItem(t)) e.preventDefault(); }
   else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
+    const go = R.carryLook(t);
     if (e.shiftKey) L.listShift(t, -1);
     else if (!L.listShift(t, +1)) { L.listToggle(t, 'bullet'); }
+    go();
   }
   else if (e.key === 'Backspace') { if (L.listBackspace(t)) e.preventDefault(); }
 });
@@ -3469,7 +3487,7 @@ function textBlockEl(b, i) {
         aria-label="${b.head ? esc(b.head) : 'Text'}" ${ph ? `placeholder="${esc(ph)}"` : ''}>${esc(b.text)}</textarea>
       <div class="caret" aria-hidden="true" hidden></div>
     </div>
-    ${down ? `<div class="tb-past">${h.slice(0, NOTES_SHOWN).map((e) => `<div class="tp-e"><div class="tp-h"><b>#${e.no}</b>${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}${e.closed ? ' · <span class="tp-closed">Closed</span>' : ''}<button type="button" class="tp-open" data-open="${esc(e.id)}">Open #${e.no} →</button></div>${e.text ? `<div class="tp-t">${richText(e.text)}</div>` : ''}</div>`).join('')}<div class="tp-foot"><span>${h.length > NOTES_SHOWN ? `The last ${NOTES_SHOWN} of ${h.length} meetings` : ''}</span><button type="button" class="tp-all">☰ Every meeting on this topic →</button></div></div>` : ''}
+    ${down ? `<div class="tb-past">${h.slice(0, NOTES_SHOWN).map((e) => `<div class="tp-e"><div class="tp-h"><b>#${e.no}</b>${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}${e.closed ? ' · <span class="tp-closed">Closed</span>' : ''}<button type="button" class="tp-open" data-open="${esc(e.id)}">Open #${e.no} →</button></div>${e.text ? `<div class="tp-t">${richText(e.text, e.fmt)}</div>` : ''}</div>`).join('')}<div class="tp-foot"><span>${h.length > NOTES_SHOWN ? `The last ${NOTES_SHOWN} of ${h.length} meetings` : ''}</span><button type="button" class="tp-all">☰ Every meeting on this topic →</button></div></div>` : ''}
   </div>`);
 }
 
@@ -3528,6 +3546,10 @@ function renderBlocks_() {
   forgetFiles();
   measureLines();
   hangFiles();
+  for (const b of cur.blocks) {              // what's formatted shows it; plain text stays in a plain box
+    const f = b.type === 'text' ? getFmt(b) : [], ta = f.length && $(`.blk-text[data-id="${CSS.escape(b.id)}"] .tb-ta`, box);
+    if (ta) R.enrich(ta, f);
+  }
   for (const ta of $$('.tb-ta', box)) { setInputMode(ta); autosize(ta); }
   lineUpBlocks();
   showFiles();
@@ -3578,8 +3600,11 @@ function insertBlocks(newBlocks, afterId) {
       const before = dropEmptyItem(v.slice(0, s).replace(/\n$/, '')), rest = v.slice(e).replace(/^\n/, '');
       const pre = before ? hangOf(before.split('\n').pop()) : '';
       for (const b of newBlocks) if (b.type === 'file' && pre) b.pre = pre;
+      const fmt = getFmt(t);
       t.text = before;
+      setFmt(t, cutFmt(fmt, 0, before.length));
       after = { id: uid('b'), type: 'text', text: rest };
+      setFmt(after, cutFmt(fmt, v.length - rest.length));
       cur.blocks.splice(i + 1, 0, ...newBlocks, after);
     } else {
       cur.blocks.push(...newBlocks);
@@ -3751,7 +3776,8 @@ function caretPos(ta, upto) {
     position: 'absolute', left: '-9999px', top: '0', visibility: 'hidden', border: '0',
     whiteSpace: 'pre-wrap', overflowWrap: 'break-word', boxSizing: 'border-box', width: ta.clientWidth + 'px',
   });
-  mirror.textContent = upto ?? ta.value.slice(0, ta.selectionEnd);
+  if (ta.rich && (upto == null || ta.value.startsWith(upto))) ta.fillTo(mirror, upto == null ? ta.selectionEnd : upto.length);
+  else mirror.textContent = upto ?? ta.value.slice(0, ta.selectionEnd);
   const mark = document.createElement('span');
   mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
   mirror.append(mark);
@@ -3898,13 +3924,19 @@ function placeAtCursor(ta, b, e) {
     const prev = before.slice(-1);
     if (prev && !/[\s(\[{"“‘]/.test(prev) && !/^[.,;:!?)\]}'"”’…]/.test(text)) text = ' ' + text;
   }
-  ta.value = before + text + after;
+  if (ta.rich) {                                   // each letter keeps its formatting
+    const look = ta.lastPut;
+    ta.setContent(old, getFmt(b), at);
+    ta.setRangeText(text, at, at, 'end', look);
+  } else ta.value = before + text + after;
   const pos = at + text.length;
   ta.setSelectionRange(pos, pos);
   caretMark = { ta, s: pos, e: pos };
   return true;
 }
 
+/** The text box something on the page is in (in one with formatting, what's clicked is a piece of its text). */
+const boxAt = (t) => (t && t.closest ? t.closest('.tb-ta') : null);
 blocksEl.addEventListener('input', (e) => {
   const ta = e.target;
   if (!ta.classList.contains('tb-ta')) return;
@@ -3912,10 +3944,11 @@ blocksEl.addEventListener('input', (e) => {
   if (!b) return;
   placeAtCursor(ta, b, e);
   if (!e.isComposing) { autoBullet(ta); L.tidyLists(ta); }
-  if (b.text === ta.value) { autosize(ta); return; }
+  if (b.text === ta.value && sameFmt(getFmt(b), R.fmtOf(ta))) { autosize(ta); return; }
   pushUndo(!keyStep);
   keyStep = false;
   b.text = ta.value;
+  setFmt(b, R.fmtOf(ta));
   autosize(ta);
   rememberFocus(ta);
   if (keysJustNow()) markCaret(ta);
@@ -3928,11 +3961,12 @@ const rememberFocus = (ta) => {
 };
 for (const t of ['click', 'keyup', 'focusin']) {
   blocksEl.addEventListener(t, (e) => {
-    if (!e.target.classList.contains('tb-ta')) return;
-    if (t === 'focusin') startBullet(e.target);
-    rememberFocus(e.target);
-    if (t === 'click' || t === 'keyup') markCaret(e.target);     // you put the cursor here
-    if (t === 'keyup' || kbdOn()) keepCaretInView(e.target); else drawCaret(e.target, true);
+    const ta = boxAt(e.target);
+    if (!ta || R.isSwapping()) return;
+    if (t === 'focusin') startBullet(ta);
+    rememberFocus(ta);
+    if (t === 'click' || t === 'keyup') markCaret(ta);     // you put the cursor here
+    if (t === 'keyup' || kbdOn()) keepCaretInView(ta); else drawCaret(ta, true);
     document.body.classList.add('typing');
   });
 }
@@ -3945,7 +3979,7 @@ function startBullet(ta) {
   autosize(ta);
 }
 blocksEl.addEventListener('focusout', (e) => {
-  if (!e.target.classList.contains('tb-ta')) return;
+  if (!e.target.classList.contains('tb-ta') || R.isSwapping()) return;
   const ob = blockById(e.target.closest('.blk').dataset.id);
   if (ob && ob.head && e.target.value.trim() === BULLET.trim()) { e.target.value = ob.text = ''; autosize(e.target); save(); }
   rememberFocus(e.target);
@@ -3958,10 +3992,10 @@ document.addEventListener('selectionchange', () => {
 });
 blocksEl.addEventListener('keydown', (e) => {
   const ta = e.target;
-  if (!ta.classList.contains('tb-ta') || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!ta.classList.contains('tb-ta') || ta.readOnly || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
   keyStep = true;
   if (e.key === 'Tab') { e.preventDefault(); e.shiftKey ? KEYS.outdent(ta) : KEYS.tab(ta); }
-  else if (e.key === 'Enter' && !e.shiftKey) { if (L.listEnter(ta)) e.preventDefault(); }
+  else if (e.key === 'Enter' && !e.shiftKey) { if (nextItem(ta)) e.preventDefault(); }
   else if (e.key === 'Backspace') { if (L.listBackspace(ta)) e.preventDefault(); }
   keyStep = false;
 });
@@ -4081,14 +4115,19 @@ document.addEventListener('touchcancel', tapEnd, { capture: true, passive: true 
 
 // ---------- keys ----------
 
+/** Enter in a list: the next item, going on in the same style. */
+function nextItem(ta) { const go = R.carryLook(ta), did = L.listEnter(ta); if (did) go(); return did; }
 const KEYS = {
   bksp: (ta) => L.listBackspace(ta) || L.backspace(ta),
-  tab: (ta) => L.listShift(ta, +1) || L.tab(ta),
-  outdent: (ta) => L.listShift(ta, -1) || L.outdent(ta),
-  enter: (ta) => L.listEnter(ta) || L.enter(ta),
+  tab: (ta) => { const go = R.carryLook(ta); if (!L.listShift(ta, +1)) L.tab(ta); go(); },
+  outdent: (ta) => { const go = R.carryLook(ta); if (!L.listShift(ta, -1)) L.outdent(ta); go(); },
+  enter: (ta) => { if (nextItem(ta)) return; const go = R.carryLook(ta); L.enter(ta); go(); },
   space: (ta) => L.space(ta),
   bullets: (ta) => L.listToggle(ta, 'bullet'),
   numbers: (ta) => L.listToggle(ta, 'number'),
+  bold: (ta) => formatText(ta, 'b'),
+  italic: (ta) => formatText(ta, 'i'),
+  underline: (ta) => formatText(ta, 'u'),
 };
 
 function keyTarget() {
@@ -4102,13 +4141,87 @@ function keyTarget() {
   return ta;
 }
 
+// ---------- formatting: Word's keys, copy and paste ----------
+// Ctrl+B, I, U… in the page's text and an action item's notes (⌘ on a Mac or an iPad's keyboard). What's copied goes
+// to Word and email as it looks here, and what's pasted from them keeps its formatting. Ctrl+Shift+V: only the text.
+
+const FORMATTED = '.tb-ta, .ai-note';
+const formattedAt = (t) => { const x = t && t.closest ? t.closest(FORMATTED) : null; return x && x.closest('#note-page, #ai-side') ? x : null; };
+/** Do something to a box as one step to undo; `fn` gives back the box (another one, once it has formatting). */
+function boxStep(ta, fn) {
+  lastKeyT = performance.now();
+  keyStep = true;
+  let box;
+  try { box = fn(ta) || ta; } finally { keyStep = false; }
+  if (box.classList.contains('tb-ta')) { rememberFocus(box); markCaret(box); drawCaret(box, true); }
+  syncLook();
+  return box;
+}
+function formatText(ta, what, val) { if (!ta.readOnly) boxStep(ta, (x) => R.format(x, what, val)); }
+/** Copy a formatting (Ctrl+Alt+C) to give it to other text (Ctrl+Alt+V). */
+let brush = null;
+function paintText(ta) {
+  if (!brush || ta.readOnly) return;
+  boxStep(ta, (x) => { const box = R.enrich(x), s = box.selectionStart, e = box.selectionEnd; if (s === e) box.put = JSON.stringify(brush); else if (box.restyle(s, e, (k) => ({ ...brush, a: k.a }))) box.dispatchEvent(new Event('input', { bubbles: true })); return box; });
+}
+/** The B, I and U keys show what the text at the cursor has. */
+function syncLook() {
+  const a = document.activeElement, look = a && a.rich ? a.look : {};
+  for (const [k, n] of [['bold', 'b'], ['italic', 'i'], ['underline', 'u']]) $(`#keybar [data-key="${k}"]`).setAttribute('aria-pressed', String(!!look[n]));
+}
+for (const t of ['selectionchange', 'focusin', 'keyup']) document.addEventListener(t, syncLook);
+let plainPasteT = -Infinity;
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.isComposing) return;
+  const ta = formattedAt(e.target), k = e.key.toLowerCase(), alt = e.altKey, sh = e.shiftKey;
+  if (k === 'v' && sh) { plainPasteT = performance.now(); return; }
+  if (!ta) { if (!alt && !sh && /^[biu]$/.test(k) && e.target.closest && e.target.closest('#note-page, #ai-side') && !e.target.closest('#journal')) e.preventDefault(); return; }
+  const is = (code, ch) => k === ch || e.code === code;
+  const run = !alt && !sh && /^[biu]$/.test(k) ? () => formatText(ta, k)
+    : !alt && sh && k === 'x' ? () => formatText(ta, 's')
+    : !alt && !sh && e.code === 'Space' ? () => formatText(ta, 'clear')
+    : !alt && ((!sh && k === ']') || (sh && (k === '>' || k === '.'))) ? () => formatText(ta, 'z', 1)
+    : !alt && ((!sh && k === '[') || (sh && (k === '<' || k === ','))) ? () => formatText(ta, 'z', -1)
+    : !alt && sh && (k === 'l' || e.code === 'Digit8') ? () => { if (!ta.readOnly) boxStep(ta, (x) => { KEYS.bullets(x); return x; }); }
+    : !alt && sh && e.code === 'Digit7' ? () => { if (!ta.readOnly) boxStep(ta, (x) => { KEYS.numbers(x); return x; }); }
+    : alt && !sh && is('KeyH', 'h') ? () => formatText(ta, 'h', ta.rich && ta.look.h ? null : '#ffff00')
+    : alt && !sh && is('KeyC', 'c') ? () => { brush = ta.rich ? { ...ta.look, a: undefined } : {}; toast('Formatting copied: select text and press Ctrl+Alt+V', null, null, 2500); }
+    : alt && !sh && is('KeyV', 'v') ? () => paintText(ta) : null;
+  if (!run) return;
+  e.preventDefault();
+  e.stopPropagation();
+  run();
+}, true);
+/** The font copied text goes to Word and email in: the note's, if it's one for documents; else Calibri, as they start with. */
+const DOC_FONTS = { serif: 'Georgia,serif', times: "'Times New Roman',serif", baskerville: "'Baskerville Old Face',Baskerville,serif", sans: 'Arial,Helvetica,sans-serif' };
+const clipFont = () => DOC_FONTS[noteStyle(cur).font] || 'Calibri,Arial,sans-serif';
+for (const t of ['copy', 'cut']) {
+  document.addEventListener(t, (e) => {
+    const ta = cur && formattedAt(e.target);
+    if (!ta || !e.clipboardData) return;
+    if (ta.readOnly && ta.rich && getSelection().toString().trim().length > ta.selectionEnd - ta.selectionStart) return;   // more of the page than this box: as the browser copies it
+    if (!R.copyTo(ta, e.clipboardData, clipFont())) return;
+    e.preventDefault();
+    if (t === 'cut' && !ta.readOnly) boxStep(ta, (x) => { x.setRangeText('', x.selectionStart, x.selectionEnd, 'end'); L.tidyLists(x); x.dispatchEvent(new Event('input', { bubbles: true })); return x; });
+  });
+}
+document.addEventListener('paste', (e) => {
+  const ta = cur && formattedAt(e.target);
+  if (!ta || ta.readOnly || !e.clipboardData) return;
+  const plain = performance.now() - plainPasteT < 1000;
+  plainPasteT = -Infinity;
+  let did = null;
+  boxStep(ta, (x) => (did = R.paste(x, e.clipboardData, plain)));
+  if (did) e.preventDefault();
+});
+
 let repeatT = null;
 const stopRepeat = () => { clearTimeout(repeatT); repeatT = null; };
 function runKey(k) {
   if (k === 'kbd') return setKeyboard(!kbdOn());
   const f = document.activeElement;
   // a field of its own (an action item, the Clue notes, the title): the key works there
-  const inField = f && f.closest && /^(TEXTAREA|INPUT)$/.test(f.tagName) && f.type !== 'date' && f.type !== 'number' &&
+  const inField = f && f.closest && (f.rich ? f.classList.contains('ai-note') : /^(TEXTAREA|INPUT)$/.test(f.tagName)) && f.type !== 'date' && f.type !== 'number' &&
     (f.closest('#note-actions, #clue-side, #ai-side') || (f.id === 'note-title' && (k === 'space' || k === 'bksp')));
   if (inField && f.classList.contains('ai-note') && KEYS[k] && k !== 'kbd') {
     lastKeyT = performance.now();
@@ -4137,7 +4250,7 @@ function runKey(k) {
   keyStep = true;
   KEYS[k](ta);
   keyStep = false;
-  markCaret(ta);
+  markCaret(document.activeElement && document.activeElement.classList.contains('tb-ta') ? document.activeElement : ta);
 }
 const keybar = $('#keybar');
 keybar.addEventListener('pointerdown', (e) => {
@@ -4577,10 +4690,13 @@ function placeAt(t, newBlocks) {
     let head = dropEmptyItem(v.slice(0, k).replace(/\n$/, '')), rest = v.slice(k);
     const first = rest.split('\n')[0];
     if (isEmptyItem(first)) rest = rest.slice(first.length + 1);
+    const fmt = getFmt(tb), after = { id: uid('b'), type: 'text', text: rest };
     tb.text = head;
+    setFmt(tb, cutFmt(fmt, 0, head.length));
+    setFmt(after, cutFmt(fmt, v.length - rest.length));
     const i = cur.blocks.indexOf(tb);
     pre = head ? hangOf(head.split('\n').pop()) : tb.head ? '' : hangBefore(i);
-    cur.blocks.splice(i + 1, 0, ...newBlocks, { id: uid('b'), type: 'text', text: rest });
+    cur.blocks.splice(i + 1, 0, ...newBlocks, after);
   } else {
     const i = Math.max(0, Math.min(t.index, cur.blocks.length));
     pre = hangBefore(i);
@@ -5033,7 +5149,7 @@ async function seriesLog(n) {
   const nk = (e) => e.num.split('.').map((x) => x.padStart(6, '0')).join('.');
   const its = [...items.values()].sort((x, y) => (nk(x) < nk(y) ? -1 : nk(x) > nk(y) ? 1 : 0));
   const openOnes = its.filter((e) => e.a.status !== 'closed');
-  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${esc(e.a.note.trim()).replace(/\n/g, '<br>')}</div>` : ''}${e.a.nextAct.trim() ? `<div class="sl-note">Next action: ${esc(e.a.nextAct)}${nextWhoWhen(e.a.nextOwner.trim() ? nextOwnerOf(e.a) : '', e.a.nextDue)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
+  const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${noteLines(e.a)}</div>` : ''}${e.a.nextAct.trim() ? `<div class="sl-note">Next action: ${esc(e.a.nextAct)}${nextWhoWhen(e.a.nextOwner.trim() ? nextOwnerOf(e.a) : '', e.a.nextDue)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
     `<td><button value="open:${esc(e.lastId)}" class="sl-link">#${e.last}</button></td></tr>`;
   const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Responsible party</th><th>Created</th><th>Target</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
   const topics = seriesTopics(list);
@@ -5083,7 +5199,7 @@ function freezePage() {
   document.body.classList.toggle('frozen', on);
   $('#note-title').readOnly = on;
   if (!on) return;
-  for (const f of $$('#note-page textarea, #note-page input, #ai-side textarea, #ai-side input')) f.readOnly = true;
+  for (const f of $$('#note-page textarea, #note-page .rich, #note-page input, #ai-side textarea, #ai-side .rich, #ai-side input')) f.readOnly = true;
   for (const f of $$('#note-page select, #ai-side select')) f.disabled = true;
 }
 
@@ -5418,18 +5534,11 @@ function logoURL(file) {
     img.src = u;
   });
 }
-/** Text with the app's bullets and numbers (• – ›, 1. a. i.) as lists with hanging indents; other lines as they are. */
-function richText(text) {
-  const out = [];
-  for (const ln of String(text || '').replace(/\s+$/, '').split('\n')) {
-    const p = L.listLine(ln);
-    if (p.kind) {
-      const mk = ln.slice(p.lvl * L.INDENT.length, p.prefix).trim();
-      out.push(`<div class="li" style="--l:${p.lvl}"><span class="mk">${esc(mk)}</span>${esc(p.content)}</div>`);
-    } else if (ln.trim()) out.push(`<div class="ln" style="--l:${p.lvl}">${esc(p.content.trim() || ln.trim())}</div>`);
-    else out.push('<div class="gap"></div>');
-  }
-  return out.join('');
+/** Text with the app's bullets and numbers (• – ›, 1. a. i.) as lists with hanging indents, in its formatting; other lines as they are. */
+function richText(text, fmt = []) {
+  const t = String(text || '').replace(/\s+$/, '');
+  return linesOf(t, fmt).map((l) => l.kind ? `<div class="li" style="--l:${l.lvl}"><span class="mk">${esc(l.mark)}</span><span>${l.html}</span></div>`
+    : l.text.trim() ? `<div class="ln" style="--l:${l.lvl}">${l.html.trim()}</div>` : '<div class="gap"></div>').join('');
 }
 const longDay = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); };
 const timeOf = (iso) => { const d = new Date(iso); return isNaN(d) || !/T\d/.test(iso) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
@@ -5454,11 +5563,11 @@ function minutesActions(n, att) {
   const all_ = [...old, ...now_], tally = Object.keys(STATUSES).map((k) => [k, all_.filter((a) => a.status === k).length]).filter(([, c]) => c);
   const card = (f) => fileCard(f.name, att && att.paths.get(f.media), att);
   const row = (a) => {
-    const h = historyText(itemHistory(a.id, n));
-    const notes = [a.note.trim() ? richText(a.note) : '',
+    const h = historyText(itemHistory(a.id, n), true);
+    const notes = [a.note.trim() ? richText(a.note, getFmt(a, 'note')) : '',
       a.nextAct.trim() ? `<div class="next"><b>Next action</b>${nextWhoWhen(a.nextOwner.trim() ? nextOwnerOf(a) : '', a.nextDue)}: ${esc(a.nextAct.trim())}</div>` : '',
       a.files.map(card).join(''),
-      h ? `<div class="hist">${esc(h)}</div>` : ''].join('');
+      h ? `<div class="hist">${h}</div>` : ''].join('');
     return `<tr class="${isKid(a, m.actions) ? 'kid' : ''} ${a.status}"><td class="n">${esc(itemNum(a, no))}</td><td class="it">${esc(a.text)}</td><td>${esc(a.owner)}</td><td>${esc(fmtDue(a.created))}</td><td>${esc(fmtDue(a.due))}</td><td><span class="pill ${PILL[a.status]}">${STATUSES[a.status]}</span></td><td class="nt">${notes}</td></tr>`;
   };
   const grp = (t) => `<tr class="grp"><td colspan="7">${t}</td></tr>`;
@@ -5555,14 +5664,14 @@ async function noteHTML(n, print = false, embed = false, mail = false) {
   for (const b of n.blocks) {
     if (doc && b.type === 'text') {          // a section: its heading (numbered), then its lines, with real bullets
       const show = b.head && (agenda || !empty.has(b.id));
-      if (show) parts.push(`<div class="sec"><h4><span class="no">${++item}.</span> ${esc(b.head)}${b.closed ? ' <span class="pill c">Closed</span>' : ''}</h4>${b.text.trim() ? richText(b.text) : ''}</div>`);
-      else if (b.text.trim()) parts.push(`<div class="sec nohead">${richText(b.text)}</div>`);
+      if (show) parts.push(`<div class="sec"><h4><span class="no">${++item}.</span> ${esc(b.head)}${b.closed ? ' <span class="pill c">Closed</span>' : ''}</h4>${b.text.trim() ? richText(b.text, getFmt(b)) : ''}</div>`);
+      else if (b.text.trim()) parts.push(`<div class="sec nohead">${richText(b.text, getFmt(b))}</div>`);
       continue;
     }
     if (b.type === 'text') {
       if (b.head && (agenda || !empty.has(b.id) || (b === anchor && acts))) parts.push(`<h2 class="sec">${agenda ? `${++item}. ` : ''}${esc(b.head)}</h2>`);
       if (b === anchor) parts.push(acts.replace(/<h2>/g, '<h3>').replace(/<\/h2>/g, '</h3>'));
-      if (b.text.trim()) parts.push(`<p class="t">${esc(b.text)}</p>`);
+      if (b.text.trim()) parts.push(`<p class="t">${inlineHTML(b.text, getFmt(b))}</p>`);
     }
     else if (b.type === 'ink') {
       parts.push(`<figure class="ink">${inkSVG(b, 30 * (SIZES[b.size] || 1.4))}${b.recognized ? `<figcaption>${esc(b.recognized)}</figcaption>` : ''}</figure>`);
@@ -5653,6 +5762,26 @@ ${!agenda && m.next ? `<p>Next meeting: ${esc(fmtCreated(m.next))}</p>` : ''}
     else if (r.how === 'eml') toast(`The email opened in your email program.${extra ? ' Note: ' + extra + '.' : ''}`, 'Show files', () => window.notesmithDesktop.reveal(r.pdf), 9000);
     else toast('Your email program couldn’t be opened: the PDF and the email are in the Notesmith folder in Documents.', 'Show', () => window.notesmithDesktop.reveal(r.pdf), 12000);
   } catch (e) { toast('The email couldn’t be made: ' + ((e && e.message) || e)); }
+}
+
+/** The whole note on the clipboard: as text, and as it looks (its headings, lists and formatting, the action items as tables) for Word and email. */
+async function copyNote(n) {
+  const text = noteText(n);
+  if (J.isOutline(n) || !window.ClipboardItem || !navigator.clipboard.write) return navigator.clipboard.writeText(text);
+  const font = clipFont(), p = (h, st = 'margin:0') => `<p style="${st}">${h}</p>`, m = isMeeting(n) ? meetingOf(n) : null, out = [p(`<b>${esc(noteTitle(n))}</b>`)];
+  if (m) for (const x of [m.when ? fmtCreated(m.when) : '', m.location, m.purpose, m.attendees.map((a) => a.name + (a.company ? ` (${a.company})` : '')).join(', ')]) if (x) out.push(p(esc(x)));
+  for (const b of n.blocks) {
+    if (b.head) out.push(p(`<b>${esc(b.head)}</b>`, 'margin:10pt 0 2pt'));
+    const t = b.type === 'text' ? b.text.replace(/\s+$/, '') : '';
+    if (t.trim()) out.push(clipHTML(t, cutFmt(getFmt(b), 0, t.length), font).replace(/^<span/, '<p style="margin:0"><span').replace(/<\/span>$/, '</span></p>'));
+    else if (b.type === 'file') out.push(p('📎 ' + esc(b.name)));
+    else if (b.type === 'photo' && b.desc) out.push(p('📷 ' + esc(b.desc)));
+    else if (b.type === 'ink' && b.recognized) out.push(p(esc(b.recognized)));
+  }
+  const html = `<div style="font-family:${esc(font)};font-size:11pt">${out.join('')}${m ? actionTables(n, 'border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top') : ''}</div>`;
+  const blob = (s, type) => new Blob([s], { type });
+  try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob(text, 'text/plain'), 'text/html': blob(html, 'text/html') })]); }
+  catch { await navigator.clipboard.writeText(text); }
 }
 
 async function backupAll() {
@@ -5830,7 +5959,7 @@ $('#note-menu').addEventListener('click', async (e) => {
     ...(F.IN_PROGRAM && isMeeting(cur) ? [{ label: typeOf(cur).id === 'agenda' ? '✉ Email the agenda, with its files…' : '✉ Email the minutes, with their files…', value: 'email' }] : []),
     ...(F.IN_PROGRAM ? [{ label: '⇩ Save as a PDF…', value: 'pdf' }] : []),
     { label: '⇪ Export as a web page', value: 'html' },
-    { label: '⧉ Copy as text', value: 'copy' },
+    { label: J.isOutline(cur) ? '⧉ Copy as text' : '⧉ Copy the whole note', value: 'copy' },
     '-',
     { label: '🗑 Delete note', value: 'delete', danger: true },
   ]);
@@ -5864,7 +5993,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   else if (v === 'email') emailNote(cur);
   else if (v === 'pdf') savePDF(cur);
   else if (v === 'copy') {
-    try { await navigator.clipboard.writeText(noteText(cur)); toast('Copied'); } catch { toast('Could not copy'); }
+    try { await copyNote(cur); toast('Copied'); } catch { toast('Could not copy'); }
   } else if (v === 'delete') {
     if (!(await confirmBox(`Delete “${noteTitle(cur)}”?`))) return;
     const n = cur;

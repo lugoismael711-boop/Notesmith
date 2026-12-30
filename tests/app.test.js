@@ -1641,9 +1641,10 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   // the copy and the export
   await dp.click('#note-menu');
   await dp.click('.menu [data-v="copy"]');
+  await dp.waitForFunction(() => document.querySelector('#toast').textContent.startsWith('Copied'));
   const copied = await dp.evaluate(() => navigator.clipboard.readText());
   ok(copied.includes('1. Safety') && copied.includes('3. RFIs') && copied.includes('[File: log.xlsx]') && copied.includes('When: Jan 10, 2030'),
-    'Copy as text: the items numbered, every one, and the files by name');
+    'Copy the whole note, as text: the items numbered, every one, and the files by name');
   await dp.click('#note-menu');
   await dp.click('.menu [data-v="html"]');
   await dp.waitForTimeout(500);
