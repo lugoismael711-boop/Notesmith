@@ -1,8 +1,8 @@
-// The whole notebook on a computer, a tablet and a phone, through a stand-in for Microsoft (tests/msmock.js):
+// The whole notebook on a computer, a tablet and a phone, through a stand-in for Google (tests/gmock.js) or Microsoft (tests/msmock.js):
 // meetings, photos, files and settings; both changing the same meeting; and what must never delete anything.
-// Run: node tests/devices.test.js  (with the app served on URL)
+// Run: node tests/devices.test.js [google|ms] [everywhere|together|safe]  (with the app served on URL)
 const { chromium, devices } = require('playwright');
-const mock = require('./msmock');
+const args = process.argv.slice(2), G = !args.includes('ms'), mock = require(G ? './gmock' : './msmock');
 const URL_ = process.env.URL || 'http://localhost:8765/', J = JSON.stringify;
 let failed = 0;
 const ok = (c, m, x) => { console.log((c ? '  ✓ ' : '  ✗ ') + m + (c || x === undefined ? '' : '  → ' + J(x).slice(0, 900))); if (!c) failed++; };
@@ -14,7 +14,7 @@ const meeting = (o = {}) => ({ id: 'm1', type: 'meeting', title: 'OAC #1', proje
 
 async function device(browser, ms, o, { signedIn = true, notes = [], media = [] } = {}) {
   const c = await browser.newContext({ serviceWorkers: 'block', ...o });
-  await c.addInitScript(([m, id]) => { try { localStorage.setItem('msEndpoints', JSON.stringify({ auth: m + '/login/consumers/oauth2/v2.0', graph: m + '/graph/v1.0' })); localStorage.setItem('msClientId', id); localStorage.setItem('backupRemind', 'off'); localStorage.setItem('startDay', 'off'); } catch { /* about:blank */ } }, [ms.url, ID]);
+  await c.addInitScript(([m, id, g]) => { try { if (g) { localStorage.setItem('gEndpoints', JSON.stringify({ auth: m + '/auth', api: m + '/api' })); localStorage.setItem('gClient', JSON.stringify(g)); } else { localStorage.setItem('cloud', 'ms'); localStorage.setItem('msEndpoints', JSON.stringify({ auth: m + '/login/consumers/oauth2/v2.0', graph: m + '/graph/v1.0' })); } localStorage.setItem('msClientId', id); localStorage.setItem('backupRemind', 'off'); localStorage.setItem('startDay', 'off'); } catch { /* about:blank */ } }, [ms.url, ID, ms.client]);
   const p = await c.newPage(), errs = [];
   p.setDefaultTimeout(9000); p.on('pageerror', (e) => errs.push(e.stack));
   await p.goto(URL_); await p.waitForSelector('#sync-btn');
@@ -50,7 +50,7 @@ async function everywhere(browser) {
   ok((await pc.p.textContent('#sync-btn')) === '☁ Sign in', 'on the list: ☁ Sign in');
   ms.slowDown(2);
   await signIn(pc); await pc.sync();
-  ok(ms.drive.has('documents/doc-m1.json') && ms.drive.has('documents/doc-x11.json') && !ms.drive.has('documents/doc-e1.json') && ms.stats.slowed === 2, 'signed in: every document is in OneDrive (not an empty one), though it asked to slow down', [...ms.drive.keys()]);
+  ok(ms.drive.has('documents/doc-m1.json') && ms.drive.has('documents/doc-x11.json') && !ms.drive.has('documents/doc-e1.json') && ms.stats.slowed === 2, 'signed in: every document is there (not an empty one), though it asked to slow down', [...ms.drive.keys()]);
   ok(ms.drive.get('files/p1.jpg').data.equals(Buffer.from(PNG, 'base64')) && String(ms.drive.get('files/fpdf.pdf').data) === '%PDF-1.4 the answer' && ms.drive.has('files/fcsv.csv'), 'its photos and files too, as they are', [...ms.drive.keys()]);
   ok((await pc.p.textContent('#sync-btn')) === '☁ ✓' && (await pc.state()).state === 'idle', 'and it says so');
   const puts = ms.stats.puts; await pc.sync(); await pc.sync(); ok(ms.stats.puts === puts, 'nothing changed: nothing sent', ms.stats.puts - puts);
@@ -121,7 +121,7 @@ async function together(browser) {
 async function safe(browser) {
   const ms = await mock.start(), many = Array.from({ length: 14 }, (_, i) => ({ ...meeting(), id: 'k' + i, title: 'Meeting ' + i, meeting: { ...meeting().meeting, series: 'S' + i } }));
   const a = await device(browser, ms, desktop, { notes: [meeting(), ...many] });
-  ms.wipe(); await a.sync(); ok((await a.ids()).split(',').length === 15 && ms.drive.has('documents/doc-k13.json'), 'the folder deleted in OneDrive: nothing here is lost, and it goes back up', await a.ids());
+  ms.wipe(); await a.sync(); ok((await a.ids()).split(',').length === 15 && ms.drive.has('documents/doc-k13.json'), 'the folder deleted there: nothing here is lost, and it goes back up', await a.ids());
   for (const k of [...ms.drive.keys()]) if (/doc-k/.test(k)) ms.drive.delete(k);
   await a.sync(); ok((await a.ids()).split(',').length === 15 && ms.drive.has('documents/doc-k13.json'), 'most of the documents gone at once: not taken for deleting');
   // the notes can't be read on this device: that isn't deleting them
@@ -137,13 +137,13 @@ async function safe(browser) {
   await c.c.setOffline(false); await c.sync(); ok(doc(ms, 'only').title === 'Written offline' && (await c.p.textContent('#sync-btn')) === '☁ ✓', 'back: it goes up');
   // signing out
   await c.p.click('#sync-btn'); await c.p.click('.dlg button[value="out"]'); await c.p.click('.dlg button[value="ok"]'); await c.p.waitForFunction(() => document.querySelector('#sync-btn').textContent === '☁ Sign in');
-  ok((await c.ids()).split(',').length === 16 && ms.stats.deletes === 0, 'signed out: the notes stay on the device, and in OneDrive', await c.ids());
+  ok((await c.ids()).split(',').length === 16 && ms.stats.deletes === 0, 'signed out: the notes stay on the device, and there', await c.ids());
   // someone else's account: what's on the device goes up to it; nothing is deleted
-  ms.another(); await signIn(c); await c.sync(); ok((await c.ids()).split(',').length === 16 && ms.drive.has('documents/doc-only.json'), 'another account: the notes here are added to its OneDrive, none deleted', [...ms.drive.keys()].length);
+  ms.another(); await signIn(c); await c.sync(); ok((await c.ids()).split(',').length === 16 && ms.drive.has('documents/doc-only.json'), 'another account: the notes here are added to it, none deleted', [...ms.drive.keys()].length);
   ok(!c.errs.length, 'no errors', c.errs); await c.c.close(); await ms.close();
 }
 (async () => {
-  const browser = await chromium.launch(), only = process.argv[2];
+  const browser = await chromium.launch(), only = args.find((a) => a !== 'google' && a !== 'ms');
   const run = (n, f) => (!only || only === n ? f(browser).catch((e) => ok(false, `${n} stopped`, e.stack)) : null);
   await Promise.all([run('everywhere', everywhere), run('together', together), run('safe', safe)]);
   await browser.close();

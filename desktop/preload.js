@@ -16,7 +16,7 @@ contextBridge.exposeInMainWorld('notesmithDesktop', {
   info: () => ipcRenderer.invoke('info'),
   onUpdate: (cb) => ipcRenderer.on('update-ready', (_e, v) => cb(v)),
   installUpdate: () => ipcRenderer.invoke('install-update'),
-  // signing in to Microsoft (OneDrive sync): in the computer's browser, back to the program
+  // syncing: signing in to Microsoft in the computer's browser, back to the program; and requests to Google or Microsoft
   msSignIn: (o) => ipcRenderer.invoke('ms-signin', o),
   msToken: (o) => ipcRenderer.invoke('ms-token', o),
   msFetch: (o) => ipcRenderer.invoke('ms-fetch', o),

@@ -1,11 +1,7 @@
-// Syncing through OneDrive (a personal Microsoft account), so the notebook is the same on the computer, the
-// tablet and the phone. There's no Notesmith server: each device talks to Microsoft directly.
+// Syncing: the notebook is the same on the computer, the tablet and the phone, through the person's own Google
+// Drive or OneDrive (js/cloud.js signs in and knows the files there).
 //
-// Sign-in: OAuth 2 with PKCE. In the browser (and the iPad app) the page goes to Microsoft and comes back with
-// a code; in the Windows program, the computer's browser opens and comes back to the program. Microsoft gives
-// a token for OneDrive's app folder only (Apps/Notesmith): Notesmith can't see anything else in OneDrive.
-//
-// In Apps/Notesmith:
+// In Notesmith's folder there:
 //   notes/       a file per journal day and page: day-2026-12-09.json, page-<id>.json
 //   documents/   a file per document (minutes, agendas, notes…): doc-<id>.json; and settings.json
 //   files/       the photos and attached files: <id>.jpg, <id>.pdf…
@@ -15,189 +11,16 @@
 
 import { syncStore, media } from './db.js';
 import { mergeDocs, mergeValues, canon } from './merge.js';
+import { cloud, load, store, who, words, random, signedIn, needsSignInAgain, forgetAccount } from './cloud.js';
+export * from './cloud.js';
 
-/** The app's ID from its registration with Microsoft (portal.azure.com › App registrations). Not a secret. */
-export const BUILT_IN_CLIENT_ID = '';
-const SCOPE = 'openid profile offline_access Files.ReadWrite.AppFolder';
 const D = window.notesmithDesktop || null;
-const ends = () => {
-  let o = null;
-  try { o = JSON.parse(localStorage.getItem('msEndpoints') || 'null'); } catch { /* none */ }   // tests: a stand-in for Microsoft
-  const local = (u) => typeof u === 'string' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(u);     // only ever this computer
-  return { auth: o && local(o.auth) ? o.auth : 'https://login.microsoftonline.com/consumers/oauth2/v2.0', graph: o && local(o.graph) ? o.graph : 'https://graph.microsoft.com/v1.0' };
-};
-export const clientId = () => (localStorage.getItem('msClientId') || '').trim() || BUILT_IN_CLIENT_ID;
-const redirectURI = () => new URL('./', location.href).href.split(/[?#]/)[0];
-
-// ---------- who's signed in ----------
-
-const load = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
-const store = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch { /* full */ } };
-export const account = () => { const a = load('msAuth'); return a && a.refresh ? { name: a.name || '', email: a.email || '' } : null; };
-export const signedIn = () => !!account();
-
-function claims(idToken) {
-  try { return JSON.parse(atob(idToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch { return {}; }
-}
-function keep(t) {
-  const a = load('msAuth') || {};
-  const c = t.id_token ? claims(t.id_token) : {};
-  store('msAuth', {
-    access: t.access_token, exp: Date.now() + ((t.expires_in || 3600) - 120) * 1000,
-    refresh: t.refresh_token || a.refresh, who: c.oid || c.sub || a.who || '', name: c.name || a.name || '', email: c.preferred_username || c.email || a.email || '',
-  });
-}
-
-const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const random = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)));
-
-/** Sign in. In the browser this leaves the page (it comes back signed in); in the program it waits. */
-export async function signIn({ silent = false } = {}) {
-  const id = clientId();
-  if (!id) throw new Error('no-client');
-  if (D && D.msSignIn) {                 // the program: the computer's own browser, back to the program
-    const t = await D.msSignIn({ clientId: id, scope: SCOPE, auth: ends().auth });
-    keep(t);
-    return true;
-  }
-  const verifier = random(48), state = random(16);
-  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
-  store('msPending', { verifier, state, hash: location.hash, silent });
-  const q = new URLSearchParams({ client_id: id, response_type: 'code', redirect_uri: redirectURI(), scope: SCOPE, state,
-    code_challenge: challenge, code_challenge_method: 'S256', response_mode: 'query', ...(silent ? { prompt: 'none' } : { prompt: 'select_account' }) });
-  location.assign(`${ends().auth}/authorize?${q}`);
-  return new Promise(() => {});        // the page is leaving
-}
-
-/** Back from Microsoft (the browser): finish signing in. Returns 'in', 'error: …', or null if this isn't a return. */
-export async function finishSignIn() {
-  const u = new URL(location.href), p = load('msPending');
-  const code = u.searchParams.get('code'), err = u.searchParams.get('error'), state = u.searchParams.get('state');
-  if (!code && !err) return null;
-  const back = (p && p.hash) || '';
-  history.replaceState(null, '', u.pathname + back);
-  store('msPending', null);
-  if (!p || state !== p.state) return 'error: the sign-in didn’t match (try again)';
-  if (err) return p.silent ? 'error: sign-in' : 'error: ' + (u.searchParams.get('error_description') || err).split('\n')[0];
-  const t = await tokenCall({ grant_type: 'authorization_code', code, redirect_uri: redirectURI(), code_verifier: p.verifier });
-  keep(t);
-  return 'in';
-}
-
-async function tokenCall(params) {
-  const body = new URLSearchParams({ client_id: clientId(), scope: SCOPE, ...params }).toString();
-  const r = await http(`${ends().auth}/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
-  const j = r.json || {};
-  if (r.status !== 200 || !j.access_token) {
-    const e = new Error(j.error_description || j.error || 'sign-in failed');
-    e.code = j.error === 'invalid_grant' || j.error === 'interaction_required' ? 'signin' : 'net';
-    throw e;
-  }
-  return j;
-}
-
-export function signOut() { store('msAuth', null); store('msLast', null); store('msWho', null); status = { state: 'off' }; setStatus(status); return forgetStates(); }
-
-let refreshing = null;
-async function token() {
-  const a = load('msAuth');
-  if (!a || !a.refresh) { const e = new Error('signed out'); e.code = 'signin'; throw e; }
-  if (a.access && Date.now() < a.exp) return a.access;
-  if (!refreshing) {
-    refreshing = (D && D.msToken ? D.msToken({ clientId: clientId(), scope: SCOPE, refresh: a.refresh, auth: ends().auth }) : tokenCall({ grant_type: 'refresh_token', refresh_token: a.refresh }))
-      .then((t) => { keep(t); return load('msAuth').access; })
-      .catch((e) => { if (e.code === 'signin' || /invalid_grant|interaction_required/.test(e.message)) { const a2 = load('msAuth'); if (a2) { a2.refresh = ''; store('msAuth', { ...a2, expired: true }); } e.code = 'signin'; } throw e; })
-      .finally(() => { refreshing = null; });
-  }
-  return refreshing;
-}
-/** Signed in once, but Microsoft wants it done again (a day away from the iPad, say). */
-export const needsSignInAgain = () => { const a = load('msAuth'); return !!(a && a.expired); };
-
-/** A request: straight from the page, or (in the program) through the program. `bin`: a file is wanted → { status, json, text, blob, after }. */
-async function http(url, { method = 'GET', headers = {}, body, bin = false } = {}) {
-  let status, text = '', blob = null, after = 0;
-  try {
-    if (D && D.msFetch) {
-      const r = await D.msFetch({ url, method, headers, bin, body: body instanceof Blob ? new Uint8Array(await body.arrayBuffer()) : body });
-      ({ status, text = '' } = r);
-      after = +r.after || 0;
-      if (r.data) blob = new Blob([r.data]);
-    } else {
-      const r = await fetch(url, { method, headers, body });
-      status = r.status;
-      after = +(r.headers.get('Retry-After') || 0);
-      if (bin && r.ok) blob = await r.blob(); else text = await r.text();
-    }
-  } catch (e) {
-    if (/Not a Microsoft address/.test(e && e.message)) throw e;
-    const x = new Error('no connection to OneDrive');
-    x.code = 'net';
-    throw x;
-  }
-  let json = null;
-  try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
-  return { status, text, json, blob, after };
-}
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-async function graph(path, opts = {}) {
-  for (let k = 0; ; k++) {
-    const t = await token();
-    const r = await http(/^https?:/.test(path) ? path : ends().graph + path, { ...opts, headers: { Authorization: 'Bearer ' + t, ...(opts.headers || {}) } });
-    if (r.status === 401) { const a = load('msAuth'); if (a) { a.exp = 0; store('msAuth', a); } if (k < 1) continue; }      // the token ran out early: a new one
-    else if ((r.status === 429 || r.status === 503 || r.status === 504) && k < 3) { await wait(Math.min(30, r.after || 2 ** k) * 1000); continue; }     // “slow down”
-    return r;
-  }
-}
-
-// ---------- the files in OneDrive ----------
-
 const FOLDERS = ['notes', 'documents'];
-const at = (dir, name = '') => `/me/drive/special/approot:/${encodeURIComponent(dir)}${name ? '/' + encodeURIComponent(name) : ''}`;
-/** A folder's files: name → item. null: there's no such folder (nothing synced yet, or it was deleted in OneDrive). */
-async function listFolder(dir) {
-  const out = new Map();
-  let next = `${at(dir)}:/children?$top=200`;
-  while (next) {
-    const r = await graph(next);
-    if (r.status === 404) return null;
-    if (r.status !== 200) throw httpError(r);
-    for (const it of (r.json && r.json.value) || []) if (it.file) out.set(it.name, it);
-    next = r.json['@odata.nextLink'] || null;
-  }
-  return out;
-}
-/** What a file holds: from its own address, which wants no sign-in (and refuses one), or through Graph. */
-async function getFile(item, bin = false) {
-  const url = item['@microsoft.graph.downloadUrl'];
-  let r = null;
-  if (url) { try { r = await http(url, { bin }); } catch (e) { if (!D) throw e; } }
-  if (!r || (r.status !== 200 && D)) r = await graph(`/me/drive/items/${item.id}/content`, { bin });
-  if (r.status !== 200) throw httpError(r);
-  return r;
-}
+export function signOut() { forgetAccount(); store('msLast', null); store('msWho', null); status = { state: 'off' }; setStatus(status); return forgetStates(); }
 async function download(item) {
-  const r = await getFile(item);
-  if (!r.json) throw new Error('a file in OneDrive can’t be read');
+  const r = await cloud().get(item);
+  if (!r.json) throw new Error(`a file in ${words().place} can’t be read`);
   return r.json;
-}
-/** Put a file there; its new version, or null if it changed there meanwhile (or, with no `etag`, is there already). */
-async function upload(dir, name, body, etag, type = 'application/json') {
-  const r = await graph(`${at(dir, name)}:/content${etag === null ? '?@microsoft.graph.conflictBehavior=fail' : ''}`, {
-    method: 'PUT', headers: { 'Content-Type': type, ...(etag ? { 'If-Match': etag } : {}) }, body,
-  });
-  if (r.status === 412 || (r.status === 409 && etag === null)) return null;
-  if (r.status !== 200 && r.status !== 201) throw httpError(r);
-  return r.json.eTag;
-}
-async function remove(dir, name, etag) {
-  const r = await graph(at(dir, name), { method: 'DELETE', headers: etag ? { 'If-Match': etag } : {} });
-  return r.status === 204 || r.status === 404;
-}
-function httpError(r) {
-  const e = new Error(r.status === 507 ? 'your OneDrive is full' : (r.json && r.json.error && (r.json.error.message || r.json.error.code)) || `OneDrive answered ${r.status}`);
-  e.code = r.status === 401 ? 'signin' : 'net';
-  return e;
 }
 
 export { mergeDocs };
@@ -288,7 +111,7 @@ const SETTINGS = { id: 'settings' };
 
 // what was last synced: of each document { key, etag, base, files }, of each photo or file { key: 'm:<id>', v, up } (up: sent from here, and its document doesn't say so yet)
 let states = null;
-const known = new Map();                 // each photo or file a document in OneDrive has: id → { name, type, size, v… }
+const known = new Map();                 // each photo or file a synced document has: id → { name, type, size, v… }
 function learn(files) { for (const [id, f] of Object.entries(files || {})) { const k = known.get(id); if (k && (f.at || 0) < (k.at || 0)) continue; if (k && k.v !== f.v) checked.delete(id); known.set(id, f); } }
 let loading = null;
 function loadStates() {
@@ -362,16 +185,19 @@ const tooMany = (k, of) => k >= 10 && k > of / 2;
 
 async function syncOnce() {
   await loadStates();
-  const me = (load('msAuth') || {}).who || '';
+  const me = who();
   if (me && load('msWho') && load('msWho') !== me) { await forgetStates(); await loadStates(); }     // another account: from the start
   if (me) store('msWho', me);
-  const remote = new Map();
+  const remote = new Map(), C = cloud();
+  await C.begin();
   await Promise.all(FOLDERS.map(async (dir) => {
-    const files = await listFolder(dir);
+    const files = await C.list(dir);
     // the folder's gone (or was never there): what's here goes back up, and nothing here is deleted for it
     if (!files) { for (const key of [...states.keys()]) { const k = kindOf(key); if (k && k.dir === dir) await dropState(key); } return; }
     for (const [name, it] of files) { const key = name.replace(/\.json$/, ''), k = kindOf(key); if (/\.json$/.test(name) && k && k.dir === dir) remote.set(key, it); }
   }));
+  // one that was synced and isn't on the list: is it really gone? (a list can be a moment behind)
+  await pool([...states.keys()].filter((key) => kindOf(key) && !remote.has(key)), 4, async (key) => { const it = await C.still(kindOf(key).dir, key + '.json', states.get(key).id); if (it) remote.set(key, it); });
   const local = new Map([['settings', SETTINGS]]);
   for (const n of hooks.notes()) { const key = hooks.keyOf(n); if (key && !local.has(key)) local.set(key, n); }
   const now = (key) => (key === 'settings' ? SETTINGS : hooks.notes().find((n) => hooks.keyOf(n) === key));
@@ -386,27 +212,42 @@ async function syncOnce() {
     if (k === KINDS.line && hooks.busy(n)) return;
     const files = k === KINDS.doc ? await aboutFiles(n) : undefined, c = k.content(n);
     if (!(st && same(c, st.base) && same(files, st.files))) {
-      const et = await upload(k.dir, key + '.json', JSON.stringify(k.pack(n, c, files)), etag);
-      if (!et) { again = true; return; }           // changed there meanwhile: once more, with that
-      await setState({ key, etag: et, base: c, ...(files ? { files } : {}) });
+      const it = await C.put(k.dir, key + '.json', JSON.stringify(k.pack(n, c, files)), etag);
+      if (!it) { again = true; return; }           // changed there meanwhile: once more, with that
+      if (it.over) { await pull(key, { ...it, rev: it.over }, c); return; }        // another device's, sent at the same moment: it's under this one
+      await setState({ key, id: it.id, etag: it.eTag, base: c, ...(files ? { files } : {}) });
       for (const [id, f] of Object.entries(files || {})) { const m = states.get('m:' + id); if (m && m.up && m.v === f.v) await setState({ key: m.key, v: m.v }); }
     }
     seen.add(key);
     if (touched.get(key) === tick) touched.delete(key);
   };
-  const pull = async (key, item) => {
+  /** `sent`: this device's version just went on top of the one being read. */
+  const pull = async (key, item, sent = null) => {
     const k = kindOf(key), data = await download(item), theirs = data.v > 1 ? null : k.unpack(data, key);
     if (!theirs) return;                           // from a newer Notesmith, or not one of its files
     let n = now(key);
-    if (n && busy(n)) { hooks.soon(6000); return; }
+    if (n && busy(n) && !sent) { hooks.soon(6000); return; }
     const st = states.get(key), mine = n && k.content(n);
     let result = theirs, lost = false;
     if (n && (st || k.written(n))) ({ result, lost } = k.merge(st ? st.base : null, mine, theirs, (n.updated || '') > (data.updated || '')));
     if (lost) await keepOlder((n.updated || '') > (data.updated || '') ? theirs : mine);
     if (lost && !same(k.content(n), mine)) { again = true; return; }        // written in just then
     if (n === SETTINGS) { if (!same(mine, result)) { hooks.setSettings(result); count++; } } else if (!n || !same(mine, result)) { n = hooks.apply(key, data, n, result); count++; }
-    await setState({ key, etag: item.eTag, base: theirs, ...(k === KINDS.doc ? { files: data.files || {} } : {}) });
-    if (!same(result, theirs)) { changed(key); await push(key, n, item.eTag); }
+    await setState({ key, id: item.id, etag: item.eTag, base: sent || theirs, ...(k === KINDS.doc ? { files: data.files || {} } : {}) });
+    if (!same(result, sent || theirs)) { changed(key); await push(key, n, item.eTag); }
+  };
+  /** Two files for one document (made on two devices at the same moment): the second is put into the first. */
+  const fold = async (key, x) => {
+    const k = kindOf(key), data = await download(x), theirs = data.v > 1 ? null : k.unpack(data, key), n = now(key);
+    if (!theirs || !n) return;
+    if (busy(n)) { hooks.soon(6000); return; }
+    const mine = k.content(n), newer = (n.updated || '') > (data.updated || ''), { result, lost } = k.merge(null, mine, theirs, newer);
+    if (lost) await keepOlder(newer ? theirs : mine);
+    learn(data.files);
+    if (!same(mine, result)) { if (n === SETTINGS) hooks.setSettings(result); else hooks.apply(key, data, n, result); count++; }
+    changed(key);
+    await C.remove(k.dir, key + '.json', x.eTag, x.id);
+    again = true;
   };
 
   const gone = [], news = [];
@@ -429,7 +270,7 @@ async function syncOnce() {
   const all = [...states.keys()].filter(kindOf).length;
   if (tooMany(gone.length, all)) { for (const [key] of gone) await dropState(key); again = true; gone.length = 0; }      // brought back here, not deleted there
   if (tooMany(drops.length, all)) { for (const [key, n] of drops) { await dropState(key); ups.push([key, n, null]); } drops.length = 0; }
-  for (const [key, item] of gone) if (await remove(kindOf(key).dir, key + '.json', item.eTag)) await dropState(key);
+  for (const [key, item] of gone) if (await C.remove(kindOf(key).dir, key + '.json', item.eTag, item.id)) await dropState(key);
   for (const [key, n] of drops) { hooks.drop(n); await dropState(key); count++; }
   const when = (it) => it.lastModifiedDateTime || '';
   news.sort((a, b) => (when(a[1]) < when(b[1]) ? 1 : -1));                      // the latest first
@@ -437,6 +278,7 @@ async function syncOnce() {
   total = news.length + fresh.length;
   await pool(news, 4, async ([key, item]) => { await pull(key, item); step(); });
   await pool(ups, 4, async (u) => { const is = !states.get(u[0]); if (now(u[0]) === u[1]) await push(...u); if (is) step(); });
+  for (const [key, item] of remote) for (const x of item.extra || []) await fold(key, x);
   for (const key of states.keys()) if (kindOf(key) && !remote.has(key) && !local.has(key) && !now(key)) await dropState(key);
   return count;
 }
@@ -452,8 +294,8 @@ async function keepOlder(note) {
 
 export const FILE_MAX = 100 * 1024 * 1024;
 const RECENT = 60 * 864e5, LOOK = 5 * 60 * 1000;
-const checked = new Map();               // looked at, and the same as in OneDrive: id → when
-const quiet = new Set();                 // being put here from OneDrive (not a change made here)
+const checked = new Map();               // looked at, and the same as there: id → when
+const quiet = new Set();                 // being put here from there (not a change made here)
 const version = (rec) => `${rec.size || (rec.blob ? rec.blob.size : 0)}-${rec.kind === 'file' ? Math.round(rec.modified || 0) : 0}`;
 const extOf = (f) => { const m = /\.([a-z0-9]{1,8})$/i.exec(f.name || ''); return m ? m[1].toLowerCase() : f.kind === 'file' ? 'bin' : 'jpg'; };
 const nameOf = (id, f) => `${id}.${extOf(f)}`;
@@ -464,7 +306,7 @@ function about(rec) {
   if (rec.path || rec.handle || rec.linked) o.linked = true;
   return o;
 }
-/** A document's photos and files: as OneDrive has them, but the ones that are new or changed here. */
+/** A document's photos and files: as they are there, but the ones that are new or changed here. */
 async function aboutFiles(n) {
   const out = {};
   for (const id of hooks.filesOf(n)) {
@@ -476,7 +318,7 @@ async function aboutFiles(n) {
 }
 
 const getting = new Map();
-/** A photo or file from OneDrive, kept on this device. null: it isn't there (yet), or there's no connection. */
+/** A photo or file from there, kept on this device. null: it isn't there (yet), or there's no connection. */
 function fetchFile(id, item = null) {
   if (!getting.has(id)) getting.set(id, fetchOne(id, item).catch((e) => { if (item) throw e; return null; }).finally(() => getting.delete(id)));
   return getting.get(id);
@@ -490,13 +332,11 @@ async function fetchOne(id, item) {
   if (f.path && hooks.isHere && await hooks.isHere(f)) rec.path = f.path;                  // the computer it's linked on: the file itself
   else {
     if (!item) {
-      const r = await graph(at('files', nameOf(id, f)));
-      if (r.status === 404) return null;
-      if (r.status !== 200) throw httpError(r);
-      item = r.json;
+      item = await cloud().find('files', nameOf(id, f));
+      if (!item) return null;
     }
     if (item.size !== undefined && f.size && item.size !== f.size) return null;            // a newer one is on its way there
-    rec.blob = new Blob([(await getFile(item, true)).blob], { type: f.type || 'application/octet-stream' });
+    rec.blob = new Blob([(await cloud().get(item, true)).blob], { type: f.type || 'application/octet-stream' });
     if (f.linked) rec.linked = true;
   }
   quiet.add(id);
@@ -542,11 +382,11 @@ async function filesOnce() {
   let left = ups.length + downs.length;
   const say = () => setStatus({ ...status, files: left });
   if (left) say();
-  const there = left ? (await listFolder('files')) || new Map() : null;
+  const C = cloud(), there = left ? (await C.list('files')) || new Map() : null;
   await pool(older, 1, async (s) => {
     const d = new Date(JSON.parse(s.text).exported), z = (x) => String(x).padStart(2, '0');
     const name = `${s.title.replace(/[\\/:*?"<>|#%\x00-\x1f]+/g, '-').slice(0, 80)} ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}.json`;
-    await upload('older copies', name, s.text, '');
+    await C.put('older copies', name, s.text, '');
     await dropState(s.key);
   });
   await pool(downs, 3, async ([id, f]) => {
@@ -559,7 +399,7 @@ async function filesOnce() {
     if (!(is && !ok && rec.kind !== 'file' && is.size === rec.size)) {        // (a photo already there: the same one)
       const body = rec.blob || await hooks.fileOf(rec);
       if (!body) { checked.set(id, Date.now()); left--; say(); return; }      // it can't be read now
-      await upload('files', name, body, '', rec.type || 'application/octet-stream');
+      await C.put('files', name, body, '', rec.type || 'application/octet-stream');
     }
     const f = known.get(id), told = f && f.v === v;
     await setState({ key: 'm:' + id, v, ...(told ? {} : { up: true }) });

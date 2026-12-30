@@ -31,14 +31,15 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Click a link** and the file opens in its own program (Word, Excel, Bluebeam…), or the folder in File Explorer. **Shift+click** shows it in its folder. A file that was moved or deleted says so.
   - The files stay where they are: the link is to the file itself, so it's always the latest version.
   - On the iPad the links show (and sync), and tapping one copies its path: they open from the computer.
-- **Your notebook on every device** (☁ **Sign in**, at the top of the list): sign in with your **personal Microsoft account** (Outlook.com, Hotmail) on the computer, the tablet and the phone, and each has it all: agendas, minutes, notes, the journal, pages, handwriting, photos and attached files, and your name, folders, projects and their people.
-  - It's kept in your OneDrive, in **Apps › Notesmith**. Notesmith can't see your email or anything else in your OneDrive, and there's no Notesmith server: each device talks to Microsoft.
+- **Your notebook on every device** (☁ **Sign in**, at the top of the list): sign in with your **Google account** (Gmail), or a personal Microsoft account (Outlook.com, Hotmail), on the computer, the tablet and the phone, and each has it all: agendas, minutes, notes, the journal, pages, handwriting, photos and attached files, and your name, folders, projects and their people.
+  - It's kept in your own Google Drive, in a folder **Notesmith** (rename or move it as you like), or in your OneDrive, in **Apps › Notesmith**. Notesmith can't see your email or anything else there, and there's no Notesmith server: each device talks to Google or Microsoft.
+  - **With Google**, Notesmith shows a short code: *Copy the code and open Google*, paste it, choose your account and allow it. The device then stays signed in.
   - It syncs when Notesmith opens, a few seconds after you write, every minute while it's open, and when you come back to it. **☁ ✓** says it's synced; **☁ 12** that 12 photos or files are still going (keep Notesmith open); **☁ !** that it couldn't (it tries again) or wants you to sign in again. With no connection you keep working, and it catches up.
-  - **Changed on two devices?** Both changes are kept: action items one by one, notes line by line, handwriting stroke by stroke. A line changed on both keeps both. A single thing changed on both (a title, a date) keeps the newer, and the older version of the document goes to Apps › Notesmith › **older copies** (⋯ › *Restore from a backup* reads it).
+  - **Changed on two devices?** Both changes are kept: action items one by one, notes line by line, handwriting stroke by stroke. A line changed on both keeps both. A single thing changed on both (a title, a date) keeps the newer, and the older version of the document goes to the folder **older copies** there (⋯ › *Restore from a backup* reads it).
   - While you're typing, the page isn't touched: the other device's changes wait until you stop.
   - **Photos and files:** documents of the last two months bring theirs; an older one's come when you open it. A file **linked** in the Windows program goes up as a copy, and again when it's saved, so you can read it on the tablet. Files over 100 MB stay on their computer.
-  - **Deleting** a document deletes it everywhere (OneDrive's recycle bin keeps it a while). Its photos stay in Apps › Notesmith › files. A document changed on one device while it was deleted on another is kept. If the folder in OneDrive is deleted, or most documents vanish at once, nothing is deleted on your devices: it goes back up.
-  - The tablet and phone ask Microsoft again after a day away; when Notesmith opens that's a quick trip there and back. The Windows program stays signed in.
+  - **Deleting** a document deletes it everywhere (the bin in Google Drive or OneDrive keeps it a while). Its photos stay in the folder *files*. A document changed on one device while it was deleted on another is kept. If the folder there is deleted, or most documents vanish at once, nothing is deleted on your devices: it goes back up.
+  - With a Microsoft account, the tablet and phone ask Microsoft again after a day away; when Notesmith opens that's a quick trip there and back. The Windows program stays signed in.
 - **The list of documents, in detail:** a line each, in columns: its name, how many action items are open, and its date (a meeting's is the day it was held).
   - **The meetings of a series are together** under its name, by number: *45 Malta - Weekly Team Check-In*, then *#3*, *#2*, *#1*. Tap the name to fold them away. The agenda kept from before a meeting is under its minutes.
   - What a name repeats (its project, its series) isn't said twice. Rest the pointer on a line for its whole title, its attendees and when it was made.
@@ -217,6 +218,19 @@ The computer keeps its own notes, apart from the iPad's: sign in on both (☁) t
 
 ## Setting up sync (once)
 
+Google and Microsoft give an ID to each app people sign in to. Notesmith's comes from a registration you make: free, and only once, not on each device. You need one of the two.
+
+### Google (Gmail)
+
+1. Go to **console.cloud.google.com**, sign in with your Google account, and make a project called `Notesmith`.
+2. Search for **Google Drive API**, and **Enable** it.
+3. **Google Auth Platform** (or *OAuth consent screen*): app name `Notesmith`, your email, audience **External**.
+4. **Clients** › **Create client**, type **TVs and Limited Input devices**, name `Notesmith`. It gives a **client ID** and a **client secret**.
+5. **Branding**: home page `https://lugoismael711-boop.github.io/Notesmith/about.html`, privacy policy `https://lugoismael711-boop.github.io/Notesmith/privacy.html`, authorized domain `lugoismael711-boop.github.io`. Then **Audience** › **Publish app**. Until it's published, only the addresses under *Test users* can sign in, and Google wants it done again every 7 days.
+6. ☁ **Sign in** in Notesmith asks for the client ID and secret, once on each device. The ID isn't a secret, and can be built in (`BUILT_IN_GOOGLE_ID` in `js/cloud.js`). Keep the client secret out of this repository: it's public.
+
+### Microsoft (Outlook.com)
+
 Microsoft gives an ID to each app that offers “Sign in with Microsoft”. Notesmith's comes from a registration you make (free, and only once, not on each device):
 
 1. Go to **entra.microsoft.com** and sign in with your personal Microsoft account. Since June 2024 Microsoft wants each registration to be in a *directory*. If it says you have none, make one: signing up for a free Azure account (**azure.microsoft.com/free**) with the same account makes it.
@@ -227,7 +241,7 @@ Microsoft gives an ID to each app that offers “Sign in with Microsoft”. Note
    - **Register**.
 3. **Authentication** › add the platform **Mobile and desktop applications**, with the redirect URI `http://localhost` (for the Windows program).
 4. **API permissions** › add **Microsoft Graph** › **Delegated**: `Files.ReadWrite.AppFolder`, `offline_access`, `openid`, `profile`.
-5. **Overview**: copy the **Application (client) ID**. It isn't a secret. Built in (`BUILT_IN_CLIENT_ID` in `js/sync.js`), no device asks for it; until then ☁ Sign in has a place for it.
+5. **Overview**: copy the **Application (client) ID**. It isn't a secret. Built in (`BUILT_IN_CLIENT_ID` in `js/cloud.js`), no device asks for it; until then ☁ Sign in has a place for it.
 
 ## Updating
 
@@ -242,7 +256,9 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/lists.js` | Bullets, numbering and indenting |
 | `js/ink.js` | The handwriting pad, palm rejection, stroke smoothing, and drawing ink as SVG |
 | `js/journal.js` | The daily journal and pages: lines, tasks, Markdown, `[[links]]`, `((lines))`, linked references, links to files |
-| `js/sync.js` | Signing in to Microsoft and syncing the notebook through OneDrive |
+| `js/cloud.js` | Signing in with Google or Microsoft, and the notebook's files in Google Drive or OneDrive |
+| `js/sync.js` | Syncing the notebook: what goes up, what comes down |
+| `about.html`, `privacy.html` | What Google wants an app to have: a page about it, and its privacy policy |
 | `js/merge.js` | Two devices' versions of a document put together |
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
 | `js/files.js` | Files on the page: linking or copying them, keeping up with changes, and the previews (PDF, Excel, Word, CSV, text, pictures, video, sound) |
@@ -260,7 +276,7 @@ Each note can have a `folder`: `'Projects/NHSQ'` (`/` between a folder and the o
 Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ series, number, attendees: [{ name, company, at }], purpose, location, when, next, actions: [{ id, text, owner, created, due, status, done, seq, note, carried, from }], dropped, actionsAt }`. `owner` holds the responsible parties (“Paul, Dana Ruiz”), `created` a day, and `due` the target: a day (`YYYY-MM-DD`) or words (“TBD”); `actionsAt` is the heading the action items sit under. An action item keeps its `id` in every meeting of the series it's carried to; `at` is attendance (`present`, `absent`, `remote`) and `status` is `open`, `hold` or `closed`.
 
 - **Journal days** are notes with `type: 'journal'`, `day: 'YYYY-MM-DD'` and `items: [{ id, text, indent }]`, a line each, the text as typed (Markdown). **Pages** are `type: 'page'` with a `title` and `items`. A line's `id` is what `((id))` refers to. A link to a file is Markdown: `[RFI 104.pdf](file:///C:/Jobs/RFI%20104.pdf)` (a folder's ends in `/`).
-- **Sync:** each day, page and document is a file in OneDrive's app folder (`notes/day-2026-12-09.json`, `notes/page-<id>.json`, `documents/doc-<id>.json`), photos and files are in `files/`. The `sync` store keeps each file's version and what it held when last synced, for merging.
+- **Sync:** each day, page and document is a file in Notesmith's folder in Google Drive or OneDrive (`notes/day-2026-12-09.json`, `notes/page-<id>.json`, `documents/doc-<id>.json`), photos and files are in `files/`. The `sync` store keeps each file's version and what it held when last synced, for merging. Drive has no “only if it hasn't changed”, and allows two files of one name: `js/cloud.js` looks at what each version went on top of, and a second file is put into the first.
 - **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
 - **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
 - **Files** live in the same store: `{ kind: 'file', name, type, size, modified, handle, blob }`. `handle` is the browser's link to the file on the computer (Edge and Chrome); `blob` is the last version read, kept when it's 25 MB or less (for a copy, it's the file itself). In the Windows program a file is `{ kind: 'file', name, type, size, modified, path }`: where it is on the computer, and nothing else. A file block is `{ type: 'file', media, name, view }`.
@@ -273,7 +289,9 @@ The tests use Playwright with Chromium emulating an iPad, an iPhone and a comput
 python3 -m http.server 8765 &
 node tests/app.test.js
 node tests/merge.test.js                # two devices' versions put together, thousands of random edits
-node tests/devices.test.js              # the whole notebook on a computer, a tablet and a phone, through OneDrive
+node tests/devices.test.js google       # the whole notebook on a computer, a tablet and a phone, through Google Drive (tests/gmock.js)
+node tests/devices.test.js ms           # the same through OneDrive (tests/msmock.js)
+node tests/google.test.js               # signing in with Google's code, and what only Google Drive does
 node tests/list.test.js                 # the list of documents, in detail and as cards
 node tests/mine.test.js                 # the notebook's owner, and their action items on today's page
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting

@@ -100,6 +100,10 @@ body.show-note #note-pane { display: flex; }
 #sync-btn:hover { background: rgba(255, 255, 255, 0.22); }
 #sync-btn.sync-idle { background: transparent; opacity: 0.85; }
 #sync-btn.sync-signin, #sync-btn.sync-error { background: #f6d5cf; color: #8c1d18; }
+.linkish { padding: 0; font: inherit; color: var(--accent, #0b5cad); text-decoration: underline; background: none; border: 0; cursor: pointer; }
+.g-code { margin: 14px 0; text-align: center; font: 700 30px/1.3 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 2px; user-select: all; -webkit-user-select: all; }
+.dlg .g-open { width: 100%; }
+.g-wait { color: var(--muted); text-align: center; }
 .sync-at { user-select: text; -webkit-user-select: text; font-weight: 600; word-break: break-all; }
 @media (pointer: coarse) { #sync-btn { height: 40px; line-height: 40px; border-radius: 20px; } }
 #owner-name { display: block; max-width: 220px; margin: 1px 0 0; font: 500 12px/1.3 var(--font); letter-spacing: 0; color: inherit; opacity: 0.85; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
