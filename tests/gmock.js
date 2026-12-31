@@ -40,6 +40,7 @@ function start({ auto = true, every = 1, lives = 1800 } = {}) {
       const raw = Buffer.concat(parts);
       if (p.startsWith('/auth/')) {
         const f = new URLSearchParams(raw.toString());
+        if (f.get('client_id') === 'web-' + ID) return send(401, { error: 'invalid_client', error_description: "Only clients of type 'TVs and Limited Input devices' can use the OAuth 2.0 flow for TV and Limited-Input Device Applications. Please create and use an appropriate client." });
         if (f.get('client_id') !== ID) return send(401, { error: 'invalid_client', error_description: 'The OAuth client was not found.' });
         if (p === '/auth/device/code') {
           if (f.get('scope') !== SCOPE) return send(400, { error: 'invalid_scope' });

@@ -110,16 +110,17 @@ async function call(url, opts = {}) {
 
 // ---------- Google ----------
 
-/** Notesmith's ID and “secret” from Google: built in, or entered on this device. */
-export const googleClient = () => { const c = load('gClient') || {}; return { id: BUILT_IN_GOOGLE_ID || c.id || '', secret: c.secret || '' }; };
-export const setGoogleClient = (id, secret) => store('gClient', { id: String(id || '').trim(), secret: String(secret || '').trim() });
+/** Notesmith's ID and “secret” from Google: built in, or entered on this device. `ok`: they've worked (until then they can be corrected). */
+export const googleClient = () => { const c = load('gClient') || {}; return { id: BUILT_IN_GOOGLE_ID || c.id || '', secret: c.secret || '', ok: !!(c.ok || (load('gAuth') && c.ok !== false)) }; };
+export const setGoogleClient = (id, secret, ok = false) => store('gClient', { id: String(id || '').trim(), secret: String(secret || '').trim(), ok });
+const googleClientIs = (ok) => { const c = googleClient(); setGoogleClient(c.id, c.secret, ok); };
 const reason = (r) => { const e = r.json && r.json.error; return e && typeof e === 'object' ? String((e.errors && e.errors[0] && e.errors[0].reason) || e.status || '') + ' ' + ((e.details || []).map((d) => d.reason || '').join(' ')) : ''; };
 
 /** Ask Google for a code to show. → { code, url, until } */
 export async function googleStart() {
   use('google');
   const c = googleClient(), r = await http(`${gEnds().auth}/device/code`, form({ client_id: c.id, scope: G_SCOPE })), j = r.json || {};
-  if (r.status !== 200 || !j.device_code) throw err(googleSays(j) || `Google answered ${r.status}`, 'client');
+  if (r.status !== 200 || !j.device_code) { if (badClient(j)) googleClientIs(false); throw err(googleSays(j, true) || `Google answered ${r.status}`, 'client'); }
   const p = { device: j.device_code, code: j.user_code, url: j.verification_url || j.verification_uri || 'https://www.google.com/device', every: Math.max(1, +j.interval || 5), until: Date.now() + (+j.expires_in || 1800) * 1000 };
   store('gPending', p);
   return p;
@@ -127,11 +128,17 @@ export async function googleStart() {
 /** A code shown a moment ago and still good (Notesmith was closed while Google's page was open). */
 export const googlePending = () => { const p = load('gPending'); return p && p.until > Date.now() + 5000 ? p : null; };
 export const googleForget = () => store('gPending', null);
-function googleSays(j) {
-  if (j.error === 'invalid_client' || j.error === 'unauthorized_client') return /type/i.test(j.error_description || '') ? 'that ID isn’t for “TVs and Limited Input devices”' : 'Google doesn’t know that ID and secret: check them';
-  if (j.error === 'access_denied') return 'it wasn’t allowed on Google’s page';
-  if (j.error === 'expired_token') return 'the code ran out: try again';
-  if (j.error === 'invalid_grant') return 'the code can’t be used any more: try again';
+const badClient = (j) => ['invalid_client', 'unauthorized_client', 'disabled_client', 'deleted_client'].includes(j.error);
+/** What went wrong, in words. `asking`: for the code (only the ID was sent, not the secret). */
+function googleSays(j, asking = false) {
+  if (badClient(j)) {
+    if (/type/i.test(j.error_description || '')) return 'That ID is for another type of client. Make one of the type “TVs and Limited Input devices”, and use its ID and secret.';
+    return asking || /not found/i.test(j.error_description || '') ? 'Google can’t find that client ID. Copy it again with the copy button on Google’s Clients page. If you only just made it, wait a few minutes.'
+      : 'Google doesn’t accept that client secret. Copy it again: it has to be from the same client as the ID.';
+  }
+  if (j.error === 'access_denied') return 'It wasn’t allowed on Google’s page.';
+  if (j.error === 'expired_token') return 'The code ran out. Try again.';
+  if (j.error === 'invalid_grant') return 'The code can’t be used any more. Try again.';
   return j.error_description || (typeof j.error === 'string' ? j.error : '');
 }
 /** Wait until the code is entered on Google's page. `stopped()`: given up. → true, or false if given up. */
@@ -141,7 +148,7 @@ export async function googleWait(p, stopped = () => false) {
     const next = Date.now() + every * 1000;
     while (Date.now() < next && !stopped()) await wait(200);
     if (stopped()) return false;
-    if (Date.now() > p.until) { store('gPending', null); throw err('the code ran out: try again', 'expired'); }
+    if (Date.now() > p.until) { store('gPending', null); throw err('The code ran out. Try again.', 'expired'); }
     const c = googleClient();
     let r;
     try { r = await http(`${gEnds().auth}/token`, form({ client_id: c.id, client_secret: c.secret, device_code: p.device, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' })); }
@@ -152,12 +159,13 @@ export async function googleWait(p, stopped = () => false) {
     if (j.error === 'authorization_pending' || r.status >= 500) continue;
     if (j.error === 'slow_down' || r.status === 429) { every += 5; continue; }
     store('gPending', null);
+    if (badClient(j)) googleClientIs(false);
     throw err(googleSays(j) || `Google answered ${r.status}`, 'client');
   }
   return false;
 }
 async function googleIn(j) {
-  if (j.scope && !j.scope.split(' ').includes(G_SCOPE)) throw err('Google Drive wasn’t allowed: try again, and allow it', 'client');
+  if (j.scope && !j.scope.split(' ').includes(G_SCOPE)) throw err('Google Drive wasn’t allowed. Try again, and allow it.', 'client');
   let r = null;
   for (let k = 0; ; k++) {               // the code is used up now: a dropped connection here mustn't lose the sign-in
     try { r = await http(`${gEnds().api}/drive/v3/about?fields=user(displayName,emailAddress,permissionId)`, { headers: { Authorization: 'Bearer ' + j.access_token } }); }
@@ -168,11 +176,13 @@ async function googleIn(j) {
   if (r.status !== 200) throw gError(r);
   const u = (r.json && r.json.user) || {};
   tree = null; ids.clear();
+  googleClientIs(true);
   use('google');
   store('gAuth', { access: j.access_token, exp: Date.now() + ((j.expires_in || 3600) - 120) * 1000, refresh: j.refresh_token || '', who: u.permissionId || u.emailAddress || '', name: u.displayName || '', email: u.emailAddress || '' });
 }
 async function gRefresh(a) {
   const c = googleClient(), r = await http(`${gEnds().auth}/token`, form({ client_id: c.id, client_secret: c.secret, grant_type: 'refresh_token', refresh_token: a.refresh })), j = r.json || {};
+  if (badClient(j)) googleClientIs(false);
   if (r.status !== 200 || !j.access_token) throw err(j.error === 'invalid_grant' ? 'invalid_grant' : googleSays(j) || 'sign-in failed', j.error === 'invalid_grant' ? 'signin' : 'net');
   store('gAuth', { ...(load('gAuth') || a), access: j.access_token, exp: Date.now() + ((j.expires_in || 3600) - 120) * 1000, ...(j.refresh_token ? { refresh: j.refresh_token } : {}) });
 }

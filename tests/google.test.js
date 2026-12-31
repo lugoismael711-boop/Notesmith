@@ -29,10 +29,14 @@ async function signin(browser) {
   if (process.env.OUT) await p.screenshot({ path: process.env.OUT + '/g-1.png' });
   ok((await p.getAttribute('.dlg-hint a', 'href')) === 'https://console.cloud.google.com/auth/clients' && (await p.getAttribute('.dlg-hint a', 'target')) === '_blank', 'with a link to where they are');
   await p.fill('#g-secret', `${ID2} GOCSPX-both_at-once`); ok((await p.inputValue('#g-id')) === ID2 && (await p.inputValue('#g-secret')) === 'GOCSPX-both_at-once', 'both pasted into one box: each goes to its own'); await p.fill('#g-secret', '');
-  await p.fill('#g-id', 'hello'); await p.click('.dlg button[value="ok"]'); ok(/isn’t a client ID/.test(await a.toast()), 'something else isn’t taken for an ID');
-  await p.click('#sync-btn'); await p.fill('#g-id', ID2); await p.fill('#g-secret', 'GOCSPX-a-wrong-one'); await p.click('.dlg button[value="ok"]');
-  await p.waitForSelector('.g-code'); await p.waitForFunction(() => /check them/.test(document.querySelector('#toast').textContent)); ok(!(await p.$('.dlg')), 'a wrong secret: it says so');
-  await p.click('#sync-btn'); ok(await p.isVisible('#g-secret') && !(await p.$('#g-id')), 'and asks for the secret again (not the ID)');
+  const problem = async (re) => { await p.waitForFunction((r) => { const e = document.querySelector('.dlg-problem'); return e && new RegExp(r).test(e.textContent); }, re.source); return true; }, go = () => p.click('.dlg button[value="ok"]');
+  await p.fill('#g-id', 'hello'); await go(); ok(await problem(/isn’t a client ID/), 'something else isn’t taken for an ID, and it says so on the screen');
+  await p.fill('#g-id', '99-mistyped.apps.googleusercontent.com'); await p.fill('#g-secret', 'GOCSPX-a-wrong-one'); await go();
+  ok(await problem(/can’t find that client ID/) && (await p.inputValue('#g-id')) === '99-mistyped.apps.googleusercontent.com' && (await p.inputValue('#g-secret')) === 'GOCSPX-a-wrong-one', 'an ID Google doesn’t know: it says so, with what was entered still there to correct');
+  if (process.env.OUT) await p.screenshot({ path: process.env.OUT + '/g-3.png' });
+  await p.click('.dlg button[value="cancel"]'); await p.reload(); await p.waitForFunction(() => window.__notesmith); await p.click('#sync-btn'); ok((await p.inputValue('#g-id')).startsWith('99-') && !(await p.$('.dlg-problem')), 'later too: the ID can still be corrected');
+  await p.fill('#g-id', 'web-' + ID2); await go(); ok(await problem(/another type of client.*TVs and Limited Input/), 'a client of the wrong type: it says which to make');
+  await p.fill('#g-id', ID2); await go(); await p.waitForSelector('.g-code'); ok(await problem(/doesn’t accept that client secret/) && (await p.inputValue('#g-id')) === ID2, 'a wrong secret: it says so');
   await p.fill('#g-secret', mock.SECRET); await p.click('.dlg button[value="ok"]'); await p.waitForSelector('.g-code');
   const code = await p.textContent('.g-code'); ok(/^WXYZ-\d+$/.test(code), 'Google’s code, to enter on its page: ' + code);
   ok(await p.evaluate(() => { const d = document.querySelector('.dlg').getBoundingClientRect(); return d.left >= 0 && d.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; }), 'it fits the phone');
@@ -49,8 +53,8 @@ async function signin(browser) {
   const t = g.stats.tokens; g.forgetAccess(); await a.sync(); ok(g.stats.tokens === t + 1 && (await a.btn()) === '☁ ✓', 'an hour later: it goes on by itself');
   g.expire(); await a.sync(); ok((await a.btn()) === '☁ !' && /Sign in again/.test(await p.getAttribute('#sync-btn', 'title')), 'the permission ran out: “Sign in again”');
   await p.click('#sync-btn'); ok(!(await p.$('#g-secret')), 'with nothing to enter again'); await p.click('.dlg button[value="ok"]'); await p.waitForSelector('.g-code'); g.answer(false);
-  await p.waitForFunction(() => /wasn’t allowed/.test(document.querySelector('#toast').textContent)); ok((await a.text('n1')) === 'From the phone', 'not allowed: it says so, and the notes are still here');
-  await p.click('#sync-btn'); await p.click('.dlg button[value="ok"]'); await p.waitForSelector('.g-code'); await p.click('.dlg button[value="cancel"]'); const polls = g.stats.polls; await p.waitForTimeout(1500); await p.reload(); await p.waitForFunction(() => window.__notesmith); await p.waitForTimeout(300);
+  ok(await problem(/wasn’t allowed/) && (await a.text('n1')) === 'From the phone' && !(await p.$('#g-secret')), 'not allowed: it says so, and the notes are still here');
+  await go(); await p.waitForSelector('.g-code'); await p.click('.dlg button[value="cancel"]'); const polls = g.stats.polls; await p.waitForTimeout(1500); await p.reload(); await p.waitForFunction(() => window.__notesmith); await p.waitForTimeout(300);
   ok(g.stats.polls <= polls + 1 && !(await p.$('.g-code')), 'cancelled: it stops asking, and doesn’t come back');
   await p.click('#sync-btn'); await p.click('.dlg button[value="ok"]'); await p.waitForSelector('.g-code'); g.answer(true); await p.waitForFunction(() => document.querySelector('#sync-btn').textContent === '☁ ✓'); ok(g.drive.count('documents/doc-n1.json') === 1, 'signed in again: the same files, not a second set');
   // Drive isn't turned on for the app; it's full
