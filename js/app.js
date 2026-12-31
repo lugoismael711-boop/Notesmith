@@ -19,7 +19,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.47.0';
+export const VERSION = '1.48.0';
 
 // ---------- state ----------
 
@@ -1563,13 +1563,14 @@ async function syncDialog() {
     body: `<p>Signed in as <b>${esc(acct.name || acct.email)}</b>${acct.name && acct.email ? ` (${esc(acct.email)})` : ''}.</p>
       <p>${esc(syncSays()[1])}.</p>
       <p>Your whole notebook (meetings, notes, the journal, photos and files) is kept in your ${esc(S.words().at)}.</p>
-      ${F.IN_PROGRAM || IS_DESKTOP ? `<p class="dlg-hint"><b>On your phone or tablet:</b> open <span class="sync-at">${esc(HOME)}</span> in Safari, Share › Add to Home Screen, open it, and tap ☁ Sign in with the same account.${secret ? ' It asks once for the client secret from Google: <button type="button" class="linkish" id="g-copy">copy it</button>' : ''}</p>` : ''}`,
+      ${F.IN_PROGRAM || IS_DESKTOP ? `<p class="dlg-hint"><b>On your phone or tablet:</b> open <span class="sync-at">${esc(HOME)}</span> in Safari, Share › Add to Home Screen, open it, and tap ☁ Sign in with the same account.${secret ? ' It asks once for the ID and secret from Google: <button type="button" class="linkish" id="g-copy">copy both</button>, get them to that device, and paste them there.' : ''}</p>` : ''}`,
     buttons: [{ label: 'Sign out', value: 'out' }, { label: 'Close', value: 'close' }, { label: 'Sync now', value: 'sync', primary: true }],
-    onOpen: (d) => { const b = d.querySelector('#g-copy'); if (b) b.addEventListener('click', () => navigator.clipboard.writeText(secret).then(() => { b.textContent = 'copied'; }, () => { b.replaceWith(secret); })); },
+    onOpen: (d) => { const b = d.querySelector('#g-copy'); if (b) b.addEventListener('click', () => { const both = `${S.googleClient().id} ${secret}`; navigator.clipboard.writeText(both).then(() => { b.textContent = 'copied'; }, () => { b.replaceWith(both); }); }); },
   });
   if (r.value === 'sync') { await S.syncNow(); toast(syncState.state === 'idle' ? 'Synced' : 'Couldn’t sync: ' + (syncState.error || 'try again')); }
   else if (r.value === 'out' && await confirmBox('Sign out? Your notes stay on this device; they just stop syncing.', 'Sign out', false)) { await S.signOut(); toast('Signed out'); }
 }
+const GOOGLE_CLIENTS = 'https://console.cloud.google.com/auth/clients';
 /** Sign in: with Google, or with Microsoft. */
 async function signInDialog(w = S.which()) {
   const google = w === 'google', client = S.googleClient(), W = S.words(w);
@@ -1581,10 +1582,20 @@ async function signInDialog(w = S.which()) {
       <p class="dlg-hint">They're kept in your own ${esc(W.at)}. Notesmith can't see your email or anything else in your ${esc(W.place)}. What's on this ${F.IN_PROGRAM ? 'computer' : 'device'} now is added, not replaced.</p>
       ${needId ? field(google ? 'g-id' : 'ms-id', google ? 'Client ID' : 'Notesmith’s ID from Microsoft', google ? '….apps.googleusercontent.com' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', google ? '' : S.clientId()) : ''}
       ${needSecret ? field('g-secret', 'Client secret', 'GOCSPX-…') : ''}
-      ${needId || needSecret ? `<p class="dlg-hint">${google ? 'From Google, once on each device: console.cloud.google.com › Clients › Notesmith (“TVs and Limited Input devices”). Kept on this device only.' : 'Microsoft gives each app an ID when it’s registered with them (once). It isn’t a password.'}</p>` : ''}
+      ${needId || needSecret ? `<p class="dlg-hint">${google ? `Once on each device, and kept on it. From <a href="${GOOGLE_CLIENTS}" target="_blank" rel="noopener">Google’s Clients page</a> › Notesmith (“TVs and Limited Input devices”). Or on a computer that’s signed in: ☁ ✓ › <b>copy both</b>, and paste here.` : 'Microsoft gives each app an ID when it’s registered with them (once). It isn’t a password.'}</p>` : ''}
       <p class="dlg-hint"><button type="button" class="linkish" id="other-cloud">Use ${google ? 'a Microsoft account (Outlook)' : 'a Google account (Gmail)'} instead</button></p>`,
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: `Sign in with ${W.company}`, value: 'ok', primary: true }],
-    onOpen: (d) => d.querySelector('#other-cloud').addEventListener('click', () => d.close('other')),
+    onOpen: (d) => {
+      d.querySelector('#other-cloud').addEventListener('click', () => d.close('other'));
+      const i = d.querySelector('#g-id'), k = d.querySelector('#g-secret');
+      // the ID and the secret pasted together, into either box: each goes to its own
+      for (const x of [i, k]) if (x) x.addEventListener('input', () => {
+        const id = /[\w-]+\.apps\.googleusercontent\.com/.exec(x.value), sec = /GOCSPX-[\w-]+/.exec(x.value);
+        if (!id || !sec) return;
+        if (i) i.value = id[0];
+        if (k) k.value = sec[0];
+      });
+    },
   });
   if (r.value === 'other') return signInDialog(google ? 'ms' : 'google');
   if (r.value !== 'ok') return;
@@ -1618,7 +1629,7 @@ async function googleDialog(p) {
     body: `<p>Enter this code on Google’s page, choose your account, and allow Notesmith:</p>
       <p class="g-code" id="g-code">${esc(p.code)}</p>
       <p><button type="button" class="primary g-open" id="g-open">Copy the code and open Google</button></p>
-      <p class="dlg-hint">Or open <b>${esc(p.url.replace(/^https?:\/\/(www\.)?/, ''))}</b> on any phone or computer. If Google says it hasn’t verified the app, that’s because Notesmith is your own.</p>
+      <p class="dlg-hint">Or open <a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url.replace(/^https?:\/\/(www\.)?/, ''))}</a> on any phone or computer. If Google says it hasn’t verified the app, that’s because Notesmith is your own.</p>
       <p class="g-wait" role="status">Waiting for Google…</p>`,
     buttons: [{ label: 'Cancel', value: 'cancel' }],
     onOpen: (d) => {
