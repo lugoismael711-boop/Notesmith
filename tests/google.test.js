@@ -27,6 +27,8 @@ async function signin(browser) {
   await p.click('#sync-btn');
   ok(/Gmail/.test(await p.textContent('.dlg')) && await p.isVisible('#g-secret'), 'Sign in: with Google, and it asks for what Google gave');
   if (process.env.OUT) await p.screenshot({ path: process.env.OUT + '/g-1.png' });
+  ok((await p.getAttribute('.dlg-hint a', 'href')) === 'https://console.cloud.google.com/auth/clients' && (await p.getAttribute('.dlg-hint a', 'target')) === '_blank', 'with a link to where they are');
+  await p.fill('#g-secret', `${ID2} GOCSPX-both_at-once`); ok((await p.inputValue('#g-id')) === ID2 && (await p.inputValue('#g-secret')) === 'GOCSPX-both_at-once', 'both pasted into one box: each goes to its own'); await p.fill('#g-secret', '');
   await p.fill('#g-id', 'hello'); await p.click('.dlg button[value="ok"]'); ok(/isn’t a client ID/.test(await a.toast()), 'something else isn’t taken for an ID');
   await p.click('#sync-btn'); await p.fill('#g-id', ID2); await p.fill('#g-secret', 'GOCSPX-a-wrong-one'); await p.click('.dlg button[value="ok"]');
   await p.waitForSelector('.g-code'); await p.waitForFunction(() => /check them/.test(document.querySelector('#toast').textContent)); ok(!(await p.$('.dlg')), 'a wrong secret: it says so');
@@ -61,8 +63,9 @@ async function signin(browser) {
 
 async function drive(browser) {
   const g = await mock.start(), signIn = async (d) => { await d.p.click('#sync-btn'); await d.p.click('.dlg button[value="ok"]'); await d.in(); await d.sync(); };
-  const a = await open(browser, g, { viewport: { width: 1200, height: 800 } }, g.client); await a.add('n1', 'one\ntwo\nthree'); await signIn(a);
+  const a = await open(browser, g, { viewport: { width: 1200, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] }, g.client); await a.add('n1', 'one\ntwo\nthree'); await signIn(a);
   const b = await open(browser, g, devices['iPad (gen 7) landscape'], g.client); await signIn(b); ok((await b.text('n1')) === 'one\ntwo\nthree', 'the computer’s note is on the tablet');
+  await a.p.bringToFront(); await a.p.click('#sync-btn'); await a.p.click('#g-copy'); await a.p.waitForFunction(() => document.querySelector('#g-copy').textContent === 'copied'); ok((await a.p.evaluate(() => navigator.clipboard.readText())) === `${g.client.id} ${g.client.secret}`, 'on the computer: the ID and secret, copied together for the phone'); await a.p.click('.dlg button[value="close"]');
   const KEY = 'documents/doc-n1.json', body = () => JSON.parse(g.drive.get(KEY).text), there = () => body().note.blocks[0].text;
   // both save at the same moment: the computer's goes in just before the tablet's
   await b.edit('n1', 'one\ntwo\nthree\nfrom the tablet');
