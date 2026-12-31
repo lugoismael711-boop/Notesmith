@@ -19,7 +19,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.48.0';
+export const VERSION = '1.49.0';
 
 // ---------- state ----------
 
@@ -1571,17 +1571,17 @@ async function syncDialog() {
   else if (r.value === 'out' && await confirmBox('Sign out? Your notes stay on this device; they just stop syncing.', 'Sign out', false)) { await S.signOut(); toast('Signed out'); }
 }
 const GOOGLE_CLIENTS = 'https://console.cloud.google.com/auth/clients';
-/** Sign in: with Google, or with Microsoft. */
-async function signInDialog(w = S.which()) {
+/** Sign in: with Google, or with Microsoft. `problem`: why it didn't work just now. */
+async function signInDialog(w = S.which(), problem = '') {
   const google = w === 'google', client = S.googleClient(), W = S.words(w);
-  const needId = google ? !S.BUILT_IN_GOOGLE_ID && !client.id : !S.BUILT_IN_CLIENT_ID, needSecret = google && !client.secret;
+  const needId = google ? !S.BUILT_IN_GOOGLE_ID && !client.ok : !S.BUILT_IN_CLIENT_ID, needSecret = google && !client.ok;      // until they've worked, they can be corrected
   const field = (id, label, hint, value = '') => `<label class="lbl" for="${id}">${label}</label><input id="${id}" name="${id}" class="info-input" placeholder="${hint}" value="${esc(value)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">`;
   const r = await dialog({
     title: S.needsSignInAgain() && w === S.which() ? 'Sign in again' : 'Your notebook on every device',
-    body: `<p>Sign in with your ${google ? 'Google account (Gmail)' : 'Microsoft account (Outlook.com, Hotmail, Live)'} to have your <b>meetings, notes, journal, photos and files</b> on your phone, tablet and computer.</p>
+    body: `${problem ? `<p class="dlg-problem" role="alert"><b>That didn’t work.</b> ${esc(problem)}</p>` : ''}<p>Sign in with your ${google ? 'Google account (Gmail)' : 'Microsoft account (Outlook.com, Hotmail, Live)'} to have your <b>meetings, notes, journal, photos and files</b> on your phone, tablet and computer.</p>
       <p class="dlg-hint">They're kept in your own ${esc(W.at)}. Notesmith can't see your email or anything else in your ${esc(W.place)}. What's on this ${F.IN_PROGRAM ? 'computer' : 'device'} now is added, not replaced.</p>
-      ${needId ? field(google ? 'g-id' : 'ms-id', google ? 'Client ID' : 'Notesmith’s ID from Microsoft', google ? '….apps.googleusercontent.com' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', google ? '' : S.clientId()) : ''}
-      ${needSecret ? field('g-secret', 'Client secret', 'GOCSPX-…') : ''}
+      ${needId ? field(google ? 'g-id' : 'ms-id', google ? 'Client ID' : 'Notesmith’s ID from Microsoft', google ? '….apps.googleusercontent.com' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', google ? client.id : S.clientId()) : ''}
+      ${needSecret ? field('g-secret', 'Client secret', 'GOCSPX-…', client.secret) : ''}
       ${needId || needSecret ? `<p class="dlg-hint">${google ? `Once on each device, and kept on it. From <a href="${GOOGLE_CLIENTS}" target="_blank" rel="noopener">Google’s Clients page</a> › Notesmith (“TVs and Limited Input devices”). Or on a computer that’s signed in: ☁ ✓ › <b>copy both</b>, and paste here.` : 'Microsoft gives each app an ID when it’s registered with them (once). It isn’t a password.'}</p>` : ''}
       <p class="dlg-hint"><button type="button" class="linkish" id="other-cloud">Use ${google ? 'a Microsoft account (Outlook)' : 'a Google account (Gmail)'} instead</button></p>`,
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: `Sign in with ${W.company}`, value: 'ok', primary: true }],
@@ -1602,9 +1602,9 @@ async function signInDialog(w = S.which()) {
   const val = (n) => { const i = r.form.elements.namedItem(n); return i ? i.value.trim() : ''; };
   if (google && (needId || needSecret)) {
     const id = needId ? val('g-id') : client.id, secret = needSecret ? val('g-secret') : client.secret;
-    if (!/^\S+\.apps\.googleusercontent\.com$/.test(id)) return toast('That isn’t a client ID from Google (it ends in .apps.googleusercontent.com)');
-    if (!/^\S{10,}$/.test(secret)) return toast('Enter the client secret from Google too');
     S.setGoogleClient(id, secret);
+    if (!/^\S+\.apps\.googleusercontent\.com$/.test(id)) return signInDialog(w, 'That isn’t a client ID from Google: it ends in .apps.googleusercontent.com.');
+    if (!/^\S{10,}$/.test(secret)) return signInDialog(w, 'Enter the client secret from Google too.');
   } else if (needId) {
     if (!/^[0-9a-f-]{36}$/i.test(val('ms-id'))) return toast('That isn’t an app ID (it looks like 1a2b3c4d-…, 36 characters)');
     localStorage.setItem('msClientId', val('ms-id'));
@@ -1618,7 +1618,7 @@ async function signInDialog(w = S.which()) {
   } catch (e) { signInFailed(e); }
 }
 function signInFailed(e) {
-  if (e.code === 'client' && S.which() === 'google') S.setGoogleClient(S.googleClient().id === S.BUILT_IN_GOOGLE_ID ? '' : S.googleClient().id, /know that ID/.test(e.message) ? '' : S.googleClient().secret);      // a wrong one is asked for again
+  if (S.which() === 'google') { const m = String(e.message || e); return signInDialog('google', m[0].toUpperCase() + m.slice(1)); }      // it stays on the screen, with what was entered
   toast('Couldn’t sign in: ' + (e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), null, null, 9000);
 }
 /** Google's code, and waiting until it's entered on Google's page (here, or on any other device). */
