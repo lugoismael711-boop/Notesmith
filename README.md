@@ -43,6 +43,15 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **An internal meeting's** PDF, web page and copied text say *Internal, not for distribution*, once you've set it as internal.
   - **Kinds to start from:** OAC, subcontractor coordination, design team, pre-installation, team check-in, and buyout and scope, each with its usual topics. Change them as you like.
   - **Renaming a kind** renames it on every meeting of it. The documents keep their titles.
+- **RFIs, submittals and changes.** Each project's page keeps your own list of them. It isn't connected to other software.
+  - **RFIs and submittals:** who has each one now, and for how many days. What's late is first, then what's **your turn**. Change *Who has it now* and the days start again; where it's been is kept under History.
+  - **When the answer is in,** pick *Answered*, *Approved*, *Approved as noted*, *Rejected* or *Withdrawn*, and it's closed. *Revise and resubmit* keeps it open and asks who has it.
+  - **Changes:** what was asked for, its price, and whether it's approved. Under them: what's **not approved yet**, how many still need a price, and what's approved.
+  - **Start one** with **＋ Add** on the project's page, or ＋ New › *RFI, submittal or change…*. In a meeting, use an action item's Notes › **Log it as**, or put the cursor on any line and use ⋯ › *Log an RFI, submittal or change…*. It remembers where it came up, and a tap goes back there.
+  - **＋ A change from this,** in an RFI or submittal, starts a change that says which one it came from.
+  - **Each has its own page** for notes, photos and files. They're found by searching, and sync like your documents.
+  - **On Today:** the ones with you are in *My action items*, and the ones with others are in *Waiting on others* and in the follow-up email.
+  - **⧉ Copy the log** copies the whole list as a table, to paste in Excel, Word or an email.
 - **On your own calendar.** **📅** is by the next meeting (on the Meetings page, the project's page and in the meeting's own details). A due date has it too: tap the date on Today, or **▾** by an item's target.
   - The first time, pick the calendar you use: Outlook, Google Calendar, or the iPhone or iPad's own. Each device remembers its own. You look the event over and save it there.
   - On an iPhone or iPad, its own calendar is reached through Safari: tap **Add to my calendar** there.
@@ -348,6 +357,7 @@ node tests/mine.test.js                 # the notebook's owner, and their action
 node tests/waiting.test.js              # what others owe, and the follow-up email
 node tests/project.test.js              # a page for each project, lines filed under one, projects added by hand
 node tests/meetings.test.js             # every meeting on one page
+node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
 node tests/cards.test.js                # a meeting's action items as cards
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting

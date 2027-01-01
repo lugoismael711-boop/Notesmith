@@ -17,6 +17,7 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import * as FU from './follow.js';
 import * as K from './kinds.js';
+import * as RL from './records.js';
 import * as CAL from './calendar.js';
 import * as PR from './project.js';
 import * as MT from './meetings.js';
@@ -25,7 +26,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.61.0';
+export const VERSION = '1.62.0';
 
 // ---------- state ----------
 
@@ -194,6 +195,7 @@ export const TYPES = [
   { id: 'clue', label: 'Clue tracker', game: true },
   { id: 'page', label: 'Page' },                              // written as lines, like a journal day; [[Its title]] links to it
   { id: 'journal', label: 'Daily journal', hidden: true },     // a day's page: opened from 📅 Today, not ＋ New
+  { id: 'rfi', label: 'RFI', hidden: true }, { id: 'submittal', label: 'Submittal', hidden: true }, { id: 'change', label: 'Change', hidden: true },      // in a project's logs (js/records.js)
 ];
 const CUSTOM = 'custom:';                 // a type you added: 'custom:Punch list'
 function savedTypes() {
@@ -602,6 +604,7 @@ function nextMeetingOf(project, exceptId, series = '') {
   return nx && Date.parse(nx) > Date.now() ? nx : sk ? usualNext(sk, seriesMeetings(sk).filter((x) => x.id !== exceptId)) : '';
 }
 function meetingHTML(n) {
+  if (RL.isRecord(n)) return `<table class="m">${[...RL.facts(n, recordWords()), ...RL.history(RL.recOf(n), isMe, fmtDue).map((x, i) => [i ? '' : 'History', x])].map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>`;
   if (!isMeeting(n)) return '';
   const m = meetingOf(n), rows = [];
   const sl = seriesLabel(n);
@@ -726,6 +729,7 @@ function autoTitle(n) {
 function noteTitle(n) {
   if (J.isJournal(n)) return J.dayLabel(n.day);
   if (J.isPage(n)) return (n.title || '').trim() || 'Untitled page';
+  if (RL.isRecord(n)) return [RL.label(n), (n.title || '').trim() || autoTitle(n)].filter(Boolean).join(' · ');
   if (n.title && n.title.trim()) return n.title.trim();
   const t = autoTitle(n);
   if (t) return t;
@@ -756,7 +760,8 @@ function snippet(n) {
 
 function searchText(n) {
   const m = meetingOf(n);
-  return [n.title, typeOf(n).label, n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
+  const r = RL.isRecord(n) ? RL.recOf(n) : null;
+  return [n.title, typeOf(n).label, ...(r ? [RL.label(n), r.ref, r.result, ...r.moves.map((x) => x.who), r.from ? r.from.label : ''] : []), n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
     ...(n.clue ? clueTexts(n.clue) : []),
     ...(J.isOutline(n) ? J.journalLines(n) : []),
@@ -766,7 +771,7 @@ function searchText(n) {
 
 // ---------- saving and undo ----------
 
-function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, meeting: cur.meeting, clue: cur.clue, style: cur.style, blocks: cur.blocks, items: cur.items }); }
+function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, meeting: cur.meeting, clue: cur.clue, style: cur.style, blocks: cur.blocks, items: cur.items, rec: cur.rec }); }
 
 /** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
 function pushUndo(coalesce = false) {
@@ -786,6 +791,7 @@ function restore(snap) {
   cur.project = s.project || '';
   cur.meeting = s.meeting;
   cur.clue = s.clue;
+  if (s.rec) cur.rec = s.rec; else delete cur.rec;
   if (s.created) cur.created = s.created;
   cur.style = s.style;
   cur.blocks = s.blocks;
@@ -955,8 +961,8 @@ function renderList() {
   const folders = allFolders(), flat = flatList();
   if (here && !folders.includes(here)) here = '';
   const inFolders = !words.length && !flat;            // looking in a folder (not searching, not every folder at once)
-  const away = new Set(!words.length && projApart() ? all.filter(projectOf) : []);       // on their project's page
-  const shown = all.filter((n) => (words.length ? words.every((w) => searchText(n).includes(w)) : !J.isJournal(n) && !away.has(n) && (flat || (n.folder || '') === here)));
+  const away = new Set(!words.length && projApart() ? all.filter((n) => !RL.isRecord(n) && projectOf(n)) : []);       // on their project's page
+  const shown = all.filter((n) => (words.length ? words.every((w) => searchText(n).includes(w)) : !J.isJournal(n) && !RL.isRecord(n) && !away.has(n) && (flat || (n.folder || '') === here)));
   const ul = $('#note-list'), details = listDetails();
   ul.classList.toggle('details', details);
   renderFolderBar(inFolders && (here || folders.length));
@@ -985,7 +991,7 @@ function renderList() {
       ${p ? `<img class="ni-thumb" alt="" data-media="${esc(p.media)}">` : ''}
     </button></li>`;
   }).join(''));
-  const docs = all.filter((n) => !J.isJournal(n)).length;      // the journal's days are kept apart (📅 Today), but found by search
+  const docs = all.filter((n) => !J.isJournal(n) && !RL.isRecord(n)).length;      // the journal's days are kept apart (📅 Today), but found by search
   $('#list-empty').hidden = docs > 0 || !!words.length || !!here || subs.length > 0;
   const count = $('#note-count'), k = inFolders && folders.length ? shown.length : docs - away.size;
   count.textContent = words.length ? `${shown.length} found` : k ? `${k} document${k === 1 ? '' : 's'}` : '';
@@ -1260,6 +1266,7 @@ $('#new-note').addEventListener('click', async (e) => {
     '-',
     { label: '＋ New type…', value: 'add' },
     { label: '＋ New project…', value: 'project' },
+    { label: '＋ RFI, submittal or change…', value: 'record' },
     '-',
     { note: 'Games' },
     ...allTypes().filter((t) => t.game).map((t) => ({ label: '🔎 ' + t.label, value: 't:' + t.id })),
@@ -1267,6 +1274,7 @@ $('#new-note').addEventListener('click', async (e) => {
   if (!v) return;
   if (v === 'add') { const id = await askTypeName(); if (id) newDocument(id); }
   else if (v === 'project') addProject();
+  else if (v === 'record') recordDialog(null, { project: curProject || (cur ? projectOf(cur) : '') });
   else newDocument(v.slice(2));
 });
 
@@ -1291,7 +1299,7 @@ function renderInfo() {
   if (!cur) return;
   const t = typeOf(cur), pill = $('#note-type');
   pill.className = 'type-pill ' + t.cls;
-  pill.textContent = t.label;
+  pill.textContent = RL.isRecord(cur) ? RL.label(cur) : t.label;
   const pr = $('#note-project');
   pr.textContent = cur.project || '';
   pr.hidden = !cur.project;
@@ -1311,6 +1319,7 @@ function renderInfo() {
     : copy ? `<button type="button" data-open="${esc(copy.id)}">📄 The agenda, as it was</button>` : '';
   $('#note-pane').dataset.type = t.id;             // an agenda numbers its items
   renderMeeting();
+  renderRecord();
   renderClue();
   renderDay();
   freezePage();
@@ -2157,7 +2166,7 @@ function drawActions() {
       <button type="button" class="ai-del" aria-label="${a.carried ? 'Take' : 'Delete'} action item ${esc(num)}${a.carried ? ' off this meeting' : ''}">×</button>
       <div class="ai-sub ${down ? 'open' : ''}">
         <button type="button" class="ai-notes-btn" aria-expanded="${down}" aria-label="Notes on ${esc(num)}">
-          <span class="ai-nb-arrow">${down ? '▾' : '▸'}</span>Notes${count ? ` (${count})` : ''}${clips ? `<span class="ai-clips" title="${clips} attached">📎${clips > 1 ? clips : ''}</span>` : ''}${!down && peek ? `<span class="ai-peek">${esc(peek)}</span>` : ''}</button>
+          <span class="ai-nb-arrow">${down ? '▾' : '▸'}</span>Notes${count ? ` (${count})` : ''}${clips ? `<span class="ai-clips" title="${clips} attached">📎${clips > 1 ? clips : ''}</span>` : ''}${!down && peek ? `<span class="ai-peek">${esc(peek)}</span>` : ''}</button>${recordChips(a.id)}
         ${down ? `<div class="ai-notes">
           ${h.length ? `<div class="ai-fl">History</div><ol class="ai-hist">${h.map((e) => `<li><b>#${e.no}${e.date ? ' · ' + esc(fmtDue(dayOf(e.date))) : ''}</b>${[e.raised ? 'Raised' : e.status !== 'open' ? STATUSES[e.status] : '', e.note && inlineHTML(e.note, e.noteFmt)].filter(Boolean).join(': ')}${e.next ? `<span class="ai-hnext">Next action: ${esc(e.next)}${nextWhoWhen(e.nextBy, e.nextDue)}</span>` : ''}${e.files.length ? `<span class="ai-hnext">📎 ${e.files.map(esc).join(', ')}</span>` : ''}</li>`).join('')}</ol>` : ''}
           <div class="ai-form">
@@ -2165,6 +2174,8 @@ function drawActions() {
             <div><select class="ai-status" id="ais-${esc(a.id)}" aria-label="Status of ${esc(num)}">${Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
             <label class="ai-fl" for="ain-${esc(a.id)}">Notes</label>
             <textarea class="ai-note" id="ain-${esc(a.id)}" rows="2" placeholder="${h.length ? 'Discussion and status at this meeting' : 'Discussion, status, details'}" inputmode="${im}" aria-label="Notes on ${esc(num)} at this meeting">${esc(a.note)}</textarea>
+            ${cur.agendaOf ? '' : `<span class="ai-fl">Log it as</span>
+            <div class="ai-logas">${Object.entries(RL.KINDS).map(([k, v]) => `<button type="button" data-log="${k}">＋ ${v.name}</button>`).join('')}</div>`}
             <span class="ai-fl">Attachments</span>
             <div class="ai-files">${a.files.map((f) => `<span class="ai-file" data-f="${esc(f.id)}"><span class="fl-badge" aria-hidden="true">${esc(F.badge(f.name))}</span><button type="button" class="ai-fopen" title="${F.IN_PROGRAM ? `Open in ${esc(F.appFor(f.name))}` : 'Open it'}">${esc(f.name)}</button><button type="button" class="ai-fdel" aria-label="Take ${esc(f.name)} off">×</button></span>`).join('')}<button type="button" class="ai-attach">📎 Attach…</button><span class="ai-fhint">${a.files.length ? '' : 'or drop files here: what was provided (they go in the PDF)'}</span></div>
             ${a.status !== 'closed' || spun ? `<label class="ai-fl" for="aix-${esc(a.id)}">Next action</label>
@@ -2538,6 +2549,11 @@ onItems('click', async (e) => {
     renderActions();
     renderList();
     toast(a.carried ? 'Taken off this meeting (it stays in the earlier minutes)' : 'Action item deleted', 'Undo', undo);
+  } else if (e.target.closest('[data-rec]')) {
+    const n = all.find((x) => x.id === e.target.closest('[data-rec]').dataset.rec);
+    if (n) recordDialog(n);
+  } else if (e.target.closest('[data-log]')) {
+    recordDialog(null, { type: e.target.closest('[data-log]').dataset.log, project: projectOf(cur), title: tidy(a.text), who: partiesOf(noBrackets(a.owner))[0] || '', due: isISODay(a.due) && a.due >= todayISO() ? a.due : '', from: { note: cur.id, ai: a.id, label: cameOf(cur) } });
   } else if (e.target.closest('.ai-attach')) {
     attachToAction(a, await F.pickFiles());
   } else if (e.target.closest('.ai-fopen') || e.target.closest('.ai-fdel')) {
@@ -4063,6 +4079,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
 
 async function editInfo(focus) {
   if (!cur || J.isOutline(cur)) return;
+  if (RL.isRecord(cur)) return recordDialog(cur);
   const v = await infoForm({ title: cur.title || autoTitle(cur), type: typeOf(cur).id, project: cur.project || '', created: cur.created, updated: cur.updated,
     meeting: meetingOf(cur), id: cur.id, focus: focus === 'meeting' ? 'meeting' : '' });
   if (!v) return;
@@ -6197,6 +6214,7 @@ function rowEvent(row) {
   return { uid: meetUid(row.key, row.nx.no, last && { id: last.id + '-next' }), title: withProject(row.nx.no ? nextTitle(last, row.nx.no) : row.name, row.project), at: row.nx.at, mins: su.mins, where: su.where || meetingOf(last).location, notes: openWords(last) };
 }
 function itemEvent(n, a, next = false) {
+  if (RL.isRecord(n)) return { uid: itemUid(a), title: `Due: ${RL.label(n)} ${tidy(a.text)}`.slice(0, 160), day: a.due, where: '', notes: n.project };
   const num = numTag(n) + itemNum(a, seriesKey(n) ? meetingNo(n) : 0), who = tidy(next ? nextOwnerOf(a) : a.owner);
   return { uid: itemUid(a, next), title: `Due: ${tidy(next ? a.nextAct : a.text).slice(0, 140)}`, day: next ? a.nextDue : a.due, where: '', notes: [`${num} · ${meetingName(n)}`, who && `Responsible: ${who}`].filter(Boolean).join('\n') };
 }
@@ -6274,7 +6292,7 @@ function pendingNext(n, a) {
 function itemsFor(keys, standing = null) {
   if (!keys.size) return [];
   const out = [];
-  for (const { a, n, num } of standing || standingItems()) {
+  for (const { a, n, num } of standing || [...standingItems(), ...recordItems()]) {
     if (a.status === 'closed' && !mineTicked.has(mineKey(n, a))) continue;
     const next = pendingNext(n, a);
     if (isNamed(a.owner, keys)) out.push({ a, n, num, due: a.due, next });
@@ -6293,6 +6311,7 @@ function partyNames() {
 }
 /** A meeting, by name, with its project if that isn't in it. */
 function meetingName(n) {
+  if (RL.isRecord(n)) return n.project;
   const s = meetingOf(n).series ? seriesLabel(n) : noteTitle(n);
   return n.project && !s.toLowerCase().includes(n.project.toLowerCase()) ? `${n.project} · ${s}` : s;
 }
@@ -6315,7 +6334,7 @@ function drawMyItems() {
   box.innerHTML = `<details class="jn-carry" ${pref('mineOpen', 'on') === 'on' ? 'open' : ''}><summary>My action items <span class="jn-count">${k}</span>${lk ? ` <span class="my-late">${lk} overdue</span>` : ''}</summary><ul role="list">${list.map((x) => {
     const { a, n, num } = x, own = tidy(a.nextOwner) && nameKey(nextOwnerOf(a)) !== nameKey(a.owner) ? nextOwnerOf(a) : '';
     return `<li class="my-i${done(x) ? ' jn-ticked' : ''}${late(x) ? ' my-over' : ''}" data-note="${esc(n.id)}" data-ai="${esc(a.id)}">
-      ${x.only ? '<span class="my-arrow" aria-hidden="true">→</span>' : `<button type="button" class="my-box" aria-pressed="${done(x)}" aria-label="Closed: ${esc(num)}"></button>`}
+      ${x.only || RL.isRecord(n) ? '<span class="my-arrow" aria-hidden="true">→</span>' : `<button type="button" class="my-box" aria-pressed="${done(x)}" aria-label="Closed: ${esc(num)}"></button>`}
       <div class="my-w"><button type="button" class="my-t" title="Open it in its meeting">${esc(x.only ? x.next : a.text.trim())}</button>
         <div class="my-m">${x.only ? `Next action on ${esc(num)} ${esc(tidy(a.text))}` : esc(num)} · ${esc(meetingName(n))}${a.status === 'hold' ? ' · <b>On hold</b>' : ''}</div>
         ${x.next && !x.only ? `<div class="my-m my-n">Next: ${esc(x.next)}${nextWhoWhen(own, a.nextDue)}</div>` : ''}</div>
@@ -6340,6 +6359,7 @@ function tickMine(id, aid) {
 function openAction(id, aid) {
   const n = all.find((x) => x.id === id);
   if (!n) return;
+  if (RL.isRecord(n)) return recordDialog(n);
   if (!aiSideOn()) setAiOpen(n, true);
   aiFilters.delete(n.id);
   if (cardsOn()) { cardOpen = aid; cardJump = n.id; }
@@ -6387,9 +6407,9 @@ journalBox.addEventListener('click', (e) => {
   else if (e.target.closest('.my-other')) ownerDialog();
   else if (e.target.closest('.my-later')) { setPref('ownerAsk', 'off'); drawMine(); }
   else if (li && e.target.closest('.my-cal')) {
-    const n = all.find((x) => x.id === li.dataset.note), a = n && keptActions(n).find((x) => x.id === li.dataset.ai), next = !!$('.my-arrow', li);
+    const n = all.find((x) => x.id === li.dataset.note), rec = n && RL.isRecord(n), a = rec ? recordItems().filter((x) => x.n === n).map((x) => x.a)[0] : n && keptActions(n).find((x) => x.id === li.dataset.ai), next = !rec && !!$('.my-arrow', li);
     if (!a) return drawMine();
-    menu(e.target.closest('.my-cal'), [{ note: `Due ${fmtDue(next ? a.nextDue : a.due)}` }, { label: calState(itemUid(a, next), next ? a.nextDue : a.due) === 'on' ? '📅 Put it on my calendar again' : '📅 Put it on my calendar', value: 'cal' }, { label: 'Open it in its meeting', value: 'open' }]).then((v) => { if (v === 'cal') toCalendar(itemEvent(n, a, next)); else if (v) openAction(n.id, a.id); });
+    menu(e.target.closest('.my-cal'), [{ note: `Due ${fmtDue(next ? a.nextDue : a.due)}` }, { label: calState(itemUid(a, next), next ? a.nextDue : a.due) === 'on' ? '📅 Put it on my calendar again' : '📅 Put it on my calendar', value: 'cal' }, { label: rec ? 'Open it' : 'Open it in its meeting', value: 'open' }]).then((v) => { if (v === 'cal') toCalendar(itemEvent(n, a, next)); else if (v) openAction(n.id, a.id); });
   }
   else if (li && e.target.closest('.my-box')) tickMine(li.dataset.note, li.dataset.ai);
   else if (li && e.target.closest('.my-t, .my-arrow')) openAction(li.dataset.note, li.dataset.ai);
@@ -6426,8 +6446,8 @@ function waitingOn(anyone = false) {
   const who = contacts(), root = new Map(), known = new Set([...me, ...Object.keys(who)]), people = new Map(), attend = new Map();
   for (const [k, c] of Object.entries(who)) for (const x of alsoKeys(c)) { root.set(x, k); known.add(x); }
   const meet = (a) => { const k = nameKey(a && a.name); if (k) { known.add(k); if (!attend.get(k)) attend.set(k, tidy(a.company || '')); } };
-  const list = standingItems().filter((x) => x.a.status !== 'closed');
-  for (const x of list) { for (const a of x.n.meeting.attendees) meet(a); for (const p of partiesOf(noBrackets(x.a.owner))) if (!/[/+]|\sand\s/i.test(p)) known.add(nameKey(p)); }
+  const list = [...standingItems().filter((x) => x.a.status !== 'closed'), ...recordItems()];
+  for (const x of list) { if (!RL.isRecord(x.n)) for (const a of x.n.meeting.attendees) meet(a); for (const p of partiesOf(noBrackets(x.a.owner))) if (!/[/+]|\sand\s/i.test(p)) known.add(nameKey(p)); }
   for (const e of Object.values(loadRosters() || {})) if (e && Array.isArray(e.people)) e.people.forEach(meet);
   for (const { a, n } of list) for (const p of [...namesIn(a.owner, known), ...(pendingNext(n, a) ? namesIn(nextOwnerOf(a), known) : [])]) {
     const k = nameKey(p), r = root.get(k) || k;
@@ -6626,6 +6646,176 @@ function leaveProject() {
   projBox.hidden = true; projBox.innerHTML = '';
   delete $('#note-pane').dataset.type;
 }
+// ---------- a project's logs: RFIs, submittals and changes (js/records.js) ----------
+// Each is a document of its project, with its own page (notes, photos, files): it syncs, is found and is restored like any other.
+
+/** Is it you? (“You”, or your name, however it's written.) */
+const isMe = (who) => { const k = nameKey(who); return k === 'you' || (!!k && isNamed(who, ownerKeys())); };
+const recordWords = () => ({ today: todayISO(), isMe, me: ownerName(), fmt: fmtDue });
+const recordsOf = (project) => projectDocs(project).filter(RL.isRecord);
+/** The RFIs and submittals still waiting, as action items of who has them now. */
+function recordItems() {
+  const out = [];
+  for (const n of all) if (RL.isRecord(n) && !RL.isChange(n) && RL.isOpen(n)) {
+    const r = RL.recOf(n), who = RL.holder(r).who, owner = nameKey(who) === 'you' ? ownerName() : who;
+    if (owner) out.push({ n, num: RL.label(n), a: { id: n.id, text: tidy(n.title) || RL.KINDS[n.type].name, owner, status: 'open', done: false, due: r.due, note: '', nextAct: '', nextDue: '', nextOwner: '', files: [] } });
+  }
+  return out;
+}
+/** Where something was raised: “OAC #14”, or the document's title. */
+function cameOf(n) {
+  if (RL.isRecord(n)) return RL.label(n);
+  if (!isMeeting(n)) return noteTitle(n);
+  const key = seriesKey(n), no = meetingNo(n);
+  return key && no ? `${setupOf(key, meetingOf(n).series).code} #${no}` : noteTitle(n);
+}
+const recordChips = (aid) => all.filter((n) => RL.isRecord(n) && n.rec && n.rec.from && n.rec.from.ai === aid).map((n) => `<button type="button" class="ai-rec" data-rec="${esc(n.id)}" title="${esc(tidy(n.title))}">${esc(RL.label(n))}${RL.isOpen(n) ? '' : ' ✓'}</button>`).join('');
+/** On its page, under the title: how it stands. A tap changes it. */
+function renderRecord() {
+  const box = $('#note-record');
+  if (!cur || !RL.isRecord(cur)) { box.hidden = true; box.innerHTML = ''; return; }
+  const r = RL.recOf(cur), row = (k, v) => `<div class="mt-row"><span class="mt-k">${esc(k)}</span><span class="mt-v">${v}</span></div>`, past = RL.history(r, isMe, fmtDue);
+  box.innerHTML = RL.facts(cur, recordWords()).map(([k, v]) => row(k, r.from && (r.from.note || r.from.rec) && /^(Raised at|From)$/.test(k) ? `<button type="button" class="mt-all rl-from">${esc(v)} ›</button>` : `<span>${esc(v)}</span>`)).join('') +
+    (past.length > 1 ? row('History', `<span class="rl-h">${past.map(esc).join('<br>')}</span>`) : '') + '<button type="button" class="mt-all rl-edit">✎ Change</button>';
+  box.hidden = false;
+}
+$('#note-record').addEventListener('click', (e) => { if (!cur || !RL.isRecord(cur)) return; if (e.target.closest('.rl-from')) openSource(RL.recOf(cur)); else recordDialog(cur); });
+/** Where it came from, opened: the meeting (at the item), the RFI, the note. */
+function openSource(r) {
+  const n = r.from && all.find((x) => x.id === (r.from.rec || r.from.note));
+  if (!n) return toast('What it came from isn’t here any more');
+  if (r.from.ai && isMeeting(n) && keptActions(n).some((a) => a.id === r.from.ai)) openAction(n.id, r.from.ai); else location.hash = '#/n/' + n.id;
+}
+/** The line being written (or last written on) in the open document, without its bullet. */
+function lineHere() {
+  const b = lastFocus && blockById(lastFocus.id);
+  if (!b || b.type !== 'text' || !b.text) return '';
+  const at = Math.min(lastFocus.s, b.text.length), from = b.text.lastIndexOf('\n', at - 1) + 1, to = b.text.indexOf('\n', at);
+  return plainLine(b.text.slice(from, to < 0 ? undefined : to).replace(/^\s*(?:[•◦▪‣·*\-–—☐☑✓]|\d+(?:\.\d+)*[.)]|[a-z][.)])\s+/i, ''));
+}
+/** An RFI, submittal or change, from the line you're on. */
+function logLine() {
+  if (!cur || J.isOutline(cur) || RL.isRecord(cur)) return;
+  recordDialog(null, { project: projectOf(cur), title: lineHere().slice(0, 160), from: { note: cur.id, label: cameOf(cur) } });
+}
+async function copyLog(project, which) {
+  const t = RL.logTable(recordsOf(project), project, which, recordWords()), blob = (x, type) => new Blob([x], { type });
+  try {
+    if (window.ClipboardItem && navigator.clipboard.write) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob(t.text, 'text/plain'), 'text/html': blob(t.html, 'text/html') })]); else await navigator.clipboard.writeText(t.text);
+    toast('Copied. Paste it in Excel, Word or an email');
+  } catch { toast('Could not copy'); }
+}
+/** One of them: changed, or (no `n`) a new one: `o` is what's known already { type, project, title, who, due, from }. */
+async function recordDialog(n, o = {}) {
+  const today = todayISO(), r = RL.recOf(n || { rec: { from: o.from, due: o.due } }), was = RL.holder(r), fresh = !n, project = n ? n.project : projectNamed(o.project) || tidy(o.project);
+  let type = n ? n.type : RL.KINDS[o.type] ? o.type : 'rfi', res = r.done ? r.result || 'Closed' : '', state = r.state, numbered = false, dated = false;
+  const people = (p) => { const out = [], seen = new Set(), add = (name, company = '') => { const k = nameKey(name); if (k && !seen.has(k) && !isMe(name)) { seen.add(k); out.push([name, company]); } }; for (const x of recordsOf(p)) for (const m of RL.recOf(x).moves) add(m.who); for (const a of projectPeople(p)) add(a.name, a.company); for (const x of projectDocs(p).filter(isMeeting).sort(meetingOrder).reverse()) for (const a of meetingOf(x).attendees) add(a.name, a.company); return out.slice(0, 12); };
+  const where = (d) => tidy(d.querySelector('[name="project"]') ? d.querySelector('[name="project"]').value : project);
+  const day = (name, label, v, more = '') => `<label class="rl-f1"><span class="own-l">${label}</span><input type="date" name="${name}" class="info-input" value="${esc(v)}">${more}</label>`;
+  const dlg = await dialog({
+    title: n ? RL.label(n) : 'New', cls: 'owner-dlg rl-dlg',
+    body: `${fresh ? `<div class="rl-kinds" role="group" aria-label="What is it">${Object.entries(RL.KINDS).map(([k, v]) => `<button type="button" data-kind="${k}" aria-pressed="${k === type}">${v.name}</button>`).join('')}</div>` : ''}
+      ${fresh && !project ? `<label class="own-l" for="rl-project">Project</label><input id="rl-project" name="project" class="info-input" autocomplete="off" inputmode="text" placeholder="Which project?"><div class="rp-chips rl-projs">${allProjects().slice(0, 8).map((p) => `<button type="button" class="rp-chip" data-p="${esc(p)}">${esc(p)}</button>`).join('')}</div>` : ''}
+      <label class="own-l" for="rl-title">What it’s about</label><input id="rl-title" name="title" class="info-input" value="${esc(n ? n.title : o.title || '')}" autocomplete="off" inputmode="text" maxlength="200">
+      <div class="rl-two"><label class="rl-f1"><span class="own-l">Number</span><input name="no" class="info-input" value="${esc(r.no)}" autocomplete="off" inputmode="text" maxlength="20"></label>
+        <label class="rl-f1" data-for="asks"><span class="own-l rl-refl"></span><input name="ref" class="info-input" value="${esc(r.ref)}" autocomplete="off" inputmode="text" maxlength="60"></label>
+        <label class="rl-f1" data-for="change"><span class="own-l">Price</span><input name="price" class="info-input" value="${r.price === null ? '' : esc(RL.money(r.price))}" placeholder="No price yet" autocomplete="off" inputmode="text"></label></div>
+      <div data-for="asks"><label class="own-l" for="rl-who">Who has it now</label><input id="rl-who" name="who" class="info-input" value="${esc(n ? was.who : o.who || '')}" placeholder="e.g. the architect" autocomplete="off" inputmode="text"><div class="rp-chips rl-who"></div>
+        <div class="rl-two">${day('since', 'Since', n && was.at ? was.at : today)}${day('due', 'Answer due', r.due, '')}</div><div class="rp-chips rl-in">${[7, 10, 14].map((k) => `<button type="button" class="rp-chip" data-in="${k}">${k} days</button>`).join('')}</div>
+        <span class="own-l">When the answer is in</span><div class="rp-chips rl-res"></div></div>
+      <div data-for="change"><div class="rl-two">${day('asked', 'Asked', r.asked || today)}<span class="rl-f1"></span></div><span class="own-l">Is it decided?</span><div class="rp-chips rl-state"><button type="button" class="rp-chip" data-state="approved">✓ Approved</button><button type="button" class="rp-chip" data-state="declined">Not going ahead</button></div></div>
+      <div class="rl-on" hidden>${day('on', 'On', r.done || r.decided || today)}</div>
+      <label class="own-l" for="rl-from">Where it came up <i>optional</i></label><input id="rl-from" name="from" class="info-input" value="${esc(r.from ? r.from.label : '')}" placeholder="e.g. OAC #14" autocomplete="off" inputmode="text" maxlength="120">
+      ${n && r.moves.length > 1 ? `<span class="own-l">History</span><p class="rl-h">${RL.history(r, isMe, fmtDue).map(esc).join('<br>')}</p>` : ''}
+      <p class="own-n" role="status"></p>
+      <div class="rl-more"><button value="page">${n ? 'Its page: notes, photos, files ›' : 'Save, and open its page ›'}</button>${n && !RL.isChange(n) ? '<button value="change">＋ A change from this</button>' : ''}${n ? '<button value="delete" class="danger" formnovalidate>Delete</button>' : ''}</div>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: n ? 'Save' : 'Add', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const f = d.querySelector('form'), q = (x) => d.querySelector(x), el_ = (k) => f.elements.namedItem(k), say = (t, at) => { q('.own-n').textContent = t; q('.own-n').scrollIntoView({ block: 'nearest' }); if (at) at.focus(); };
+      const chips = () => { q('.rl-who').innerHTML = ['You', ...people(where(d)).map(([name]) => name)].map((x) => `<button type="button" class="rp-chip${nameKey(x) === nameKey(el_('who').value) || (x === 'You' && isMe(el_('who').value)) ? ' on' : ''}" data-who="${esc(x)}">${esc(x)}</button>`).join(''); };
+      const number = () => { if (fresh && !numbered) el_('no').value = type === 'change' ? '' : RL.nextNo(where(d) ? recordsOf(where(d)) : [], type); };
+      const show = () => {
+        const v = RL.KINDS[type], ch = type === 'change';
+        if (fresh) q('h2').textContent = `New ${type === 'rfi' ? 'RFI' : v.name.toLowerCase()}${project ? `, ${project}` : ''}`;
+        for (const x of d.querySelectorAll('[data-for]')) x.hidden = (x.dataset.for === 'change') !== ch;
+        for (const x of d.querySelectorAll('[data-kind]')) x.setAttribute('aria-pressed', String(x.dataset.kind === type));
+        el_('title').placeholder = v.eg; el_('no').placeholder = ch ? 'Optional' : '';
+        if (!ch) { q('.rl-refl').textContent = v.ref; el_('ref').placeholder = v.refEg; }
+        q('.rl-res').innerHTML = [...(v.done || []), ...(type === 'submittal' ? [RL.AGAIN] : [])].map((x) => `<button type="button" class="rp-chip${res === x ? ' on' : ''}" data-res="${esc(x)}" aria-pressed="${res === x}">${esc(x)}</button>`).join('');
+        for (const x of d.querySelectorAll('[data-state]')) { x.classList.toggle('on', x.dataset.state === state); x.setAttribute('aria-pressed', String(x.dataset.state === state)); }
+        q('.rl-on').hidden = ch ? !state : !res || res === RL.AGAIN;
+      };
+      d.addEventListener('click', (e) => {
+        const b = e.target.closest('button[type="button"]'); if (!b) return;
+        const x = b.dataset;
+        if (x.kind) { type = x.kind; res = ''; state = ''; show(); number(); }
+        else if (x.p) { el_('project').value = x.p; number(); chips(); }
+        else if (x.who) { el_('who').value = x.who === 'You' ? ownerName() || 'You' : x.who; if (!dated) el_('since').value = n && nameKey(el_('who').value) === nameKey(was.who) ? was.at || today : today; chips(); }
+        else if (x.in) { const from = RL.recOf({ rec: { asked: el_('since').value } }).asked || today; el_('due').value = plusDays(from, +x.in); }
+        else if (x.res) { const back = res === RL.AGAIN; res = res === x.res ? '' : x.res; if (res === RL.AGAIN) { el_('who').value = ''; if (!dated) el_('since').value = today; chips(); say('Who has it now?', el_('who')); } else if (back) { el_('who').value = was.who; chips(); } show(); }
+        else if (x.state) { state = state === x.state ? '' : x.state; show(); }
+      });
+      d.addEventListener('input', (e) => { const k = e.target.name; if (k === 'no') numbered = true; if (k === 'since') dated = true; if (k === 'project') number(); if (k === 'who') { if (!dated) el_('since').value = nameKey(el_('who').value) === nameKey(was.who) ? was.at || today : today; chips(); } });
+      d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); q('button[value="ok"]').click(); } });
+      f.addEventListener('submit', (e) => {
+        const v = e.submitter && e.submitter.value; if (!v || v === 'cancel' || v === 'delete') return;
+        const stop = (t, at) => { e.preventDefault(); e.stopImmediatePropagation(); say(t, at); }, no = tidy(el_('no').value), p = where(d);
+        if (!p) return stop('Which project is it for?', el_('project'));
+        if (!tidy(el_('title').value)) return stop('What is it about?', el_('title'));
+        const same = no && recordsOf(p).find((x) => x !== n && x.type === type && RL.recOf(x).no.toLowerCase() === no.toLowerCase());
+        if (same) return stop(`There’s ${type === 'rfi' ? 'an' : 'a'} ${RL.label(same)} already: ${tidy(same.title)}.`, el_('no'));
+        if (type === 'change' && Number.isNaN(RL.readPrice(el_('price').value))) return stop('The price isn’t a number. Leave it empty if there isn’t one yet.', el_('price'));
+        if (res === RL.AGAIN && !tidy(el_('who').value)) return stop('Who has it now?', el_('who'));
+      }, true);
+      show(); number(); chips();
+      if (fresh && !(o.title || '')) el_('title').focus(); else q('button.primary').focus();
+    },
+  });
+  const v = dlg.value;
+  if (v === 'delete') return deleteRecord(n);
+  if (!['ok', 'page', 'change'].includes(v) || (n && !all.includes(n))) return;
+  const g = (k) => { const x = dlg.form.elements.namedItem(k); return x ? tidy(x.value) : ''; }, day_ = (k, or = '') => (isISODay(g(k)) ? g(k) : or), p = n ? n.project : rememberProject(project || g('project'));
+  const label = g('from'), from = label ? { ...(r.from && r.from.label === label ? r.from : { note: '', ai: '', rec: '', ...(r.from && r.from.note ? r.from : {}) }), label } : null, base = { no: g('no'), from };
+  let rec;
+  if (type === 'change') { const price = RL.readPrice(g('price')); rec = { ...base, price, asked: day_('asked', today), state, decided: state ? day_('on', today) : '' }; }
+  else {
+    const who = g('who'), at = day_('since', today), moves = r.moves.map((m) => ({ ...m })), last = moves[moves.length - 1], again = res === RL.AGAIN, closed = !!res && !again;
+    if (!last ? who : nameKey(who) !== nameKey(last.who) || again) moves.push({ id: uid('m'), who, at: last && at < last.at ? last.at : at, ...(again ? { note: RL.AGAIN } : {}) });
+    else if (last) Object.assign(last, { at, who });
+    rec = { ...base, ref: g('ref'), due: day_('due'), moves, done: closed ? day_('on', today) : '', result: closed ? res : '' };
+  }
+  const was_ = n ? JSON.stringify([n.title, n.rec]) : '', title = g('title');
+  let it = n;
+  if (!n) {
+    it = { ...newNote(type), title, project: p, rec };
+    delete it.folder;
+    all.unshift(it);
+  } else if (was_ !== JSON.stringify([title, rec])) {
+    if (n === cur) pushUndo();
+    n.title = title; n.rec = rec; n.updated = now();
+  }
+  keepRecord(it);
+  if (v === 'page') { location.hash = '#/n/' + it.id; return; }
+  if (v === 'change') return recordDialog(null, { type: 'change', project: p, title: it.title, from: { rec: it.id, label: RL.label(it) } });
+  if (!n && rosterKey(curProject) !== rosterKey(p)) toast(`${RL.KINDS[type].name}${rec.no ? ' ' + rec.no : ''} is in ${p}’s log`, 'See the log', () => goProject(p));
+}
+/** Saved, and shown wherever it's shown. */
+function keepRecord(n) {
+  noteStore.put(JSON.parse(JSON.stringify(n))).catch((e) => toast('Could not save: ' + e.message));
+  if (n === cur) { $('#note-title').value = cur.title || ''; renderInfo(); } else if (cur && isMeeting(cur)) renderActions();
+  renderList();
+  if (cur && J.isJournal(cur)) drawMine();
+  syncSoon();
+}
+async function deleteRecord(n) {
+  if (!(await confirmBox(`Delete “${noteTitle(n)}”?`)) || !all.includes(n)) return;
+  const open = n === cur;
+  if (open) { clearTimeout(saveT); saveT = null; }
+  all = all.filter((x) => x !== n);
+  await noteStore.delete(n.id);
+  if (open) backToProject(n.project); else { renderList(); if (cur && isMeeting(cur)) renderActions(); if (cur && J.isJournal(cur)) drawMine(); }
+  toast(`${RL.label(n)} deleted`, 'Undo', async () => { all.push(n); keepRecord(n); });
+}
 /** A project's documents (an agenda kept as it was isn't one), and the page with its name. */
 const projectDocs = (name, k = rosterKey(name)) => all.filter((n) => !n.agendaOf && !J.isJournal(n) && (rosterKey(n.project) === k || (J.isPage(n) && rosterKey(n.title) === k)));
 const numDate = (iso) => fmtDue(dayOf(iso));
@@ -6693,7 +6883,7 @@ function projectData(name) {
   }
   projPhotos = newest(photos); projFiles = newest(files);
   const pics = (n) => n.blocks.filter((b) => b.type === 'photo').length, dated = (l) => newest(l).map((x) => ({ ...x, date: numDate(x.at) }));
-  const notes = [...docs.filter((n) => !isMeeting(n)).map((n) => ({ note: n.id, title: noteTitle(n), small: [J.isPage(n) ? 'Page' : typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: J.isPage(n) ? n.updated || n.created : n.created })),
+  const notes = [...docs.filter((n) => !isMeeting(n) && !RL.isRecord(n)).map((n) => ({ note: n.id, title: noteTitle(n), small: [J.isPage(n) ? 'Page' : typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: J.isPage(n) ? n.updated || n.created : n.created })),
     ...filed.lines.map((l) => ({ note: l.note.id, line: l.item.id, title: lineText(l.text), done: l.done, small: fromWhere(l.note), at: dayIn(l.note) }))];
   const came = (n) => { const p = meetingOf(n).attendees, m = p.filter((a) => a.at); return m.length ? `${m.filter((a) => a.at !== 'absent').length} attended` : p.length ? many(p.length, 'person').replace('persons', 'people') : ''; };
   const held = (n) => { const c = openActions(n); return { note: n.id, title: noteTitle(n), small: [typeOf(n).id === 'agenda' ? 'Agenda' : 'Minutes', came(n), typeOf(n).id === 'agenda' && c && `${c} open`, sentOn(n) && `sent ${fmtDue(sentOn(n))}`].filter(Boolean).join(' · '), at: meetingDate(n), copy: (agendaCopyOf(n) || {}).id || '' }; };
@@ -6704,10 +6894,11 @@ function projectData(name) {
       meets: [...list].reverse().filter((n) => !next || n.id !== next.id).map(held).map((m) => ({ ...m, date: numDate(m.at) })) };
   });
   const series = new Set(meets.map(seriesKey)).size, last = [...docs.map((n) => n.updated || n.created), ...filed.lines.map((l) => dayIn(l.note))].sort().pop();
-  const count = docs.length + filed.lines.length;
+  const count = docs.length + filed.lines.length, plain = docs.filter((n) => !RL.isRecord(n)).length;
   return {
+    logs: count ? RL.cards(docs.filter(RL.isRecord), { all: projAll, ...recordWords() }) : [],
     name, all: projAll, next: next && next.at ? { ...next, cal: calState(nextCard(next).uid, next.at) || 'off' } : next, hasMeetings: meets.length > 0, bare: !count && projectBare(name), left: leftOut(name).length, late: items.filter(isLate).length,
-    sub: count ? [last && `Last activity ${numDate(last)}`, series && many(series, 'meeting series').replace('seriess', 'series'), docs.length && many(docs.length, 'document')].filter(Boolean).join(' · ')
+    sub: count ? [last && `Last activity ${numDate(last)}`, series && many(series, 'meeting series').replace('seriess', 'series'), plain && many(plain, 'document')].filter(Boolean).join(' · ')
       : 'Nothing here yet. Start a note here, or pick this project in a document’s info (tap its type or date).',
     items: items.map((x) => { const names = partiesOf(noBrackets(x.a.owner)); return { note: x.n.id, ai: x.a.id, num: x.num, text: x.a.text.trim(), owner: tidy(x.a.owner) || 'Nobody yet', you: names.length > 0 && names.every((p) => me.has(nameKey(p))), hold: x.a.status === 'hold',
       where: several ? tidy(meetingOf(x.n).series) || noteTitle(x.n) : '', next: pendingNext(x.n, x.a), due: fmtDue(x.due), late: isLate(x) }; }),
@@ -6816,6 +7007,9 @@ projBox.addEventListener('click', async (e) => {
   else if (what === 'cal') { const x = projectNext(projectDocs(name).filter(isMeeting)); if (x && x.at) toCalendar(nextCard(x)); }
   else if (what === 'kind') { const k = b.dataset.key; if (!projKinds.delete(k)) projKinds.add(k); drawProject(); }
   else if (what === 'series') { const l = seriesMeetings(b.dataset.key); if (l.length) seriesLog(l[l.length - 1]); }
+  else if (what === 'record') { if (n) recordDialog(n); }
+  else if (what === 'record-new') { const t = arg || await menu(b, [{ label: 'RFI', value: 'rfi' }, { label: 'Submittal', value: 'submittal' }]); if (t) recordDialog(null, { type: t, project: name }); }
+  else if (what === 'record-copy') copyLog(name, arg);
   else if (what === 'rename') renameProject(name);
   else if (what === 'remove') removeProject(name);
   else if (what === 'open' && b.dataset.line) openLine(b.dataset.note, b.dataset.line);
@@ -6838,7 +7032,7 @@ function projectsInUse() {
   for (const p of abc(bare)) add(p, added[rosterKey(p)] || '');
   if (rest.size) for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) if (it.text.includes('[[')) for (const m of it.text.matchAll(/\[\[([^\]]+)\]\]/g)) if (rest.has(rosterKey(m[1]))) add(projectNamed(m[1]), at(n));
   if (!by.size) return [];
-  for (const n of all) { const e = !n.agendaOf && by.get(rosterKey(projectOf(n))); if (e) e.docs++; }
+  for (const n of all) { const e = !n.agendaOf && !RL.isRecord(n) && by.get(rosterKey(projectOf(n))); if (e) e.docs++; }
   for (const { a, n } of standingItems()) { const e = a.status !== 'closed' && by.get(rosterKey(n.project)); if (e) { e.open++; if (isOverdue(a)) e.late++; } }
   return [...by.values()].sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0));
 }
@@ -7339,6 +7533,7 @@ const hangStyle = (b) => (b.pre ? ` style="margin-left:${[...b.pre].reduce((w, c
 function noteText(n) {
   let actStart = 0, actLines = null;
   const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · ')];
+  if (RL.isRecord(n)) out.push(...RL.facts(n, recordWords()).map(([k, v]) => `${k}: ${v}`));
   if (isMeeting(n)) {
     const m = meetingOf(n), no = meetingNo(n), sl = seriesLabel(n);
     if (sl) out.push('Meeting: ' + sl);
@@ -7709,6 +7904,7 @@ async function copyNote(n) {
   if (J.isOutline(n) || !window.ClipboardItem || !navigator.clipboard.write) return navigator.clipboard.writeText(text);
   const font = clipFont(), p = (h, st = 'margin:0') => `<p style="${st}">${h}</p>`, m = isMeeting(n) ? meetingOf(n) : null, out = [p(`<b>${esc(noteTitle(n))}</b>`)];
   if (m) for (const x of [m.when ? fmtCreated(m.when) : '', m.location, m.purpose, m.attendees.map((a) => a.name + (a.company ? ` (${a.company})` : '')).join(', ')]) if (x) out.push(p(esc(x)));
+  if (RL.isRecord(n)) for (const [k, v] of RL.facts(n, recordWords())) out.push(p(`${esc(k)}: ${esc(v)}`));
   for (const b of n.blocks) {
     if (b.head) out.push(p(`<b>${esc(b.head)}</b>`, 'margin:10pt 0 2pt'));
     const t = b.type === 'text' ? b.text.replace(/\s+$/, '') : '';
@@ -7888,8 +8084,9 @@ $('#note-menu').addEventListener('click', async (e) => {
   const secs = sectionsOf(cur.blocks), tl = typeOf(cur).label, tpl = templateFor(cur.type), own = Array.isArray(savedTemplates()[cur.type]);
   const v = await menu(e.currentTarget, [
     { label: 'ⓘ Document info…', value: 'info' },
-    ...(cur.agendaOf ? [] : [{ label: cur.project ? '🗂 Move to another project…' : '🗂 Move to a project…', value: 'project' }]),
-    ...(projApart() && projectOf(cur) ? [] : [{ label: '📁 Move to folder…', value: 'move' }]),
+    ...(!J.isOutline(cur) && !cur.agendaOf && !RL.isRecord(cur) ? [{ label: '📋 Log an RFI, submittal or change…', value: 'record' }] : []),
+    ...(cur.agendaOf || RL.isRecord(cur) ? [] : [{ label: cur.project ? '🗂 Move to another project…' : '🗂 Move to a project…', value: 'project' }]),
+    ...(RL.isRecord(cur) || (projApart() && projectOf(cur)) ? [] : [{ label: '📁 Move to folder…', value: 'move' }]),
     ...(typeOf(cur).id === 'agenda' && !cur.agendaOf ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
     ...(cur.agendaOf && all.some((x) => x.id === cur.agendaOf) ? [{ label: '→ Open the minutes', value: 'open:' + cur.agendaOf }] : []),
     ...(agendaCopyOf(cur) ? [{ label: '📄 The agenda, as it was', value: 'open:' + agendaCopyOf(cur).id }] : []),
@@ -7915,6 +8112,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   if (v === 'info') editInfo();
   else if (v === 'move') moveToFolder($('#note-menu'), cur);
   else if (v === 'project') moveToProject($('#note-menu'), cur);
+  else if (v === 'record') logLine();
   else if (v === 'to-minutes') toMinutes();
   else if (v && v.startsWith('open:')) location.hash = '#/n/' + v.slice(5);
   else if (v === 'next-meeting') nextInSeries(cur);
