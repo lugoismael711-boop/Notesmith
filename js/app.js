@@ -20,6 +20,7 @@ import * as K from './kinds.js';
 import * as RL from './records.js';
 import * as RN from './run.js';
 import * as CO from './company.js';
+import * as F_ from './find.js';
 import * as CAL from './calendar.js';
 import * as PR from './project.js';
 import * as MT from './meetings.js';
@@ -28,7 +29,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.63.0';
+export const VERSION = '1.64.0';
 
 // ---------- state ----------
 
@@ -975,7 +976,7 @@ function renderList() {
   const subs = inFolders ? folders.filter((f) => parentOf(f) === here) : [];
   const drag = IS_DESKTOP ? ' draggable="true"' : '';
   let lastGroup = null;
-  ul.innerHTML = projectList(words, inFolders) + companyList(words) + subs.map((f) => `<li class="folder-row"><div class="folder-item" data-folder="${esc(f)}">
+  ul.innerHTML = findRow(words) + projectList(words, inFolders) + companyList(words) + subs.map((f) => `<li class="folder-row"><div class="folder-item" data-folder="${esc(f)}">
       <button type="button" class="fo-open" aria-label="Folder ${esc(leafOf(f))}"><span class="fo-icon" aria-hidden="true">📁</span><b>${esc(leafOf(f))}</b><span class="fo-count">${counts.get(f) || ''}</span></button>
       <button type="button" class="fo-more" aria-label="Folder ${esc(leafOf(f))}: more" aria-haspopup="menu">⋯</button></div></li>`).join('') +
     (details ? detailRows(shown, { mode, words, inFolders, drag }) : shown.map((n) => {
@@ -1005,7 +1006,7 @@ function renderList() {
   const fb = $('#folder-bar');                    // with folders, the count goes on their row (the tools row is full)
   if (!fb.hidden) fb.insertAdjacentHTML('beforeend', `<span class="fb-count">${esc(count.textContent)}</span>`);
   count.hidden = !fb.hidden;
-  if (words.length && !shown.length) ul.innerHTML = projectList(words, inFolders) + companyList(words) + `<li class="no-match">No notes match “${esc(q)}”.</li>`;
+  if (words.length && !shown.length) ul.innerHTML = findRow(words) + projectList(words, inFolders) + companyList(words) + `<li class="no-match">No notes match “${esc(q)}”.</li>`;
   else if (away.size && !shown.length && !subs.length) {
     const its = [...new Set([...away].filter((n) => !here || (n.folder && within(n.folder, here))).map(projectOf))];
     ul.insertAdjacentHTML('beforeend', `<li class="no-match">${!here || its.length ? `Your documents are in ${here && its.length === 1 ? `the project ${esc(its[0])}` : 'their projects'}${here ? '' : ', above'}.` : 'Nothing filed here yet.'}</li>`);
@@ -1017,7 +1018,10 @@ function renderList() {
   }
 }
 
+/** Searching the list: a row that shows the very lines. */
+const findRow = (words) => (words.join('').length < 2 ? '' : `<li class="find-row"><button type="button" data-find-lines><span aria-hidden="true">🔍</span><span>See the lines with “${esc($('#search').value.trim())}”</span><i aria-hidden="true">›</i></button></li>`);
 $('#search').addEventListener('input', renderList);
+$('#search').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.target.value.trim()) { e.preventDefault(); quickSearch(e.target.value.trim()); } });
 $('#sort-btn').addEventListener('click', async (e) => {
   const m = sortMode().id;
   const v = await menu(e.currentTarget, [{ note: 'Sort by' }, ...SORTS.filter((x) => x.id !== 'project' || !projApart()).map((x) => ({ label: x.menu, value: 'sort:' + x.id, checked: x.id === m })),
@@ -1041,6 +1045,7 @@ $('#note-list').addEventListener('click', (e) => {
   if (fo) { if (e.target.closest('.fo-more')) folderMenu(e.target.closest('.fo-more'), fo.dataset.folder); else goFolder(fo.dataset.folder); return; }
   const by = e.target.closest('[data-sort]'), se = e.target.closest('[data-series]'), pr = e.target.closest('[data-open-project]'), ps = e.target.closest('[data-projects]');
   if (pr) return goProject(pr.dataset.openProject);
+  if (e.target.closest('[data-find-lines]')) return quickSearch($('#search').value.trim());
   const co = e.target.closest('[data-open-company]');
   if (co) return goCompany(co.dataset.openCompany);
   if (ps) {           // the projects: folded away, or all of them
@@ -1768,80 +1773,154 @@ async function setSynced() {
 
 // ---------- search everything (Ctrl+K), like Logseq: pages, lines, documents ----------
 
-const hiWords = (text, words) => {
-  let h = esc(text);
-  for (const w of words) if (w.length > 1) h = h.replace(new RegExp(esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (m) => `<mark>${m}</mark>`);
-  return h;
-};
 const lineText = (t) => t.replace(J.REF_RE, (_, id) => { const r = lineById(id); return r ? '“' + r.item.text + '”' : '…'; })
   .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|__|~~|==/g, '');
-function searchResults(q, project = '') {
-  if (project) return projectResults(q, project);
-  const ref = /^\(\(([^()]+)\)\)$/.exec(q.trim()), out = [];
-  if (ref) {                     // where a line is referred to
-    for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) if (it.text.includes(`((${ref[1]}))`)) out.push({ kind: 'line', n, it, html: esc(lineText(it.text)), where: whereName(n) });
+/** What a document says, a line at a time, for searching (js/find.js): `only`, on a day or page, the lines filed under a project. */
+function passagesOf(n, only = null, project = '') {
+  const out = [], put = (text, o) => { if (String(text || '').trim()) out.push({ text: String(text).replace(/\u00a0/g, ' ').trim(), kind: 'text', label: '', ctx: o.label || '', at: null, ...o }); };
+  if (J.isOutline(n)) {
+    const up = [];
+    for (const it of J.itemsOf(n)) {
+      const tk = J.taskOf(it.text), raw = J.noSounds(only ? PR.untag(it.text, project) : it.text), tk2 = J.taskOf(raw), t = lineText(tk2 ? tk2.rest : raw).replace(/^(#{1,3}|>)\s+/, '').replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/`|<\/?u>/g, '').trim();
+      up.length = Math.min(up.length, it.indent);
+      if (!only || only.has(it.id)) put(t, { at: { item: it.id }, label: clip(up[up.length - 1] || '', 40), ctx: up.join(' '), pre: tk ? (tk.done ? '☑' : '☐') : '', done: !!tk && tk.done });
+      for (const s of J.soundsIn(it.text)) if (!only || only.has(it.id)) put(s.name, { kind: 'file', at: { item: it.id }, label: 'Recording' });
+      up[it.indent] = t; for (let i = 0; i < it.indent; i++) up[i] = up[i] || '';
+    }
     return out;
   }
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) {           // nothing typed: the latest pages and days
-    for (const n of [...all].filter((x) => !(J.isOutline(x) && !J.journalLines(x).length)).sort((a, b) => (b.updated > a.updated ? 1 : -1)).slice(0, 10)) out.push({ kind: 'page', n, html: esc(noteTitle(n)), where: J.isOutline(n) ? (J.isPage(n) ? 'Page' : 'Journal') : typeOf(n).label });
-    return out;
+  const m = meetingOf(n), no = m.actions.length ? meetingNo(n) : 0;
+  for (const a of m.actions) {
+    const num = `${numTag(n)}${itemNum(a, no)}`, late = a.status === 'open' && isISODay(a.due) && a.due < todayISO(), at = { ai: a.id }, done = a.status === 'closed';
+    const label = [a.owner, done ? 'Closed' : a.status === 'hold' ? 'On hold' : a.due && `${late ? 'overdue, ' : 'due '}${fmtDue(a.due)}`].filter(Boolean).join(' · ');
+    put(a.text, { kind: 'item', key: a.id, pre: num, label, at, done, ctx: `${num} ${a.owner}` });
+    if (a.owner) out.push({ text: a.owner, kind: 'item', key: a.id + 'o', pre: num, label: clip(a.text, 60), ctx: a.text, at, weak: true });
+    for (const t of a.note.split('\n')) put(t.replace(BULLET_RE, ''), { kind: 'item', key: a.id + 'n', label: `Note on ${num}`, at, ctx: `${a.text} ${a.owner}` });
+    put(a.nextAct, { kind: 'item', key: a.id + 'x', label: ['Next action', nextOwnerOf(a)].filter(Boolean).join(' · '), at, ctx: a.text });
+    for (const f of a.files) put(f.name, { kind: 'file', key: f.media, label: `File on ${num}`, at, ctx: a.text });
   }
-  const has = (t) => { const l = t.toLowerCase(); return words.every((w) => l.includes(w)); };
-  const titled = all.filter((n) => !J.isJournal(n) && has(noteTitle(n))).sort((a, b) => noteTitle(a).length - noteTitle(b).length).slice(0, 8);
-  for (const n of titled) out.push({ kind: 'page', n, html: hiWords(noteTitle(n), words), where: J.isPage(n) ? 'Page' : typeOf(n).label });
-  let k = 0;
-  for (const n of all.filter(J.isOutline).sort((a, b) => (J.isJournal(a) && J.isJournal(b) ? (a.day < b.day ? 1 : -1) : b.updated > a.updated ? 1 : -1))) {
-    for (const it of J.itemsOf(n)) if (it.text.trim() && has(lineText(it.text))) { out.push({ kind: 'line', n, it, html: hiWords(lineText(it.text), words), where: whereName(n) }); if (++k >= 40) break; }
-    if (k >= 40) break;
+  let head = '';
+  for (const b of n.blocks || []) {
+    if (b.type === 'text') {
+      if (b.head) { head = b.head; put(b.head, { label: 'Topic', at: { blk: b.id, k: -1 }, topic: true }); }
+      let k = 0;
+      for (const t of String(b.text || '').split('\n')) { put(t.replace(BULLET_RE, ''), { at: { blk: b.id, k }, label: head }); k += t.length + 1; }
+    } else if (b.type === 'ink') put(b.recognized, { at: { blk: b.id }, label: 'Handwriting' });
+    else if (b.type === 'photo') put(b.desc, { kind: 'file', at: { blk: b.id }, label: 'Photo', ctx: head });
+    else put(b.name, { kind: 'file', at: { blk: b.id }, label: 'File', ctx: head });
   }
-  for (const n of all.filter((x) => !J.isOutline(x) && !titled.includes(x) && words.every((w) => searchText(x).includes(w))).slice(0, 8)) {
-    out.push({ kind: 'doc', n, html: hiWords(noteTitle(n), words), where: typeOf(n).label + ' · in its text' });
-  }
+  put(m.purpose, { label: 'Purpose' }); put(m.location, { label: 'Where', weak: true });
+  put(m.attendees.map(personLabel).join(', '), { label: 'Who came', weak: true });
+  if (RL.isRecord(n)) { const r = RL.recOf(n); put([r.ref, r.result].filter(Boolean).join(' · '), { label: RL.label(n) }); for (const x of r.moves) put([x.who, x.note].filter(Boolean).join(': '), { label: `${RL.label(n)} · ${fmtDue(x.at)}` }); }
+  if (n.clue) for (const t of clueTexts(n.clue)) put(t, { label: 'Clue' });
   return out;
 }
-let qsOpen = null;
+const BULLET_RE = /^\s*(?:[•◦▪‣–*-]|\d+[.)]|[a-z][.)])[\s\u00a0]+/;
+const clip = (t, k) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > k ? s.slice(0, k - 1).trimEnd() + '…' : s; };
+/** What's searched: everything (an agenda kept as it was is in its minutes), or a project: its documents, and what's filed under it on days and pages. */
+function findDocs(project = '') {
+  const doc = (n, only = null) => {
+    const meet = isMeeting(n), rec = RL.isRecord(n), day = J.isJournal(n), at = meet ? meetingDate(n) : day ? n.day + 'T12' : J.isPage(n) ? n.updated || '' : rec ? n.updated || n.created : n.created || '', title = noteTitle(n), p = projectOf(n);
+    return { id: n.id, title, project: p, at: String(at), meeting: meet, record: rec, icon: day ? '📅' : J.isPage(n) ? '📄' : meet ? '👥' : rec ? '🗂' : '🗒', passages: passagesOf(n, only, project),
+      small: [day ? 'Journal' : rec ? '' : typeOf(n).label, !project && p && !title.toLowerCase().includes(p.toLowerCase()) && p, !day && numDate(at)].filter(Boolean).join(' · ') };
+  };
+  if (!project) return all.filter((n) => !(n.agendaOf && all.some((x) => x.id === n.agendaOf))).map((n) => doc(n));
+  const its = projectDocs(project), has = new Set(its.map((n) => n.id));
+  return [...its.map((n) => doc(n)), ...(PR.canTag(project) ? J.linkedRefs(all, project, null) : []).filter((g) => !has.has(g.note.id)).map((g) => doc(g.note, new Set(g.lines.flatMap((l) => [l.item, ...l.sub]).map((x) => x.id))))];
+}
+/** Open a document at a line of it, lit up for a moment: { item } (a day's or page's line), { ai } (an action item), { blk, k } (where in a text box). */
+function openAt(id, at) {
+  const n = all.find((x) => x.id === id);
+  if (!n) return toast('That isn’t here any more');
+  if (RL.isRecord(n) && !(at && at.blk)) return recordDialog(n);
+  if (at && at.item) return openLine(id, at.item);
+  if (at && at.ai) return openAction(id, at.ai);
+  location.hash = '#/n/' + id;
+  if (at && at.blk) requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => flashAt(id, at), 60)));
+}
+function flashAt(id, { blk, k = null }) {
+  const el = cur && cur.id === id && $(`#blocks > .blk[data-id="${CSS.escape(blk)}"]`), sc = $('#note-scroll');
+  if (!el || !el.offsetParent) return;
+  const ta = k !== null && k >= 0 && $('.tb-ta', el), lt = lineHeight(), b = cur.blocks.find((x) => x.id === blk);
+  let box = k === -1 ? $('.tb-head', el) : el, top = 0, h = 0;
+  if (ta && b) {                      // that line of it (as many rows as it takes)
+    const end = b.text.indexOf('\n', k), a = caretPos(ta, b.text.slice(0, k)).y, z = caretPos(ta, b.text.slice(0, end < 0 ? b.text.length : end)).y;
+    box = ta.parentElement; top = ta.offsetTop + a - lt * 0.76; h = z - a + lt;
+  }
+  const f = document.createElement('div');
+  f.className = 'at-flash'; f.setAttribute('aria-hidden', 'true');
+  f.style.cssText = h ? `top:${top}px;height:${h}px` : 'top:0;bottom:0';
+  box.append(f);
+  sc.scrollTop += f.getBoundingClientRect().top - sc.getBoundingClientRect().top - Math.min(160, sc.clientHeight / 3);
+  setTimeout(() => f.remove(), 2400);
+}
+let qsOpen = null, qsLast = { q: '', project: null, kind: '' };
+/** 🔍 every line with the words typed, in a project or everywhere. Opened again, it's as it was left. */
 function quickSearch(initial = '', project = '') {
   if (qsOpen) { qsOpen.querySelector('input').value = initial; qsOpen.querySelector('input').dispatchEvent(new Event('input')); return; }
-  const d = document.createElement('dialog');
+  const d = document.createElement('dialog'), again = !initial && qsLast.project === project;
   d.className = 'qs';
   d.setAttribute('aria-label', 'Search');
-  d.innerHTML = `<div class="qs-box"><input type="search" class="qs-in" placeholder="${project ? `Search ${esc(project)}` : 'Search pages, days, lines and documents'}" aria-label="Search" autocomplete="off" spellcheck="false"><ul class="qs-list" role="listbox"></ul>
-    <p class="qs-help">↑↓ to choose · Enter to open · Esc to close</p></div>`;
+  d.innerHTML = `<div class="qs-box"><div class="qs-top"><input type="search" class="qs-in" placeholder="${project ? `Search ${esc(project)}` : 'Search everything'}" aria-label="Search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="qs-x" aria-label="Close">Close</button></div>
+    <div class="qs-ks" role="group" aria-label="Show only" hidden></div><p class="qs-say" role="status"></p><ul class="qs-list" role="listbox" aria-label="Results"></ul>
+    <p class="qs-help">↑↓ to choose · Enter to open · Esc to close · "two words" finds them together</p></div>`;
   document.body.append(d);
   qsOpen = d;
-  const input = d.querySelector('input'), ul = d.querySelector('.qs-list');
-  let res = [], sel = 0;
-  const draw = () => {
-    res = searchResults(input.value, project);
-    sel = 0;
-    const ref = /^\(\(/.test(input.value.trim());
-    ul.innerHTML = res.length ? res.map((r, i) => `<li class="qs-i qs-${r.kind} ${i === 0 ? 'qs-on' : ''}" role="option" data-i="${i}">
-        <span class="qs-ic" aria-hidden="true">${r.kind === 'line' ? '•' : r.kind === 'doc' ? '🗒' : J.isJournal(r.n) ? '📅' : J.isPage(r.n) ? '📄' : '🗒'}</span>
-        <span class="qs-t">${r.html}</span><span class="qs-w">${esc(r.where)}</span></li>`).join('')
-      : `<li class="qs-none">${ref ? 'Nothing refers to that line' : input.value.trim() ? 'Nothing found' : 'Nothing written yet'}</li>`;
+  const input = d.querySelector('input'), ul = d.querySelector('.qs-list'), ks = d.querySelector('.qs-ks'), say = d.querySelector('.qs-say'), many = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  let rows = [], sel = 0, kind = again ? qsLast.kind : '', max = 40, open = new Set(), docs = null;
+  const draw = (keep = false) => {
+    const q = input.value.trim(), ref = /^\(\(([^()]+)\)\)$/.exec(q), words = F_.wordsOf(q), top = ul.scrollTop;
+    if (!keep) { sel = 0; max = 40; open = new Set(); }
+    if (ref) {                     // where a line is referred to
+      const at = all.filter(J.isOutline).flatMap((n) => J.itemsOf(n).filter((it) => it.text.includes(`((${ref[1]}))`)).map((it) => ({ n, it })));
+      rows = at.map(({ n, it }) => ({ id: n.id, at: { item: it.id } }));
+      ks.hidden = true; say.textContent = '';
+      ul.innerHTML = at.map(({ n, it }, i) => `<li class="qs-i qs-line" role="option" data-i="${i}"><span class="qs-t">${esc(lineText(it.text))}</span><span class="qs-w">${esc(whereName(n))}</span></li>`).join('') || '<li class="qs-none">Nothing refers to that line</li>';
+    } else if (!words.length) {    // nothing typed: the latest
+      const last = (project ? projectDocs(project) : all.filter((x) => !x.agendaOf && !(J.isOutline(x) && !J.journalLines(x).length))).sort((a, b) => (b.updated > a.updated ? 1 : -1)).slice(0, 10);
+      rows = last.map((n) => ({ id: n.id, at: null }));
+      ks.hidden = true;
+      say.textContent = last.length ? 'The latest. Type a word to look in every meeting, action item, note and page.' : '';
+      ul.innerHTML = last.map((n, i) => `<li class="qs-i qs-doc" role="option" data-i="${i}"><span class="qs-ic" aria-hidden="true">${J.isJournal(n) ? '📅' : J.isPage(n) ? '📄' : isMeeting(n) ? '👥' : RL.isRecord(n) ? '🗂' : '🗒'}</span><span class="qs-t">${esc(noteTitle(n))}</span><span class="qs-w">${esc(J.isOutline(n) ? (J.isPage(n) ? 'Page' : 'Journal') : RL.isRecord(n) ? '' : typeOf(n).label)}</span></li>`).join('') || '<li class="qs-none">Nothing written yet</li>';
+    } else {
+      const r = F_.find(docs || (docs = findDocs(project)), words, kind);
+      const chips = F_.chipsHTML(r.sum, kind);
+      if (ks.innerHTML !== chips) ks.innerHTML = chips;
+      ks.hidden = !chips;
+      say.textContent = r.groups.length ? [r.lines && many(r.lines, 'line'), `${r.lines ? 'in ' : ''}${many(r.groups.length, 'document')}`, r.groups.length > 1 && !r.part && '· the latest first'].filter(Boolean).join(' ') : '';
+      [ul.innerHTML, rows] = F_.listHTML(r.groups, words, { open, max });
+      if (!r.groups.length) ul.innerHTML = `<li class="qs-none">Nothing${project ? ` in ${esc(project)}` : ''} has ${words.length > 1 ? `all of these: ${esc(words.join(', '))}` : `“${esc(words[0])}”`}${kind ? ' of this kind' : ''}.${project ? ' <button type="button" class="pp-l qs-all">Search everything</button>' : ''}</li>`;
+    }
+    if (keep) ul.scrollTop = top; else ul.scrollTop = 0;
+    light();
   };
+  const light = (show) => { for (const x of ul.children) { const on = x.dataset.i !== undefined && +x.dataset.i === sel; x.classList.toggle('qs-on', on); if (x.dataset.i !== undefined) x.setAttribute('aria-selected', on); if (on && show) x.scrollIntoView({ block: 'nearest' }); } };
   const pick = (i) => {
-    const r = res[i];
+    const r = rows[i];
     if (!r) return;
+    if (r.more !== undefined) { if (r.more) open.add(r.more); else max += 40; draw(true); return; }
     d.close();
-    if (r.kind === 'line') openLine(r.n.id, r.it.id);
-    else location.hash = '#/n/' + r.n.id;
+    openAt(r.id, r.at);
   };
-  const move = (k) => { if (!res.length) return; sel = (sel + k + res.length) % res.length; for (const x of ul.children) x.classList.toggle('qs-on', +x.dataset.i === sel); const on = ul.querySelector('.qs-on'); if (on) on.scrollIntoView({ block: 'nearest' }); };
-  input.addEventListener('input', draw);
+  const move = (k) => { ul.classList.add('keys'); if (rows.length) { sel = (sel + k + rows.length) % rows.length; light(true); } };
+  input.addEventListener('input', () => draw());
   input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
-    else if (e.key === 'Enter') { e.preventDefault(); pick(sel); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (IS_DESKTOP || !input.value.trim()) pick(sel); else input.blur(); }      // (on a phone or iPad, Search puts the keyboard away: all the room is for the results)
     else if (e.key === 'Escape') { e.preventDefault(); d.close(); }
   });
-  ul.addEventListener('click', (e) => { const li = e.target.closest('.qs-i'); if (li) pick(+li.dataset.i); });
+  ks.addEventListener('click', (e) => { const b = e.target.closest('[data-kind]'); if (b) { kind = b.dataset.kind; draw(); } });
+  ul.addEventListener('click', (e) => { if (e.target.closest('.qs-all')) { const q = input.value; d.addEventListener('close', () => quickSearch(q), { once: true }); d.close(); return; } const li = e.target.closest('.qs-i'); if (li) { sel = +li.dataset.i; pick(sel); } });
+  if (!IS_DESKTOP) ul.addEventListener('touchmove', () => { if (document.activeElement === input && input.value.trim()) input.blur(); }, { passive: true });
+  d.querySelector('.qs-x').addEventListener('click', () => d.close());
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
-  d.addEventListener('close', () => { d.remove(); qsOpen = null; });
-  input.value = initial;
+  d.addEventListener('close', () => { qsLast = /^\(\(/.test(input.value) ? qsLast : { q: input.value, project, kind }; d.remove(); qsOpen = null; });
+  input.value = initial || (again ? qsLast.q : '');
   draw();
   d.showModal();
   input.focus();
+  if (again && input.value) input.select();
 }
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); quickSearch(); }
@@ -7564,14 +7643,6 @@ async function bringIn(project = '') {
   if (bad) return toast(`${came.length} of ${back.length} brought back. ${bad.message || 'Try again'}`, 'Try again', () => bringIn(project), 12000);
   if (!c) return;
   toast(project ? `${c} document${c === 1 ? ' is' : 's are'} in ${project}` : `${c} note${c === 1 ? '' : 's'} restored`, came.length ? null : 'Undo', came.length ? null : undo);
-}
-/** 🔍 in a project: its documents and the lines filed under it, with every word typed (nothing typed: the latest). */
-function projectResults(q, name) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean), has = (t) => { const l = t.toLowerCase(); return words.every((w) => l.includes(w)); };
-  const docs = [...projectDocs(name)].sort((a, b) => (b.updated > a.updated ? 1 : -1)), titled = docs.filter((n) => has(noteTitle(n))), kind = (n) => (J.isPage(n) ? 'Page' : typeOf(n).label);
-  return [...titled.slice(0, words.length ? 20 : 10).map((n) => ({ kind: 'page', n, html: hiWords(noteTitle(n), words), where: kind(n) })),
-    ...(words.length ? PR.filedLines(all, name).lines.filter((l) => has(lineText(l.text))).slice(0, 30).map((l) => ({ kind: 'line', n: l.note, it: l.item, html: hiWords(lineText(l.text), words), where: whereName(l.note) })) : []),
-    ...(words.length ? docs.filter((n) => !titled.includes(n) && words.every((w) => searchText(n).includes(w))).slice(0, 20).map((n) => ({ kind: 'doc', n, html: hiWords(noteTitle(n), words), where: kind(n) + ' · in its text' })) : [])];
 }
 /** ＋ Project, on a line of a day or page: what's on the line (and under it) shows on the project's page. */
 async function tagLine(btn, itemId) {
