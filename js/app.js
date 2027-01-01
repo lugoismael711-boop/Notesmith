@@ -22,7 +22,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.57.0';
+export const VERSION = '1.58.0';
 
 // ---------- state ----------
 
@@ -898,7 +898,7 @@ function detailRows(shown, { mode, words, inFolders, drag }) {
   const row = (n, { no = 0, said = [], kept = false } = {}) => {
     const t = typeOf(n), title = noteTitle(n), m = isMeeting(n) ? meetingOf(n) : null, when = edited ? n.updated : m ? m.when || n.created : n.created;
     const items = m ? m.actions.filter((a) => !a.done && a.text.trim()).length : 0, open = n.agendaOf ? 0 : items, who = m ? m.attendees.length : 0;
-    const photos = n.blocks.filter((b) => b.type === 'photo').length, files = n.blocks.filter((b) => b.type === 'file').length;
+    const has = n.blocks || [], photos = has.filter((b) => b.type === 'photo').length, files = has.filter((b) => b.type === 'file').length;
     const proj = n.project && mode !== 'project' && !no ? n.project : '';
     let [pre, mid, post] = no ? splitTitle(title, said, no) : splitTitle(title, [n.project]);
     if (!no && (!mid || !n.project)) [pre, mid] = ['', title];
@@ -1013,6 +1013,7 @@ $('#note-list').addEventListener('click', (e) => {
   const by = e.target.closest('[data-sort]'), se = e.target.closest('[data-series]'), pr = e.target.closest('[data-open-project]'), ps = e.target.closest('[data-projects]');
   if (pr) return goProject(pr.dataset.openProject);
   if (ps) {           // the projects: folded away, or all of them
+    if (ps.dataset.projects === 'add') return addProject();
     if (ps.dataset.projects === 'all') allProjs = true; else setPref('projFold', pref('projFold', 'off') === 'on' ? 'off' : 'on');
     renderList();
     const h = $('#note-list [data-projects="fold"]');
@@ -1171,13 +1172,18 @@ async function renameFolder(p) {
 }
 async function deleteFolder(p) {
   const inside = all.filter((n) => n.folder && within(n.folder, p) && !J.isJournal(n)), up = parentOf(p);
-  const where = up ? `“${leafOf(up)}”` : 'the top of the list';
-  if (!(await confirmBox(inside.length ? `Delete the folder “${leafOf(p)}”? Its ${inside.length} document${inside.length === 1 ? '' : 's'} move to ${where}; nothing is deleted but the folder.` : `Delete the folder “${leafOf(p)}”?`, 'Delete folder'))) return;
+  const where = up ? `“${leafOf(up)}”` : 'the top of the list', proj = projectNamed(leafOf(p));
+  const its = (n) => n.project || n.folder.split('/').slice(p.split('/').length - 1).reverse().map(projectNamed).find(Boolean) || '', loose = inside.filter((n) => !n.project).map((n) => [n, its(n)]).filter(([, x]) => x);      // (a folder in it can be a project's too)
+  const many = `${inside.length} document${inside.length === 1 ? '' : 's'}`;
+  if (!(await confirmBox(inside.length ? proj ? `Delete the folder “${leafOf(p)}”? Nothing in it is deleted: its ${many} ${inside.length === 1 ? 'is' : 'are'} still in the list${inside.every((n) => rosterKey(its(n)) === rosterKey(proj)) ? ` and on the project page of ${proj}` : ''}.`
+    : `Delete the folder “${leafOf(p)}”? Its ${many} move${inside.length === 1 ? 's' : ''} to ${where}; nothing is deleted but the folder.` : `Delete the folder “${leafOf(p)}”?`, 'Delete folder'))) return;
   const kept = savedFolders(), before = inside.map((n) => [n, n.folder]);
   setSavedFolders(kept.filter((f) => !within(f, p)));
   if (within(here, p)) { here = up; setPref('folder', here); }
+  for (const [n, x] of loose) n.project = x;      // the folder said whose they are: now they do
   moveNotes(inside, up, false);
   toast(`Folder “${leafOf(p)}” deleted`, 'Undo', () => {
+    for (const [n] of loose) { if (J.isPage(n)) delete n.project; else n.project = ''; }
     setSavedFolders([...savedFolders(), ...kept.filter((f) => within(f, p))]);
     for (const [n, f] of before) { n.folder = f; if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n))); }
     if (cur) renderInfo();
@@ -1234,12 +1240,14 @@ $('#new-note').addEventListener('click', async (e) => {
     ...allTypes().filter((t) => !t.game && !t.hidden).map((t) => ({ label: t.label, value: 't:' + t.id })),
     '-',
     { label: '＋ New type…', value: 'add' },
+    { label: '＋ New project…', value: 'project' },
     '-',
     { note: 'Games' },
     ...allTypes().filter((t) => t.game).map((t) => ({ label: '🔎 ' + t.label, value: 't:' + t.id })),
   ]);
   if (!v) return;
   if (v === 'add') { const id = await askTypeName(); if (id) newDocument(id); }
+  else if (v === 'project') addProject();
   else newDocument(v.slice(2));
 });
 
@@ -1537,6 +1545,7 @@ S.initSync({
     }
     n.title = data.title || '';
     if (data.folder) n.folder = data.folder; else delete n.folder;
+    if (result.project) n.project = result.project; else delete n.project;
     n.items = data.items.length ? data.items : [J.newItem()];
     n.updated = (data.updated || '') > (n.updated || '') ? data.updated : now();
     db.put(JSON.parse(JSON.stringify(n)));
@@ -6225,7 +6234,7 @@ function projectData(name) {
   const series = new Set(meets.map(seriesKey)).size, last = [...docs.map((n) => n.updated || n.created), ...filed.lines.map((l) => dayIn(l.note))].sort().pop();
   const count = docs.length + filed.lines.length;
   return {
-    name, all: projAll, next, hasMeetings: meets.length > 0, late: items.filter(isLate).length,
+    name, all: projAll, next, hasMeetings: meets.length > 0, bare: !count && projectBare(name), left: leftOut(name).length, late: items.filter(isLate).length,
     sub: count ? [last && `Last activity ${numDate(last)}`, series && many(series, 'meeting series').replace('seriess', 'series'), docs.length && many(docs.length, 'document')].filter(Boolean).join(' · ')
       : 'Nothing here yet. Start a note here, or pick this project in a document’s info (tap its type or date).',
     items: items.map((x) => { const names = partiesOf(noBrackets(x.a.owner)); return { note: x.n.id, ai: x.a.id, num: x.num, text: x.a.text.trim(), owner: tidy(x.a.owner) || 'Nobody yet', you: names.length > 0 && names.every((p) => me.has(nameKey(p))), hold: x.a.status === 'hold',
@@ -6328,6 +6337,11 @@ projBox.addEventListener('click', async (e) => {
   else if (what === 'rec') { if (recording()) stopRecording(); else startRec(); }
   else if (what === 'find') quickSearch('', name);
   else if (what === 'agenda') nextInSeries(n);
+  else if (what === 'bring') bringIn(name);
+  else if (what === 'skip') { setPref('leftSkip', JSON.stringify([...JSON.parse(pref('leftSkip', '[]')), ...leftOut(name).map((x) => x.id)].slice(-500))); drawProject(); }
+  else if (what === 'first') newDocument('agenda', { project: name });
+  else if (what === 'rename') renameProject(name);
+  else if (what === 'remove') removeProject(name);
   else if (what === 'open' && b.dataset.line) openLine(b.dataset.note, b.dataset.line);
   else if (what === 'open') { if (n) location.hash = '#/n/' + n.id; }
   else if (what === 'item') openAction(b.dataset.note, b.dataset.ai);
@@ -6346,11 +6360,12 @@ projBox.addEventListener('click', async (e) => {
     if (v) seriesLog(keys.get(v));
   }
 });
-/** The projects in use, for the list: { name, open, late }, the one last worked on first. */
+/** The projects, for the list: { name, open, late }, the one last worked on (or added here) first. One that was added shows with nothing in it yet. */
 function projectsInUse() {
   const by = new Map(), at = (n) => n.updated || n.created || '', add = (name, when) => { const k = rosterKey(name), e = by.get(k); if (!e) by.set(k, { name, when, open: 0, late: 0 }); else if (when > e.when) e.when = when; };
   for (const n of all) if (n.project && !n.agendaOf) add(n.project, at(n));
-  const rest = new Set(savedProjects().filter((p) => PR.canTag(p) && !by.has(rosterKey(p))).map(rosterKey));      // kept, with no document: only if a line is filed under it
+  const bare = savedProjects().filter((p) => !by.has(rosterKey(p))), added = projAddedAt(), rest = new Set(bare.filter(PR.canTag).map(rosterKey));      // (lines can be filed under these)
+  for (const p of abc(bare)) add(p, added[rosterKey(p)] || '');
   if (rest.size) for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) if (it.text.includes('[[')) for (const m of it.text.matchAll(/\[\[([^\]]+)\]\]/g)) if (rest.has(rosterKey(m[1]))) add(projectNamed(m[1]), at(n));
   if (!by.size) return [];
   for (const { a, n } of standingItems()) { const e = a.status !== 'closed' && by.get(rosterKey(n.project)); if (e) { e.open++; if (isOverdue(a)) e.late++; } }
@@ -6361,10 +6376,164 @@ const PROJECTS_SHOWN = 5;
 function projectList(words, inFolders) {
   if (!words.length && inFolders && here) return '';
   const list = projectsInUse().filter((p) => words.every((w) => p.name.toLowerCase().includes(w)));
-  if (!list.length) return '';
+  if (!list.length && words.length) return '';
   const on = list.findIndex((p) => rosterKey(p.name) === rosterKey(curProject));       // the one that's open is always among them
   if (!allProjs && on >= PROJECTS_SHOWN) list.splice(PROJECTS_SHOWN - 1, 0, ...list.splice(on, 1));
   return PR.projectRows(list, { on: curProject, folded: !words.length && pref('projFold', 'off') === 'on', max: allProjs || words.length ? 0 : list.length === PROJECTS_SHOWN + 1 ? 0 : PROJECTS_SHOWN });
+}
+/** When a project was added on this device: { key: time }. */
+function projAddedAt() { try { const o = JSON.parse(pref('projAt', '{}')); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
+/** A project's name, asked for. '' if it was cancelled. */
+async function askProjectName(title, value = '') {
+  const r = await dialog({
+    title,
+    body: `<input name="newproject" class="info-input" placeholder="e.g. 45 Maple St" autocomplete="off" inputmode="text" maxlength="80" aria-label="The project’s name" value="${esc(value)}">${value ? '' : '<p class="dlg-hint">Its page collects every note, meeting, photo and recording that has this project.</p>'}`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: value ? 'Rename' : 'Add', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const i = d.querySelector('input');
+      i.focus(); i.select();
+      i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); } });
+    },
+  });
+  return r.value === 'ok' ? tidy(r.form.elements.namedItem('newproject').value).slice(0, 80) : '';
+}
+/** ＋ Add: a project, before it has anything. */
+async function addProject() {
+  const typed = await askProjectName('New project');
+  if (!typed) return;
+  const have = projectNamed(typed);
+  if (have && projectsInUse().some((p) => rosterKey(p.name) === rosterKey(have))) return toast(`${have} is already one of your projects`, 'Open', () => goProject(have));
+  const name = rememberProject(have || typed);
+  setPref('projAt', JSON.stringify({ ...projAddedAt(), [rosterKey(name)]: now() }));
+  if (pref('projFold', 'off') === 'on') setPref('projFold', 'off');
+  syncSoon();
+  renderList();
+  $('#note-list').scrollTop = 0;
+  toast(`${name} is added`, 'Open', () => goProject(name));
+}
+/** Does nothing have this project yet (no document, no line)? Then it can be renamed, or taken away. */
+const projectBare = (name) => !projectDocs(name).length && !all.some((n) => n.agendaOf && rosterKey(n.project) === rosterKey(name)) && !PR.filedLines(all, name).lines.length;
+async function renameProject(name) {
+  const to = await askProjectName('Rename project', name);
+  if (!to || to === name || !projectBare(name)) return;
+  const have = projectNamed(to);
+  if (have && rosterKey(have) !== rosterKey(name)) return toast(`There’s already a project called ${have}`);
+  const people = loadRosters() || {}, at = projAddedAt(), k = rosterKey(name), k2 = rosterKey(to), e = people[k], t = at[k] || now();
+  if (e) { Reflect.deleteProperty(people, k); people[k2] = { ...e, name: to }; saveRosters(people); }
+  Reflect.deleteProperty(at, k); at[k2] = t;
+  setPref('projAt', JSON.stringify(at));
+  setSavedProjects(savedProjects().map((p) => (rosterKey(p) === k ? to : p)));
+  syncSoon();
+  curProject = to; projHTML = '';
+  history.replaceState(null, '', '#/p/' + encodeURIComponent(to));
+  drawProject();
+  renderList();
+}
+function removeProject(name) {
+  if (!projectBare(name)) return;
+  const was = savedProjects(), people = loadRosters() || {}, k = rosterKey(name), e = people[k];
+  setSavedProjects(was.filter((p) => rosterKey(p) !== k));
+  if (e) { Reflect.deleteProperty(people, k); saveRosters(people); }
+  syncSoon();
+  location.hash = '';
+  renderList();
+  toast(`${name} is removed`, 'Undo', () => {
+    setSavedProjects([name, ...savedProjects()]);
+    if (e) saveRosters({ ...(loadRosters() || {}), [k]: e });
+    syncSoon();
+    renderList();
+  });
+}
+/** Documents that left a folder together (it was deleted): changed at the same moment, and in no folder. [[documents]], the latest first. */
+function leftTogether() {
+  const list = all.filter((n) => !n.folder && !J.isJournal(n) && n.updated).sort((a, b) => (a.updated < b.updated ? 1 : -1)), out = [];
+  for (const n of list) { const g = out[out.length - 1]; if (g && Math.abs(Date.parse(g[g.length - 1].updated) - Date.parse(n.updated)) < 500) g.push(n); else out.push([n]); }
+  return out.filter((g) => g.length > 1);
+}
+/** Those with no project, whose folder had this project's documents too (and which weren't turned down). */
+function leftOut(project) {
+  const k = rosterKey(project), skip = new Set(JSON.parse(pref('leftSkip', '[]')));
+  return leftTogether().filter((g) => g.some((n) => rosterKey(n.project) === k)).flat().filter((n) => !n.project && !n.agendaOf && !skip.has(n.id));
+}
+/**
+ * Documents to put in a project: the ones that were in a deleted folder with its own first, then the rest, then the deleted
+ * ones still in Drive's bin. `project` '': just those, to bring back.
+ */
+async function bringIn(project = '') {
+  const k = rosterKey(project), mine = (n) => !!k && (rosterKey(n.project) === k || (J.isPage(n) && rosterKey(n.title) === k));
+  const free = project ? all.filter((n) => !J.isJournal(n) && !n.agendaOf && !mine(n)).sort((a, b) => ((a.updated || '') < (b.updated || '') ? 1 : -1)) : [];
+  const sets = project ? leftTogether() : [], first = sets.filter((g) => g.some(mine)).flat().filter((n) => free.includes(n));
+  const others = sets.filter((g) => !g.some((n) => mine(n) || n.project)).map((g) => g.filter((n) => free.includes(n))).filter((g) => g.length > 1), rest = free.filter((n) => !first.includes(n) && !others.some((g) => g.includes(n)));
+  const row = (id, n, on, kind) => `<li><label><input type="checkbox" value="${esc(id)}" ${on ? 'checked' : ''}><span><b>${esc(noteTitle(n))}</b><small>${esc([kind || (J.isPage(n) ? 'Page' : typeOf(n).label), n.project && rosterKey(n.project) !== k ? n.project : '', numDate(n.updated || n.created)].filter(Boolean).join(' · '))}</small></span></label></li>`;
+  const part = (id, title, rows) => `<div class="br-h"><h3>${esc(title)}</h3><button type="button" data-all="${id}">Select all</button></div><ul class="br-l" data-part="${id}">${rows.join('')}</ul>`;
+  let gone = [];
+  const r = await dialog({
+    title: project ? `Add documents to ${project}` : 'Recently deleted',
+    cls: 'dlg-wide br-dlg',
+    body: `${first.length ? part('left', 'Were in a folder with this project’s documents', first.map((n) => row(n.id, n, !n.project))) : ''}
+      ${others.map((g, i) => part('set' + i, 'Were in a folder together', g.map((n) => row(n.id, n, false)))).join('')}
+      ${rest.length ? part('rest', first.length || others.length ? 'Other documents' : 'Not in this project', rest.map((n) => row(n.id, n, false))) : ''}
+      <div class="br-bin"></div>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: project ? 'Add' : 'Restore', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const okay = d.querySelector('button[value="ok"]'), bin = d.querySelector('.br-bin'), say = project ? 'Add' : 'Restore';
+      const count = () => {
+        const c = $$('.br-l input:checked', d).length;
+        okay.textContent = c ? `${say} ${c}` : say;
+        okay.disabled = !c;
+        for (const b of $$('[data-all]', d)) b.textContent = $$(`[data-part="${b.dataset.all}"] input`, d).every((x) => x.checked) ? 'Select none' : 'Select all';
+      };
+      d.addEventListener('change', count);
+      d.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-all]');
+        if (!b) return;
+        const l = $$(`[data-part="${b.dataset.all}"] input`, d), on = !l.every((x) => x.checked);
+        for (const x of l) x.checked = on;
+        count();
+      });
+      count();
+      const note = (t) => { bin.innerHTML = `<div class="br-h"><h3>Deleted notes</h3></div><p class="br-say" role="status">${esc(t)}</p>`; };
+      if (!S.signedIn()) { note('Sign in to sync (☁) and Notesmith can look for deleted notes in your Google Drive.'); return; }
+      note(`Looking in ${S.words().place}…`);
+      S.deletedNotes().then((l) => {
+        if (!d.isConnected) return;
+        if (!l) return note(`A deleted note stays in ${S.words().place}’s recycle bin for a while. Restore it there, and it comes back here by itself.`);
+        gone = l;
+        if (!l.length) return note(`None in ${S.words().place}’s trash. A note stays there for 30 days after it’s deleted.`);
+        const its = (x) => rosterKey(x.doc.project) === k || (x.doc.folder || '').split('/').some((f) => rosterKey(f) === k);
+        const left = k ? [...all.filter((n) => mine(n) && !n.folder), ...l.filter((x) => its(x) && !x.doc.folder)].map((n) => Date.parse(n.updated)) : [];      // left a folder with them, then was deleted
+        const was = (x) => !!k && (its(x) || (!x.doc.project && !x.doc.folder && left.some((t) => Math.abs(t - Date.parse(x.updated)) < 500)));
+        bin.innerHTML = part('bin', `Deleted, still in ${S.words().place}’s trash`, [...l].sort((a, b) => was(b) - was(a)).map((x) => row('bin:' + x.key, { ...x.doc, updated: x.updated }, was(x), x.key.startsWith('page-') ? 'Page' : x.doc.agendaOf ? 'Agenda as it was' : '')));
+        count();
+      }).catch((e) => { if (d.isConnected) note(`Couldn’t look in ${S.words().place}: ${e.message || 'try again'}`); });
+    },
+  });
+  if (r.value !== 'ok') return;
+  const ids = new Set($$('.br-l input:checked', r.form).map((x) => x.value)), back = gone.filter((x) => ids.has('bin:' + x.key));
+  const put = all.filter((n) => ids.has(n.id)), copies = all.filter((n) => n.agendaOf && put.some((m) => m.id === n.agendaOf) && rosterKey(n.project) !== k), before = [...put, ...copies].map((n) => [n, n.project || '', n.updated]);
+  const store = (n) => { if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n))); };
+  if (project && put.length) {
+    rememberProject(project);
+    const t = now();
+    for (const [n] of before) { n.project = project; n.updated = t; store(n); }
+  }
+  let bad = null;
+  const came = [];
+  if (back.length) toast(`Bringing back ${back.length} note${back.length === 1 ? '' : 's'}…`, null, null, 60000);
+  for (const x of back) { try { came.push(await S.bringBack(x, (doc) => { if (project) doc.project = project; if (doc.folder && !allFolders().includes(doc.folder)) delete doc.folder; })); } catch (e) { bad = e; } }
+  if (cur) renderInfo();
+  renderList();
+  drawProject();
+  syncSoon(500);
+  const c = put.length + came.length;
+  if (bad) return toast(`${came.length} of ${back.length} brought back. ${bad.message || 'Try again'}`, 'Try again', () => bringIn(project), 12000);
+  if (!c) return;
+  toast(project ? `${c} document${c === 1 ? ' is' : 's are'} in ${project}` : `${c} note${c === 1 ? '' : 's'} restored`, came.length ? null : 'Undo', came.length ? null : () => {
+    for (const [n, p, at] of before) { if (p || !J.isPage(n)) n.project = p; else delete n.project; n.updated = at; store(n); }
+    if (cur) renderInfo();
+    renderList();
+    drawProject();
+  });
 }
 /** 🔍 in a project: its documents and the lines filed under it, with every word typed (nothing typed: the latest). */
 function projectResults(q, name) {
@@ -7178,6 +7347,7 @@ $('#app-menu').addEventListener('click', async (e) => {
     '-',
     { label: '⇪ Back up all notes', value: 'backup' },
     { label: '⤓ Restore from a backup…', value: 'restore' },
+    { label: '🗑 Recently deleted…', value: 'deleted' },
     { note: `Last backup: ${sinceText(lastBackupAt())}` },
     { label: 'Remind me to back up each week', value: 'remind', checked: pref('backupRemind', 'on') === 'on' },
     '-',
@@ -7211,6 +7381,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   else if (v === 'backup') backupAll();
   else if (v === 'sync') syncDialog();
   else if (v === 'restore') $('#restore-input').click();
+  else if (v === 'deleted') bringIn();
   else if (v === 'remind') { setPref('backupRemind', pref('backupRemind', 'on') === 'on' ? 'off' : 'on'); syncBackupNag(); }
   else if (v === 'start-day') setPref('startDay', pref('startDay', 'on') === 'on' ? 'off' : 'on');
   else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');

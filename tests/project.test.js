@@ -1,5 +1,5 @@
 // A page for each project: what's on it, what's made from it, lines filed under it, and the projects in the list.
-// Run: node tests/project.test.js [computer|making|phone|words]  (with the app served on URL; OUT=folder for pictures)
+// Run: node tests/project.test.js [computer|making|phone|words|adding]  (with the app served on URL; OUT=folder for pictures)
 const { chromium, devices } = require('playwright');
 const URL_ = process.env.URL || 'http://localhost:8765/', OUT = process.env.OUT || null, J = JSON.stringify;
 let failed = 0;
@@ -187,8 +187,52 @@ async function words(browser) {
   ok(r.every(Boolean), 'a project on a line is found, taken off and changed', r.map((x, i) => x || i).filter((x) => x !== true)); await c.close();
 }
 
+/** Projects added by hand, renamed and taken away; documents put in one; and a folder deleted, with its documents kept in the project. */
+async function adding(browser) {
+  console.log('adding projects');
+  for (const [where, o] of [['computer', { viewport: { width: 1320, height: 900 } }], ['phone', devices['iPhone 13']]]) {
+    const { c, p, errs } = await start(browser, o), rows = () => p.$$eval('.pl-i b', (e) => e.map((x) => x.textContent)), toast = () => p.textContent('#toast'), dlg = () => p.waitForSelector('dialog[open] [name="newproject"]');
+    const list = () => p.evaluate(() => { location.hash = ''; }), of = (id) => p.evaluate((id) => { const n = window.__notesmith.notes.find((x) => x.id === id); return n && [n.project || '', n.folder || '']; }, id);
+    if (where === 'phone') ok(await p.evaluate(() => { const r = document.querySelector('.pl-add').getBoundingClientRect(); return r.height >= 44 && r.width >= 44 && document.documentElement.scrollWidth <= innerWidth; }), 'on a phone: ＋ Add is big enough to tap, and fits');
+    await p.click('.pl-add'); await dlg(); await p.click('dialog[open] button[value="ok"]'); await p.waitForTimeout(100); ok((await rows()).length === 2, `${where}: ＋ Add with no name: nothing is added`);
+    await p.click('.pl-add'); await dlg(); await p.keyboard.type('  Findley   Ave '); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.querySelectorAll('.pl-i').length === 3);
+    ok(J(await rows()) === J(['Findley Ave', 'Maple St', 'Pier 9']) && /Findley Ave is added/.test(await toast()), 'a project added by hand is in the list, with nothing in it yet', await rows());
+    if (OUT) await p.screenshot({ path: `${OUT}/add-${where}-1.png` });
+    await p.click('.pl-add'); await dlg(); await p.keyboard.type('findley ave'); await p.keyboard.press('Enter'); await p.waitForFunction(() => /already/.test(document.querySelector('#toast').textContent)); ok((await rows()).length === 3, 'the same name again, in any case: there’s one of it');
+    await p.reload(); await p.waitForSelector('.pl-i'); ok((await rows())[0] === 'Findley Ave', 'it’s kept');
+    await open(p, 'Findley Ave'); ok(J(await p.$$eval('.pp-c', (e) => e.map((x) => x.dataset.card))) === J(['notes', 'meetings', 'people']) && /Nothing here yet/.test(await p.textContent('.pp-sub')), 'its page: where to start');
+    if (OUT) await p.screenshot({ path: `${OUT}/add-${where}-2.png` });
+    await p.click('[data-do="first"]'); await p.waitForSelector('dialog[open] [name="project"]'); ok((await p.inputValue('[name="project"]')) === 'Findley Ave' && (await p.$eval('[name="doctype"]:checked', (x) => x.value)) === 'agenda', '＋ New agenda: for this project'); await p.click('dialog[open] button[value="cancel"]');
+    await p.click('[data-do="rename"]'); await dlg(); ok((await p.inputValue('[name="newproject"]')) === 'Findley Ave', 'Rename: starts with its name'); await p.fill('[name="newproject"]', 'Pier 9'); await p.keyboard.press('Enter'); await p.waitForFunction(() => /already a project/.test(document.querySelector('#toast').textContent)); ok((await p.textContent('.pp-top h1')) === 'Findley Ave', 'not to another project’s name');
+    await p.click('[data-do="rename"]'); await dlg(); await p.fill('[name="newproject"]', '120 Findley'); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.querySelector('.pp-top h1').textContent === '120 Findley'); ok((await hash(p)) === '#/p/120 Findley' && J(await p.evaluate(() => JSON.parse(localStorage.getItem('projects')))).includes('120 Findley') && !J(await p.evaluate(() => JSON.parse(localStorage.getItem('projects')))).includes('Findley Ave'), 'renamed');
+    await p.click('[data-do="remove"]'); await p.waitForFunction(() => /is removed/.test(document.querySelector('#toast').textContent)); ok(!(await rows()).includes('120 Findley') && (await hash(p)) === '', 'taken away while it’s empty'); await p.click('#toast button'); await p.waitForFunction(() => [...document.querySelectorAll('.pl-i b')].some((x) => x.textContent === '120 Findley')); ok(true, 'and Undo');
+    await open(p, 'Maple St'); ok(!(await p.$('[data-do="rename"], [data-do="remove"]')), 'a project with documents can’t be taken away from here'); await list();
+    // ＋ New has it too, and a folded list opens for it
+    await p.click('.pl-h'); ok(!(await p.isVisible('.pl-i')) && await p.isVisible('.pl-add'), 'folded: ＋ Add is still there'); await p.click('#new-note'); await p.click('.menu [data-v="project"]'); await dlg(); await p.keyboard.type('Lot 7'); await p.keyboard.press('Enter'); await p.waitForSelector('.pl-i'); ok((await rows())[0] === 'Lot 7', '＋ New › New project: the list opens to show it', await rows());
+    // documents put in it
+    await open(p, 'Lot 7'); await p.click('[data-do="bring"]'); await p.waitForSelector('.br-dlg'); ok(await p.isDisabled('.br-dlg button[value="ok"]') && /Sign in to sync/.test(await p.textContent('.br-say')), 'Add documents: nothing is ticked, and it says deleted notes need syncing');
+    await p.click('.br-l label:has-text("Not of a project")'); ok((await p.textContent('.br-dlg button[value="ok"]')) === 'Add 1', 'it counts them'); await p.click('.br-dlg button[value="ok"]'); await p.waitForFunction(() => /is in Lot 7/.test(document.querySelector('#toast').textContent)); ok((await of('o1'))[0] === 'Lot 7' && J(await names(p, 'notes')) === J(['Not of a project']), 'it’s in the project, and on its page', await names(p, 'notes'));
+    await p.click('#toast button'); await p.waitForFunction(() => !window.__notesmith.notes.find((x) => x.id === 'o1').project); ok((await names(p, 'notes')).length === 0, 'Undo takes it out again');
+    // a folder with the project's name, deleted: what was in it is the project's
+    const file = (ids, f) => p.evaluate(async ([ids, f]) => { const db = await new Promise((r) => { const q = indexedDB.open('notesmith'); q.onsuccess = () => r(q.result); }), tx = db.transaction('notes', 'readwrite'), s = tx.objectStore('notes'); for (const n of window.__notesmith.notes) if (ids.includes(n.id)) s.put({ ...JSON.parse(JSON.stringify(n)), folder: f }); await new Promise((r) => { tx.oncomplete = r; }); db.close(); localStorage.setItem('folders', JSON.stringify([f])); }, [ids, f]);
+    const again = async () => { await p.goto('about:blank'); await p.goto(URL_); await p.waitForSelector('.folder-item'); }, drop = async () => { await p.click('.folder-item .fo-more'); await p.click('.menu [data-v="delete"]'); await p.waitForSelector('dialog[open]'); const t = await p.textContent('dialog[open]'); await p.click('dialog[open] button[value="ok"]'); await p.waitForFunction(() => !document.querySelector('.folder-item')); return t; };
+    await file(['o1', 'n1', 's1'], 'Maple St'); await again(); const said = await drop();
+    ok(/Nothing in it is deleted/.test(said) && /project page of Maple St/.test(said) && J(await of('o1')) === J(['Maple St', '']) && J(await of('n1')) === J(['Maple St', '']), 'a folder with a project’s name is deleted: its documents are all the project’s', [said, await of('o1')]);
+    await p.click('#toast button'); await p.waitForSelector('.folder-item'); ok(J(await of('o1')) === J(['', 'Maple St']) && J(await of('n1')) === J(['Maple St', 'Maple St']), 'Undo: as they were');
+    // one with another name (or deleted before this): the project's page offers what left it
+    await file(['o1', 'n1', 's1'], 'Old job'); await again(); ok(/move to the top of the list/.test(await drop()) && (await of('o1'))[0] === '', 'another folder: its documents move to the list'); await open(p, 'Maple St'); ok(/1 document isn’t on this page yet/.test(await p.textContent('.pp-left')), 'the project’s page says one that was with its documents isn’t on it');
+    if (OUT) await p.screenshot({ path: `${OUT}/add-${where}-3.png` });
+    await p.click('.pp-left .p'); await p.waitForSelector('.br-dlg'); ok(J(await p.$$eval('.br-l input:checked', (e) => e.map((x) => x.value))) === J(['o1']), 'that one is ticked'); if (OUT) await p.screenshot({ path: `${OUT}/add-${where}-4.png` }); ok(await p.evaluate(() => { const d = document.querySelector('.br-dlg'); return d.scrollWidth <= d.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth; }), 'the list fits the screen');
+    await p.click('.br-dlg button[value="ok"]'); await p.waitForFunction(() => /is in Maple St/.test(document.querySelector('#toast').textContent)); ok((await of('o1'))[0] === 'Maple St' && !(await p.$('.pp-left')), 'put back');
+    await p.click('#toast button'); await p.waitForSelector('.pp-left'); await p.click('[data-do="skip"]'); await p.reload(); await p.waitForSelector('.pp-top'); ok(!(await p.$('.pp-left')), '“Not now” is remembered');
+    // a folder of projects' folders
+    await list(); await file(['o1'], 'Jobs/Pier 9'); await again(); await drop(); ok(J(await of('o1')) === J(['Pier 9', '']), 'a folder with a project’s folder in it is deleted: its documents are that project’s', await of('o1')); await p.click('#toast button'); await p.waitForSelector('.folder-item'); ok(J(await of('o1')) === J(['', 'Jobs/Pier 9']), 'and Undo');
+    ok(!errs.length, 'no errors', errs); await c.close();
+  }
+}
+
 (async () => {
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), only = process.argv[2], parts = { computer, making, phone, words };
+  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), only = process.argv[2], parts = { computer, making, phone, words, adding };
   for (const [k, f] of Object.entries(parts)) if (!only || only === k) { try { await f(browser); } catch (e) { ok(false, `${k} ran to its end`, (e.stack || e.message).split('\n').slice(0, 6).join(' | ')); } }
   await browser.close(); console.log(failed ? `\n${failed} failed` : '\nAll passed'); process.exit(failed ? 1 : 0);
 })();

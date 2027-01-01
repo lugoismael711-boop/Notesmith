@@ -313,6 +313,8 @@ const google = {
     }
     return it;
   },
+  /** What's in Drive's bin of Notesmith's: what it put there itself, and what was deleted in Drive. */
+  async bin() { return (await search('trashed = true', FIELDS)).map(asItem); },
   /** To Drive's bin, if it's still that version (30 days, then Google empties it). */
   async remove(dir, name, tag, id = ids.get(dir + '/' + name)) {
     const is = await this.still(dir, name, id);

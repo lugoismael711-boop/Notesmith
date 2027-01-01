@@ -29,7 +29,7 @@ export { mergeDocs };
 
 /** What's synced of a journal day or a page. */
 export function content(n) {
-  return { title: n.title || '', folder: n.folder || '', items: (n.items || []).map((x) => ({ id: x.id, text: x.text, indent: x.indent | 0 })) };
+  return { title: n.title || '', folder: n.folder || '', ...(n.project ? { project: n.project } : {}), items: (n.items || []).map((x) => ({ id: x.id, text: x.text, indent: x.indent | 0 })) };
 }
 const same = (a, b) => canon(a) === canon(b);
 const sameItem = (a, b) => !!a && !!b && a.text === b.text && a.indent === b.indent;
@@ -71,7 +71,8 @@ export function mergeItems(base, mine, theirs, mineNewer) {
 }
 export function merge(base, mine, theirs, mineNewer) {
   const pick = (k) => (base && mine[k] !== base[k] ? mine[k] : base && theirs[k] !== base[k] ? theirs[k] : mineNewer ? mine[k] : theirs[k]);
-  return { title: pick('title'), folder: pick('folder'), items: mergeItems(base && base.items, mine.items, theirs.items, mineNewer) };
+  const project = pick('project');
+  return { title: pick('title'), folder: pick('folder'), ...(project ? { project } : {}), items: mergeItems(base && base.items, mine.items, theirs.items, mineNewer) };
 }
 
 // ---------- what's synced, and how ----------
@@ -82,7 +83,7 @@ function docContent(n) { const { updated, ...rest } = n; return clone(rest); }
 const KINDS = {
   line: {                       // a journal day, a page: lines
     dir: 'notes', content,
-    unpack: (d) => ({ title: d.title || '', folder: d.folder || '', items: (d.items || []).map((x) => ({ id: String(x.id), text: String(x.text || ''), indent: x.indent | 0 })) }),
+    unpack: (d) => ({ title: d.title || '', folder: d.folder || '', ...(d.project ? { project: String(d.project) } : {}), items: (d.items || []).map((x) => ({ id: String(x.id), text: String(x.text || ''), indent: x.indent | 0 })) }),
     pack: (n, c, files) => ({ v: 1, type: n.type, ...(n.day ? { day: n.day } : {}), id: n.id, ...c, created: n.created, updated: n.updated, ...(files ? { files } : {}) }),
     written: (n) => (n.items || []).some((x) => x.text.trim()),
     merge(base, mine, theirs, newer) {
@@ -288,6 +289,47 @@ async function keepOlder(note) {
   const id = 'n' + random(12), title = String(note.title || 'Untitled').trim() || 'Untitled';
   await setState({ key: 'older:' + id, title, text: JSON.stringify({ app: 'Notesmith', format: 1, exported: new Date().toISOString(), notes: [{ ...note, id, title: title + ' (older copy)', updated: new Date().toISOString() }] }) });
   hooks.kept(note);
+}
+
+// ---------- deleted, and brought back ----------
+
+/** Documents and pages in the bin of the person's Drive, the newest of each, latest first: [{ key, data, doc, updated }]. null: it can't be looked in from here (OneDrive's). */
+export async function deletedNotes() {
+  const C = cloud();
+  if (!signedIn() || !C.bin) return null;
+  while (running) await running;
+  const have = new Set(hooks.notes().map(hooks.keyOf)), newest = new Map(), bin = new Map(), out = [];
+  for (const it of await C.bin()) {
+    const was = bin.get(it.name);
+    if (!was || (was.lastModifiedDateTime || '') < (it.lastModifiedDateTime || '')) bin.set(it.name, it);
+  }
+  for (const [name, it] of bin) { const m = /^((?:doc|page)-.+)\.json$/.exec(name); if (m && !have.has(m[1])) newest.set(m[1], it); }
+  const list = [...newest].sort((a, b) => ((a[1].lastModifiedDateTime || '') < (b[1].lastModifiedDateTime || '') ? 1 : -1)).slice(0, 200);
+  await pool(list, 4, async ([key, it]) => {
+    const data = await download(it).catch((e) => { if (e.code === 'net' || e.code === 'signin') throw e; return null; }), k = kindOf(key), doc = data && !(data.v > 1) ? k.unpack(data, key) : null;
+    if (doc && k.written(doc)) out.push({ key, data, doc, bin, updated: data.updated || '' });
+  });
+  return out.sort((a, b) => (a.updated < b.updated ? 1 : -1));
+}
+/** One of those, in the notebook again, with its photos and files (sent up again with the next sync). `change` is done to it first. Returns it. */
+export async function bringBack({ key, data, doc, bin }, change = () => {}) {
+  const C = cloud();
+  learn(data.files);
+  for (const [id, f] of Object.entries(data.files || {})) {
+    const it = bin.get(nameOf(id, f));
+    if (!it || await media.meta(id) || await C.find('files', nameOf(id, f))) continue;      // (here, or still there: it comes by itself)
+    const rec = { id, name: f.name, type: f.type, size: f.size, thumb: null };
+    for (const k of ['kind', 'w', 'h', 'added', 'taken', 'modified', 'linked']) if (f[k]) rec[k] = f[k];
+    rec.blob = new Blob([(await C.get(it, true)).blob], { type: f.type || 'application/octet-stream' });
+    await dropState('m:' + id);
+    await media.put(rec);
+  }
+  const have = hooks.notes().find((n) => hooks.keyOf(n) === key);
+  if (have) return have;                           // come back meanwhile
+  change(doc);
+  const n = hooks.apply(key, data, null, doc);
+  changed(key);
+  return n;
 }
 
 // ---------- photos and files ----------

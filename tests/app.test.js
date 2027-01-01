@@ -1893,7 +1893,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await dp.click('.menu [data-v="flat"]');
     await dp.click('.folder-item[data-folder="Projects"] .fo-more');
     await dp.click('.menu [data-v="delete"]');
-    ok((await dp.textContent('.dlg')).includes('1 document move to the top of the list'), 'delete a folder: it says where its documents go');
+    ok((await dp.textContent('.dlg')).includes('1 document moves to the top of the list'), 'delete a folder: it says where its documents go');
     await dp.click('.dlg button[value="ok"]');
     await dp.waitForFunction(() => !document.querySelector('.folder-item[data-folder="Projects"]'));
     ok(await folderOf('OAC meeting #13') === '' && (await names()).join() === 'Personal', '…they’re at the top, and the folder’s gone');
