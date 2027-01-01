@@ -65,6 +65,16 @@ async function everywhere(browser) {
   ok(await ph.p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'and it fits the phone');
   if (process.env.OUT) { await ph.p.evaluate(() => { location.hash = ''; }); await ph.p.screenshot({ path: process.env.OUT + '/phone-list.png' }); await pc.p.screenshot({ path: process.env.OUT + '/pc-list.png' }); }
 
+  // people's addresses, and when items were followed up
+  const kept = (d, v) => d.p.evaluate((v) => { if (v) for (const [k, o] of Object.entries(v)) localStorage.setItem(k, JSON.stringify(o)); return ['contacts', 'chased'].map((k) => JSON.parse(localStorage.getItem(k) || '{}')); }, v);
+  const MP = { 'maria lopez': { name: 'Maria Lopez', email: 'maria@example.com', also: 'M. Lopez' } }, DC = { 'dana cole': { name: 'Dana Cole', email: 'dana@example.com', also: '' } }, near = (() => { const t = new Date(); t.setDate(t.getDate() - 2); return t.toISOString().slice(0, 10); })();
+  await kept(pc, { contacts: MP, chased: { a1: near } }); await pc.sync(); await kept(ph, { contacts: DC }); await ph.sync(); await ph.sync(); await pc.sync();
+  const [k1, k2] = [await kept(pc), await kept(ph)]; ok(J(k1) === J(k2) || (Object.keys(k1[0]).sort().join() === Object.keys(k2[0]).sort().join() && k1[1].a1 === k2[1].a1), 'people’s addresses and follow-ups: the same on both', [k1, k2]); ok(k2[0]['maria lopez'].email === 'maria@example.com' && k1[0]['dana cole'].email === 'dana@example.com' && k2[1].a1 === near, 'those of each, put together', [k1, k2]);
+  // an older Notesmith sends settings without them: they stay, and go back up
+  const SK = 'documents/settings.json', so = JSON.parse(ms.drive.get(SK).text); delete so.settings.contacts; delete so.settings.chased; ms.drive.set(SK, { text: JSON.stringify(so), etag: '"{older},9"' });
+  await pc.sync(); await pc.sync(); const sb = JSON.parse(ms.drive.get(SK).text).settings; ok((await kept(pc))[0]['maria lopez'].email === 'maria@example.com' && Object.keys(sb.contacts || {}).length === 2 && sb.chased.a1 === near, 'an older Notesmith doesn’t take them away', [await kept(pc), sb.contacts]);
+  await ph.sync(); ok(Object.keys((await kept(ph))[0]).length === 2, 'on the phone too', await kept(ph));
+
   // a document from before a while (60 days): its photo comes when it's opened
   const has = (d, id) => d.p.evaluate(async (id) => { const db = await new Promise((res) => { const r = indexedDB.open('notesmith'); r.onsuccess = () => res(r.result); }); const g = await new Promise((res) => { const r = db.transaction('media').objectStore('media').get(id); r.onsuccess = () => res(r.result); }); db.close(); return !!g; }, id);
   const old = await device(browser, ms, tablet);

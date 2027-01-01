@@ -266,7 +266,7 @@ export function openTasksBefore(all, day) {
 
 /**
  * Draw a day in `box`. `ctx`: { note, all(), change(coalesce) (before a change: for undo), saved() (after),
- * openDay(day), openPage(title), searchTag(tag), saveOther(note), today(), mine() (today's page is drawn: fill .jn-mine) }.
+ * openDay(day), openPage(title), searchTag(tag), saveOther(note), today(), mine() (today's page is drawn: fill .jn-mine and .jn-wait) }.
  */
 export function renderJournal(box, ctx) {
   // what's being written in the writing area stays, if the page is drawn again meanwhile (a sync…)
@@ -304,7 +304,7 @@ export function renderJournal(box, ctx) {
     ${carried.length ? `<details class="jn-carry" open><summary>Still to do from earlier days <span class="jn-count">${carried.length}</span></summary><ul role="list">${carried.map(({ note, item }) => {
       const l = mdLine(taskOf(item.text).rest);
       return `<li class="jn-ci" data-note="${esc(note.id)}" data-item="${esc(item.id)}"><button type="button" class="jn-box" aria-pressed="false" aria-label="Done"></button><span class="jn-md ${l.cls}">${l.html}</span><a href="#" class="jn-from" data-day="${esc(note.day)}">${esc(dayShort(note.day))}</a></li>`;
-    }).join('')}</ul></details>` : ''}${isToday ? '<div class="jn-mine"></div>' : ''}`;
+    }).join('')}</ul></details>` : ''}${isToday ? '<div class="jn-mine"></div><div class="jn-wait"></div>' : ''}`;
   if (isToday && ctx.mine) ctx.mine();       // the action items of meetings you're responsible for (js/app.js)
   const ul = box.querySelector('.jn-items');
   for (const it of items) ul.append(itemEl(it, items.length === 1));

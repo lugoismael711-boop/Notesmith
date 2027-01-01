@@ -157,6 +157,16 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   ok((await main(() => global.__opened)).some((p) => p.endsWith('.eml')), 'opened in the email program (Outlook is used first, where it’s there)');
   ok(mail.includes(Buffer.from(fs.readFileSync(moved)).toString('base64').slice(0, 20)), 'the files as they are now');
 
+  console.log('Waiting on others: a follow-up, drafted');
+  {
+    await app.evaluate(({ shell }) => { global.__links = []; shell.openExternal = async (u) => { global.__links.push(u); }; });
+    const send = (o) => page.evaluate((o) => window.notesmithDesktop.draft(o), o), r1 = await send({ to: 'maria@example.com; tom@example.com', subject: 'Open items: Maple St', html: '<p>x</p>', text: 'Hi Maria,\n\n• 1.01 Cut sheets' });
+    const link = (await main(() => global.__links))[0] || '';
+    ok(r1.how === 'mail' && link === `mailto:maria@example.com,tom@example.com?subject=${encodeURIComponent('Open items: Maple St')}&body=${encodeURIComponent('Hi Maria,\r\n\r\n• 1.01 Cut sheets')}`, 'no Outlook there: a new email in the computer’s email program, filled in (Outlook is used first, where it’s there)');
+    const r2 = await send({ to: 'maria@example.com; tom@example.com', subject: 'A long one', html: '<ul><li>1.01 Cut sheets</li></ul>', text: 'x'.repeat(3000) }), file = r2.eml && fs.readFileSync(r2.eml, 'latin1');
+    ok(r2.how === 'eml' && /^X-Unsent: 1\r\nTo: maria@example\.com, tom@example\.com\r\n/.test(file) && file.includes(Buffer.from('<ul><li>1.01 Cut sheets</li></ul>').toString('base64')) && (await main(() => global.__links)).length === 1, 'too long for a link: a draft email file, addressed');
+  }
+
   console.log('A file attached to an action item: what was provided');
   const proof = path.join(jobs, 'RFIs', 'Door hardware transmittal.pdf');
   fs.copyFileSync(path.join(FX, 'plan.pdf'), proof);

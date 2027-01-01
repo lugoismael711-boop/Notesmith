@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('notesmithDesktop', {
   saveRecording: (name, data) => ipcRenderer.invoke('save-recording', { name, data }),
   pdf: (html, name, files, print) => ipcRenderer.invoke('pdf', { html, name, files, print }),
   email: (o) => ipcRenderer.invoke('email', o),
+  draft: (o) => ipcRenderer.invoke('draft', o),
   info: () => ipcRenderer.invoke('info'),
   onUpdate: (cb) => ipcRenderer.on('update-ready', (_e, v) => cb(v)),
   installUpdate: () => ipcRenderer.invoke('install-update'),
