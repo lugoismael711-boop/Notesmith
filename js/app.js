@@ -19,7 +19,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.50.0';
+export const VERSION = '1.51.0';
 
 // ---------- state ----------
 
@@ -1571,6 +1571,8 @@ async function syncDialog() {
   else if (r.value === 'out' && await confirmBox('Sign out? Your notes stay on this device; they just stop syncing.', 'Sign out', false)) { await S.signOut(); toast('Signed out'); }
 }
 const GOOGLE_CLIENTS = 'https://console.cloud.google.com/auth/clients';
+/** A client ID and a client secret, found in whatever was copied from Google's page. */
+const fromGoogle = (t) => ({ id: (/[\w-]+\.apps\.googleusercontent\.com/.exec(t) || [''])[0], secret: (/GOCSPX-[\w-]+/.exec(t) || [''])[0] });
 /** Sign in: with Google, or with Microsoft. `problem`: why it didn't work just now. */
 async function signInDialog(w = S.which(), problem = '') {
   const google = w === 'google', client = S.googleClient(), W = S.words(w);
@@ -1588,13 +1590,12 @@ async function signInDialog(w = S.which(), problem = '') {
     onOpen: (d) => {
       d.querySelector('#other-cloud').addEventListener('click', () => d.close('other'));
       const i = d.querySelector('#g-id'), k = d.querySelector('#g-secret');
-      // the ID and the secret pasted together, into either box: each goes to its own
-      for (const x of [i, k]) if (x) x.addEventListener('input', () => {
-        const id = /[\w-]+\.apps\.googleusercontent\.com/.exec(x.value), sec = /GOCSPX-[\w-]+/.exec(x.value);
-        if (!id || !sec) return;
-        if (i) i.value = id[0];
-        if (k) k.value = sec[0];
-      });
+      // pasted with its label, with quotes, or the ID and the secret together: each goes to its own box, by itself
+      const put = (t) => { const g = fromGoogle(t), is = !!((i && g.id) || (k && g.secret)); if (i && g.id) i.value = g.id; if (k && g.secret) k.value = g.secret; return is; };
+      for (const x of [i, k]) if (x) {
+        x.addEventListener('paste', (e) => { if (put((e.clipboardData && e.clipboardData.getData('text')) || '')) e.preventDefault(); });
+        x.addEventListener('input', () => { const g = fromGoogle(x.value), v = x.value.trim(); if ((g.id && g.id !== v) || (g.secret && g.secret !== v)) put(x.value); });
+      }
     },
   });
   if (r.value === 'other') return signInDialog(google ? 'ms' : 'google');
@@ -1604,7 +1605,7 @@ async function signInDialog(w = S.which(), problem = '') {
     const id = needId ? val('g-id') : client.id, secret = needSecret ? val('g-secret') : client.secret;
     S.setGoogleClient(id, secret);
     if (!/^\S+\.apps\.googleusercontent\.com$/.test(id)) return signInDialog(w, 'That isn’t a client ID from Google: it ends in .apps.googleusercontent.com.');
-    if (!/^\S{10,}$/.test(secret)) return signInDialog(w, 'Enter the client secret from Google too.');
+    if (!/^[\w-]{10,}$/.test(secret)) return signInDialog(w, !secret ? 'The client secret is missing.' : /googleusercontent/.test(secret) ? 'That’s the client ID. This box is for the client secret, which starts with GOCSPX-.' : 'That isn’t the whole client secret: it starts with GOCSPX-. Google shows all of it only when it’s made, so if you see dots or stars, use Add secret on Google’s Clients page and copy the new one.');
   } else if (needId) {
     if (!/^[0-9a-f-]{36}$/i.test(val('ms-id'))) return toast('That isn’t an app ID (it looks like 1a2b3c4d-…, 36 characters)');
     localStorage.setItem('msClientId', val('ms-id'));
