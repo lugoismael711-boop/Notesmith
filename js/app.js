@@ -17,11 +17,12 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import * as FU from './follow.js';
 import * as PR from './project.js';
+import * as C from './cards.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.56.0';
+export const VERSION = '1.57.0';
 
 // ---------- state ----------
 
@@ -1923,6 +1924,9 @@ new ResizeObserver(() => {
 // On the page, a bar that drops down to the table: under its section's heading (“Last week's action items”), or at
 // the top. Or in a side pane beside the page, to keep adding to while the meeting goes on.
 
+const acBox = $('#ai-card'), acBody = $('.acp-body', acBox);
+let cardOpen = null;             // the item whose card is open (see “the action items as cards”)
+let cardJump = '';               // the meeting being opened at it
 const aiWrap = $('#ai-wrap'), aiFold = $('#ai-fold'), aiSide = $('#ai-side'), aiSideBody = $('.ais-body', aiSide);
 const aiSideOn = () => pref('aiSide', 'off') === 'on';
 function aiOpenMap() { try { const o = JSON.parse(pref('aiOpen', '{}')); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
@@ -2013,6 +2017,7 @@ aiFold.addEventListener('click', (e) => {
 
 let aiLastId = null;
 function renderActions() {
+  const at = newCardAt();
   // the same meeting again (a note dropped down, an item checked…): the page stays where it is
   // (long items wrap: while they're measured, the page is briefly shorter, and it would scroll up)
   const same = cur && aiLastId === cur.id, sc = $('#note-scroll'), top = sc.scrollTop, ptop = aiSideBody.scrollTop;
@@ -2020,6 +2025,7 @@ function renderActions() {
   try { drawActions(); freezePage(); } finally {
     if (same && sc.scrollTop !== top) sc.scrollTop = top;
     if (same && aiSideBody.scrollTop !== ptop) aiSideBody.scrollTop = ptop;
+    if (same && at) focusNew(at.col, at.text, at.sel);
   }
 }
 // ---------- filtering the action items: by a column (only what's shown; nothing is changed or left out of the minutes) ----------
@@ -2057,8 +2063,8 @@ function setFilter(k, v) {
   renderActions();
 }
 /** A column's filter: tap its title. */
-async function filterMenu(btn) {
-  const f = filterOf(), acts = noteActions().filter((a) => a.text.trim()), k = btn.dataset.f, mday = dayOf(meetingDate(cur));
+async function filterMenu(btn, k = btn.dataset.f) {
+  const f = filterOf(), acts = noteActions().filter((a) => a.text.trim()), mday = dayOf(meetingDate(cur));
   const all_ = (key) => ({ label: 'All', value: key + ':', checked: !f[key] });
   let items;
   if (k === 'item') {
@@ -2088,7 +2094,7 @@ async function filterMenu(btn) {
 }
 function drawActions() {
   const box = actionsBox;
-  if (!cur || !isMeeting(cur)) { box.hidden = true; box.innerHTML = ''; aiWrap.hidden = true; placeActions(); return; }
+  if (!cur || !isMeeting(cur)) { box.hidden = true; box.innerHTML = ''; aiWrap.hidden = true; drawCard(null); placeActions(); return; }
   const acts = noteActions(), im = kbdOn() ? 'text' : 'none', no = meetingNo(cur), key = seriesKey(cur);
   const open = acts.filter((a) => !a.done && a.text.trim()).length;
   const { old, fresh } = actionSections(acts);
@@ -2100,8 +2106,9 @@ function drawActions() {
   const shown = (list) => (filtered ? list.filter((a) => !a.text.trim() || passesFilter(a, f, mday)) : list);
   const oldS = shown(old), freshS = shown(fresh), withText = acts.filter((a) => a.text.trim()).length;
   const none = '<p class="ai-none">Nothing here matches the filter.</p>';
-  const row = (a) => {
-    const num = itemNum(a, no), h = a.carried ? itemHistory(a.id, cur) : [], down = aiNotesOpen.has(cur.id + ':' + a.id);
+  const cards = cardsOn(), by = cardsBy();
+  const row = (a) => {                                 // (a card, opened, is its row with everything on it)
+    const num = itemNum(a, no), h = a.carried ? itemHistory(a.id, cur) : [], down = cards || aiNotesOpen.has(cur.id + ':' + a.id);
     // the notes, folded: the latest one (this meeting's, or the last meeting's) and the status, at a glance
     const lastNote = a.note.trim() || ([...h].reverse().find((e) => e.note) || {}).note || '';
     const peek = [a.status !== 'open' ? STATUSES[a.status] : '', lastNote.split('\n')[0], a.nextAct.trim() ? 'Next: ' + a.nextAct.trim().split('\n')[0] : ''].filter(Boolean).join(' · ');
@@ -2147,9 +2154,15 @@ function drawActions() {
     </div>`;
   };
   const m = meetingOf(cur);
-  box.innerHTML = `${key ? `<div class="ai-title"><button type="button" class="ai-log">☰ ${esc(m.series || cur.project || 'Series')} log</button></div>` : ''}
+  const sx = (v, l) => `<button type="button" data-view="${v}" aria-pressed="${cards === (v === 'cards')}">${l}</button>`;
+  const board = box.querySelector('.ac-board'), bx = board && board.dataset.by === by && box.dataset.id === cur.id ? board.scrollLeft : 0;
+  box.dataset.id = cur.id;
+  box.classList.toggle('as-cards', cards);
+  box.innerHTML = `<div class="ai-title"><span class="ai-views" role="group" aria-label="See the action items as">${sx('list', '☰ List')}${sx('cards', '▦ Cards')}</span>${cards
+    ? `<button type="button" class="ac-by" aria-label="Columns by ${C.GROUPS[by]}">By ${C.GROUPS[by].toLowerCase()} ▾</button><button type="button" class="ac-filter ${filtered ? 'on' : ''}">Filter ▾</button>` : ''}${key ? `<button type="button" class="ai-log"><span class="ai-ls">${esc(m.series || cur.project || 'Series')} </span>log</button>` : ''}</div>
     ${filtered ? `<div class="ai-fbar"><span class="ai-fcount">Showing ${[...oldS, ...freshS].filter((a) => a.text.trim()).length} of ${withText}</span>${filterChips(f).map(([k, t]) => `<button type="button" class="ai-fchip" data-clear="${k}" title="Take this filter off">${esc(t)} ✕</button>`).join('')}<button type="button" class="ai-fclear">Clear filters</button></div>` : ''}
-    ${old.length || miss.length ? `<div class="ai-review">
+    ${cards ? `${miss.length ? `<button type="button" class="ai-bring">↓ Bring in ${miss.length} open item${miss.length > 1 ? 's' : ''} from “${esc(noteTitle(prev))}”</button>` : ''}
+    ${C.boardHTML(C.columns([...oldS, ...freshS].filter((a) => a.text.trim() || a.owner || a.note || a.due || a.files.length).map((a) => cardOf(a, no)), by, { today: todayISO(), week: plusDays(todayISO(), 7), me: (n) => +ownerKeys().has(nameKey(n)) }), by, { shut: cardShut, im, still: !!cur.agendaOf })}` : `${old.length || miss.length ? `<div class="ai-review">
       <div class="ai-sec"><b>Review first:</b> open items from earlier meetings${old.length ? ` <span>(${old.filter((a) => !a.done).length} open)</span>` : ''}</div>
       ${miss.length ? `<button type="button" class="ai-bring">↓ Bring in ${miss.length} open item${miss.length > 1 ? 's' : ''} from “${esc(noteTitle(prev))}”</button>` : ''}
       ${old.length ? head + (oldS.length ? oldS.map(row).join('') : none) : ''}
@@ -2157,7 +2170,9 @@ function drawActions() {
     <div class="ai-sec ai-sec-new"><b>New action items</b></div>` : ''}
     ${fresh.length ? head + (freshS.length ? freshS.map(row).join('') : none) : ''}
     ${fresh.length ? '' : `<p class="ai-none">${old.length || miss.length ? 'No new action items yet.' : 'No action items yet.'}</p>`}
-    <button type="button" class="ai-add">＋ Add action item</button>`;
+    <button type="button" class="ai-add">＋ Add action item</button>`}`;
+  if (bx) box.querySelector('.ac-board').scrollLeft = bx;
+  drawCard(cards && cardOpen && acts.find((a) => a.id === cardOpen), row, no);
   // the bar: what's there, at a glance; tap it to drop the table down
   const pane = aiSideOn(), down = pane || isAiOpen(cur), olds = old.filter((a) => !a.done).length;
   const sum = [acts.some((a) => a.text.trim()) ? `${open} open` : 'none yet', olds ? `${olds} from earlier meetings` : '', miss.length ? `${miss.length} to bring in` : ''].filter(Boolean).join(' · ');
@@ -2167,13 +2182,20 @@ function drawActions() {
   aiWrap.hidden = false;
   box.hidden = !down;
   placeActions();
-  for (const t of $$('.ai-note', box)) { const a = actionOf(t), f = a ? getFmt(a, 'note') : []; if (f.length) R.enrich(t, f); }
-  for (const t of $$('.ai-text, .ai-note, .ai-next, .ai-due, .ai-ndue', box)) fitCell(t);
+  for (const t of [...$$('.ai-note', box), ...$$('.ai-note', acBox)]) { const a = actionOf(t), f = a ? getFmt(a, 'note') : []; if (f.length) R.enrich(t, f); }
+  for (const t of [...$$('.ai-text, .ai-note, .ai-next, .ai-due, .ai-ndue', box), ...$$('.ai-text, .ai-note, .ai-next, .ai-due, .ai-ndue', acBox)]) fitCell(t);
 }
 
 /** A new action item (after another one, or at the end), ready to write in. */
 function addAction(afterId) {
   if (!cur) return;
+  if (cardsOn()) {                                     // on the cards: write it where the open ones are
+    if (!aiSideOn()) setAiOpen(cur, true);
+    renderActions();
+    const c = $('.ac-col:not([data-col="none"]) .ac-new', actionsBox), col = $('.ac-col[data-col="none"] .ac-new, .ac-col[data-col="open"] .ac-new', actionsBox) || c;
+    if (col) focusNew(col.closest('.ac-col').dataset.col);
+    return;
+  }
   pushUndo();
   const acts = noteActions();
   if (!aiSideOn()) setAiOpen(cur, true);
@@ -2284,9 +2306,11 @@ function dragRows(box, handle, rowSel, onDrop) {
 }
 
 const actionsEl = $('#note-actions');
+/** What's done to an item works the same in the list and on an open card. */
+const onItems = (type, fn) => { for (const b of [actionsEl, acBox]) b.addEventListener(type, fn); };
 dragRows(actionsEl, '.ai-num', '.ai-row', (row, to, after) => moveAction(row.dataset.ai, to.dataset.ai, after));
-const actionOf = (el) => { const row = el.closest('.ai-row'); return row && cur ? noteActions().find((x) => x.id === row.dataset.ai) : null; };
-actionsEl.addEventListener('input', (e) => {
+const actionOf = (el) => { const row = el.closest('.ai-row, .ac-card'); return row && cur ? noteActions().find((x) => x.id === row.dataset.ai) : null; };
+onItems('input', (e) => {
   const a = actionOf(e.target);
   if (!a) return;
   if (e.target.classList.contains('ai-text')) { pushUndo(true); a.text = e.target.value; fitCell(e.target); }
@@ -2306,7 +2330,7 @@ actionsEl.addEventListener('input', (e) => {
   else return;
   save();
 });
-actionsEl.addEventListener('change', (e) => {
+onItems('change', (e) => {
   if (e.target.classList.contains('ai-status')) {
     const a = actionOf(e.target);
     if (!a || a.status === e.target.value) return;
@@ -2402,13 +2426,13 @@ function autoBullet(ta) {
   const lvl = Math.floor(m[1].length / 4);
   ta.setRangeText(L.listItem(lvl, 'bullet', 1, ''), ls, s, 'end');
 }
-actionsEl.addEventListener('focusin', (e) => {
+onItems('focusin', (e) => {
   const t = e.target;
   if (!t.classList || !t.classList.contains('ai-note') || t.readOnly || t.value || R.isSwapping()) return;
   t.value = BULLET;
   t.setSelectionRange(BULLET.length, BULLET.length);
 });
-actionsEl.addEventListener('focusout', (e) => {
+onItems('focusout', (e) => {
   const t = e.target;
   if (!t.classList || !t.classList.contains('ai-note') || t.value.trim() !== BULLET.trim() || R.isSwapping()) return;
   t.value = '';
@@ -2416,7 +2440,7 @@ actionsEl.addEventListener('focusout', (e) => {
   if (a && a.note) { a.note = ''; save(); }
 });
 // Enter: the next bullet · Tab: a sub-bullet · Shift+Tab: back out · ⌫ after a bullet: takes it off
-actionsEl.addEventListener('keydown', (e) => {
+onItems('keydown', (e) => {
   const t = e.target;
   if (!t.classList || !t.classList.contains('ai-note') || t.readOnly || e.isComposing) return;
   if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) { if (nextItem(t)) e.preventDefault(); }
@@ -2429,14 +2453,16 @@ actionsEl.addEventListener('keydown', (e) => {
   }
   else if (e.key === 'Backspace') { if (L.listBackspace(t)) e.preventDefault(); }
 });
-actionsEl.addEventListener('keydown', (e) => {
+onItems('keydown', (e) => {
   // Enter in an action item: the next action item
-  if (e.key === 'Enter' && !e.shiftKey && e.target.classList.contains('ai-text')) { e.preventDefault(); addAction(e.target.closest('.ai-row').dataset.ai); }
+  if (e.key === 'Enter' && !e.shiftKey && e.target.classList.contains('ai-text')) { e.preventDefault(); enterItem(e.target); }
   else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.target.closest('.ai-row')) { e.preventDefault(); nudgeAction(e.target.closest('.ai-row').dataset.ai, e.key === 'ArrowUp' ? -1 : 1); }
   else if (e.key === 'Enter' && (e.target.classList.contains('ai-due') || e.target.classList.contains('ai-ndue'))) { e.preventDefault(); e.target.blur(); }
 });
-actionsEl.addEventListener('click', async (e) => {
+onItems('click', async (e) => {
   if (e.target.closest('.ai-add')) return addAction();
+  const vb = e.target.closest('.ai-views [data-view]');
+  if (vb) return showAs(vb.dataset.view);
   const fhb = e.target.closest('.ai-fh');
   if (fhb) return filterMenu(fhb);
   const chip = e.target.closest('.ai-fchip');
@@ -2472,6 +2498,7 @@ actionsEl.addEventListener('click', async (e) => {
     save();
     renderActions();
     renderList();
+    if (cardsOn()) toast(`${itemNum(a, meetingNo(cur))} is ${a.done ? 'closed' : 'open again'}`, 'Undo', undo);
   } else if (e.target.closest('.ai-del')) {
     pushUndo();
     const kept = noteActions().filter((x) => x.id !== a.id);
@@ -2505,11 +2532,242 @@ actionsEl.addEventListener('click', async (e) => {
     } else (nxt ? setNextTarget : setTarget)(a, v === 'clear' ? '' : v.slice(2));
   }
 });
-actionsEl.addEventListener('focusin', (e) => {          // the meeting's people come up as you go to write who's responsible
+onItems('focusin', (e) => {          // the meeting's people come up as you go to write who's responsible
   if (!e.target.classList.contains('ai-owner-in') && !e.target.classList.contains('ai-nowner-in')) return;
   const a = actionOf(e.target), f = e.target.classList.contains('ai-owner-in') ? 'owner' : 'nextOwner';
   if (a && !(rpPop && rpPop.dataset.ai === a.id && rpPop.dataset.f === f)) openParties(a, f);
 });
+
+// ---------- the action items as cards ----------
+// The same items, in columns (by status, by person or by target), as an option beside the list. A card opens with everything
+// on it; on a computer or a tablet it can be dragged to another column. Nothing about the items, or the minutes, changes.
+
+const cardsOn = () => pref('aiView', 'list') === 'cards';
+const cardsBy = () => { const g = pref('aiBy', 'status'); return C.GROUPS[g] ? g : 'status'; };
+const cardFolds = new Map();     // in one list (a phone, the side pane): the columns folded up. What's closed starts folded.
+const cardShut = (k) => (cardFolds.has(k) ? cardFolds.get(k) : k === 'closed');
+/** An item, with what its card says. */
+function cardOf(a, no) {
+  const h = a.carried ? itemHistory(a.id, cur) : [];
+  return { a, num: itemNum(a, no), from: a.carried && a.from ? a.from : 0, parties: partiesOf(a.owner), late: isOverdue(a), due: isISODay(a.due) && a.due.slice(0, 4) === todayISO().slice(0, 4) ? fmtDue(a.due).replace(/\/\d+$/, '') : a.due && fmtDue(a.due), next: a.status === 'closed' ? '' : a.nextAct.trim().split('\n')[0],
+    notes: h.filter((e) => e.note).length + (a.note.trim() ? 1 : 0), clips: a.files.length + h.reduce((k, e) => k + e.files.length, 0) };
+}
+function showAs(v) {
+  if (v === pref('aiView', 'list')) return;
+  setPref('aiView', v === 'cards' ? 'cards' : 'list');
+  cardOpen = null;
+  renderActions();
+}
+/** An open card: its row, with its notes, files and next action, over the page. */
+function drawCard(a, row, no) {
+  if (!a) { cardOpen = null; if (!acBox.hidden) { acBox.hidden = true; acBody.innerHTML = ''; } return; }
+  const was = !acBox.hidden, top = acBody.scrollTop, label = seriesLabel(cur) || noteTitle(cur);
+  $('.cs-name', acBox).textContent = `Action item ${itemNum(a, no)}`;
+  $('.cs-sub', acBox).textContent = a.carried && a.from ? `${label} · from #${a.from}` : label;
+  acBody.innerHTML = row(a);
+  acBox.hidden = false;
+  acBody.scrollTop = was ? top : 0;
+}
+function openCard(id) {
+  cardOpen = id;
+  closeParties();
+  renderActions();
+  if (!acBox.hidden) $('.acp', acBox).focus({ preventScroll: true });
+}
+function closeCard() {
+  const id = cardOpen;
+  if (!id) return;
+  if (acBox.contains(document.activeElement)) document.activeElement.blur();     // what's being written is kept
+  closeParties();
+  cardOpen = null;
+  renderActions();
+  const c = $(`.ac-card[data-ai="${CSS.escape(id)}"] .ac-open`, actionsBox);
+  if (c && c.offsetParent) c.focus({ preventScroll: true });
+}
+acBox.addEventListener('click', (e) => { if (e.target === acBox || e.target.closest('.acp-close')) closeCard(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || acBox.hidden || document.querySelector('.menu, .rp-pop, dialog[open], .file-viewer, .viewer')) return;
+  e.preventDefault(); closeCard();
+});
+/** Enter in an item's words: the next item; on a card, they're done. */
+function enterItem(t) { if (t.closest('#ai-card')) t.blur(); else addAction(t.closest('.ai-row').dataset.ai); }
+
+// writing a new one at the foot of a column: it's an item as it's written; Enter starts the next
+const newCardAt = () => { const t = document.activeElement; return t && t.classList && t.classList.contains('ac-new') && t.isConnected ? { col: t.closest('.ac-col').dataset.col, text: t.dataset.ai ? '' : t.value, sel: t.selectionStart } : null; };
+function focusNew(col, text = '', sel = 0) {
+  const t = $(`.ac-col[data-col="${CSS.escape(col)}"] .ac-new`, actionsBox);
+  if (!t) return;
+  if (text) { t.value = text; fitCell(t); }
+  t.focus({ preventScroll: true });
+  try { t.setSelectionRange(sel, sel); } catch { /* fine */ }
+  t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function writeCard(t) {
+  const acts = noteActions(), text = t.value, a = t.dataset.ai && acts.find((x) => x.id === t.dataset.ai);
+  fitCell(t);
+  if (a) { pushUndo(true); a.text = text; save(); return; }
+  if (!text.trim()) return;
+  pushUndo();
+  const b = { id: uid('a'), text, owner: t.closest('.ac-col').dataset.name || '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '', nextDue: '', nextOwner: '', files: [],
+    seq: Math.max(0, ...acts.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1, note: '' };
+  acts.push(b);
+  t.dataset.ai = b.id;
+  save();
+}
+/** What was written becomes its card (`again`: ready for the next one). */
+function addedCard(t, again) {
+  const id = t.dataset.ai, col = t.closest('.ac-col').dataset.col, there = t.isConnected;
+  if (!id) return;
+  const a = noteActions().find((x) => x.id === id);
+  if (a && !a.text.trim()) cur.meeting.actions = noteActions().filter((x) => x !== a);      // it was all rubbed out
+  else if (a && a.text !== a.text.trim()) a.text = a.text.trim();
+  Reflect.deleteProperty(t.dataset, 'ai');
+  t.value = '';
+  save();
+  if (there) renderActions();
+  renderList();
+  if (again) focusNew(col);
+}
+let tapUp = 0, tapped = false;
+document.addEventListener('pointerdown', () => { tapped = true; }, { capture: true, passive: true });
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => { tapped = false; tapUp = performance.now(); }, { capture: true, passive: true });
+/** After the tap that's going on has done what it does (drawing again under it would lose it). */
+function afterTap(run) { const go = () => { if (tapped || performance.now() - tapUp < 120) setTimeout(go, 60); else run(); }; go(); }
+actionsBox.addEventListener('input', (e) => { if (e.target.classList.contains('ac-new')) writeCard(e.target); });
+actionsBox.addEventListener('keydown', (e) => {
+  if (!e.target.classList.contains('ac-new') || e.isComposing) return;
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addedCard(e.target, true); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.target.blur(); }
+});
+actionsBox.addEventListener('focusout', (e) => {
+  const t = e.target, n = cur;
+  if (t.classList && t.classList.contains('ac-new') && t.dataset.ai) afterTap(() => { if (cur === n && document.activeElement !== t) addedCard(t); });
+});
+actionsBox.addEventListener('click', async (e) => {
+  if (!cardsOn() || !cur) return;
+  const o = e.target.closest('.ac-open'), h = e.target.closest('.ac-h');
+  if (o) return openCard(o.closest('.ac-card').dataset.ai);
+  if (h) {
+    const c = h.closest('.ac-col'), k = c.dataset.col, v = !c.classList.contains('shut');
+    cardFolds.set(k, v);
+    c.classList.toggle('shut', v);
+    h.setAttribute('aria-expanded', !v);
+    $('.ac-arrow', h).textContent = v ? '▸' : '▾';
+    return;
+  }
+  const b = e.target.closest('.ac-by'), f = e.target.closest('.ac-filter');
+  if (b) {
+    const v = await menu(b, [{ note: 'Columns' }, ...Object.entries(C.GROUPS).map(([k, l]) => ({ label: `By ${l.toLowerCase()}`, value: k, checked: cardsBy() === k }))]);
+    if (v) { setPref('aiBy', v); renderActions(); }
+  } else if (f) {
+    const on = filterOf();
+    const v = await menu(f, [{ note: 'Show only' }, ...[['owner', 'Responsible party…', 'owner'], ['target', 'Target…', 'target'], ['created', 'Created…', 'created'], ['item', 'Status or words…', 'status', 'q']].map(([k, label, ...x]) => ({ label, value: k, checked: x.some((y) => on[y]) }))]);
+    const at = v && $('.ac-filter', actionsBox);
+    if (at) filterMenu(at, v);
+  }
+});
+
+// a card, dragged to another column (or up and down its own): with a mouse or the Pencil at once, with a finger after holding it
+let cd = null;
+function cardOver(x, y) {
+  const at = document.elementFromPoint(x, y), col = at && at.closest('.ac-col'), card = at && at.closest('.ac-card');
+  return { col: col && actionsBox.contains(col) ? col : null, card: card && actionsBox.contains(card) ? card : null };
+}
+function clearCardDrag() {
+  if (!cd) return;
+  clearTimeout(cd.hold); cancelAnimationFrame(cd.raf);
+  if (cd.ghost) cd.ghost.remove();
+  for (const x of $$('.ac-col.drop-here, .ac-card.dragging, .ac-card.drop-before, .ac-card.drop-after', actionsBox)) x.classList.remove('drop-here', 'dragging', 'drop-before', 'drop-after');
+  document.body.classList.remove('dragging-card');
+  cd = null;
+}
+function liftCard() {
+  if (!cd || cd.on) return;
+  cd.on = true;
+  drag = null;                                         // (the page stays still)
+  const b = cd.card.getBoundingClientRect(), g = cd.card.cloneNode(true);
+  cd.dx = cd.x - b.left; cd.dy = cd.y - b.top;
+  g.classList.add('ac-ghost');
+  g.style.width = b.width + 'px';
+  document.body.append(g);
+  cd.ghost = g;
+  cd.card.classList.add('dragging');
+  document.body.classList.add('dragging-card');
+  try { cd.card.setPointerCapture(cd.pid); } catch { /* fine */ }
+  overCard();
+  const roll = () => {                                 // near an edge, what's past it comes into view
+    if (!cd || !cd.on) return;
+    const sc = aiSideOn() ? aiSideBody : $('#note-scroll'), r = sc.getBoundingClientRect(), bd = $('.ac-board', actionsBox), q = bd && bd.getBoundingClientRect();
+    if (cd.y < r.top + 40) sc.scrollTop -= 10; else if (cd.y > r.bottom - 40) sc.scrollTop += 10;
+    if (q) { if (cd.x < Math.max(q.left, r.left) + 36) bd.scrollLeft -= 10; else if (cd.x > Math.min(q.right, r.right) - 36) bd.scrollLeft += 10; }
+    cd.raf = requestAnimationFrame(roll);
+  };
+  cd.raf = requestAnimationFrame(roll);
+}
+function overCard() {
+  cd.ghost.style.transform = `translate(${cd.x - cd.dx}px, ${cd.y - cd.dy}px) rotate(1.5deg)`;
+  const { col, card } = cardOver(cd.x, cd.y), by = cardsBy();
+  for (const x of $$('.ac-col.drop-here, .ac-card.drop-before, .ac-card.drop-after', actionsBox)) x.classList.remove('drop-here', 'drop-before', 'drop-after');
+  cd.to = null; cd.at = null;
+  if (!col) return;
+  if (col !== cd.col) {
+    const a = JSON.parse(JSON.stringify(cd.a));        // would it change anything there?
+    if (!C.moveTo(a, partiesOf(a.owner), by, cd.col.dataset.col, col.dataset.col, col.dataset.name || '', setStatus)) return;
+    cd.to = col; col.classList.add('drop-here');
+  } else if (card && card !== cd.card && by !== 'target' && col.dataset.col !== 'closed') {
+    const { old } = actionSections(noteActions()), isOld = (id) => old.some((x) => x.id === id);
+    if (isOld(card.dataset.ai) !== isOld(cd.a.id)) return;      // those from earlier meetings stay first
+    const b = card.getBoundingClientRect();
+    cd.at = card; cd.after = cd.y > b.top + b.height / 2;
+    card.classList.add(cd.after ? 'drop-after' : 'drop-before');
+  }
+}
+function dropCard() {
+  const { to, at, after, col } = cd, a = noteActions().find((x) => x.id === cd.a.id);
+  clearCardDrag();
+  if (!a) return;
+  if (at) return moveAction(a.id, at.dataset.ai, after);
+  if (!to) return;
+  pushUndo();
+  C.moveTo(a, partiesOf(a.owner), cardsBy(), col.dataset.col, to.dataset.col, to.dataset.name || '', setStatus);
+  save();
+  renderActions();
+  renderList();
+  const num = itemNum(a, meetingNo(cur)), k = to.dataset.col;
+  toast(k === 'closed' ? `${num} is closed` : k === 'hold' ? `${num} is on hold` : k === 'open' ? `${num} is open` : to.dataset.name ? `${num} is ${to.dataset.name}’s` : cardsBy() === 'target' ? `${num} has no set date` : `${num} has no one yet`, 'Undo', undo);
+}
+let cardDropT = -Infinity, cardSlid = false;             // (a scroll that starts on a card, or a tap that stops one, doesn't open it)
+actionsBox.addEventListener('pointerdown', (e) => {
+  const card = e.target.closest('.ac-card');
+  cardSlid = !!glide;
+  if (cd || !card || e.button > 0 || !e.isPrimary || e.target.closest('.ai-check') || !cur || cur.agendaOf) return;
+  const a = actionOf(card);
+  if (!a) return;
+  cd = { card, a, col: card.closest('.ac-col'), x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, pid: e.pointerId, on: false, to: null, at: null,
+    held: e.pointerType === 'touch' || (e.pointerType === 'pen' && !!card.closest('#ai-side')) };
+  if (cd.held) cd.hold = setTimeout(liftCard, 380);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!cd || e.pointerId !== cd.pid) return;
+  const far = Math.hypot(e.clientX - cd.x0, e.clientY - cd.y0);
+  cd.x = e.clientX; cd.y = e.clientY;
+  if (!cd.on) {
+    if (far < (cd.held ? 9 : 6)) return;
+    if (cd.held) { cardSlid = true; return clearCardDrag(); }      // it's scrolling
+    liftCard();
+  }
+  overCard();
+});
+document.addEventListener('pointerup', (e) => { if (!cd || e.pointerId !== cd.pid) return; if (!cd.on) return clearCardDrag(); cardDropT = performance.now(); dropCard(); });
+document.addEventListener('pointercancel', (e) => { if (cd && e.pointerId === cd.pid) clearCardDrag(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && cd && cd.on) { e.preventDefault(); e.stopPropagation(); cardDropT = performance.now(); clearCardDrag(); } }, true);
+actionsBox.addEventListener('touchmove', (e) => { if (cd && cd.on && e.cancelable) e.preventDefault(); }, { passive: false });
+actionsBox.addEventListener('contextmenu', (e) => { if (e.target.closest('.ac-card') && (cd || performance.now() - cardDropT < 600)) e.preventDefault(); });
+actionsBox.addEventListener('click', (e) => {
+  const t = performance.now(), off = t - cardDropT < 350 || (cardSlid && t - tapUp < 400 && e.target.closest('.ac-card'));
+  cardDropT = -Infinity; cardSlid = false;
+  if (off) { e.preventDefault(); e.stopPropagation(); }
+}, true);
 
 // ---------- responsible parties: the meeting's attendees (and the project's people), one or more ----------
 let rpPop = null;
@@ -3794,6 +4052,8 @@ function openNote(id) {
   pad.close();
   const n = all.find((x) => x.id === id);
   const left = cur;
+  if (!n || cardJump !== n.id) drawCard(null);          // an open card closes
+  cardJump = '';
   cur = n || null;
   if (left && J.isOutline(left) && left !== cur && (J.isPage(left) || left.day !== J.dayKey()) && !J.journalLines(left).length) dropEmptyDays();
   hist = { undo: [], redo: [], lastT: 0 };
@@ -4593,7 +4853,7 @@ function runKey(k) {
   const f = document.activeElement;
   // a field of its own (an action item, the Clue notes, the title): the key works there
   const inField = f && f.closest && (f.rich ? f.classList.contains('ai-note') : /^(TEXTAREA|INPUT)$/.test(f.tagName)) && f.type !== 'date' && f.type !== 'number' &&
-    (f.closest('#note-actions, #clue-side, #ai-side') || (f.id === 'note-title' && (k === 'space' || k === 'bksp')));
+    (f.closest('#note-actions, #clue-side, #ai-side, #ai-card') || (f.id === 'note-title' && (k === 'space' || k === 'bksp')));
   if (inField && f.classList.contains('ai-note') && KEYS[k] && k !== 'kbd') {
     lastKeyT = performance.now();
     KEYS[k](f);
@@ -4601,7 +4861,8 @@ function runKey(k) {
   }
   if (inField) {
     lastKeyT = performance.now();
-    if (k === 'enter' && f.classList.contains('ai-text')) addAction(f.closest('.ai-row').dataset.ai);
+    if (k === 'enter' && f.classList.contains('ai-text')) enterItem(f);
+    else if (k === 'enter' && f.classList.contains('ac-new')) addedCard(f, true);
     else if (k === 'enter' && f.classList.contains('cs-input')) addThought();
     else if (k === 'enter' && f.classList.contains('cs-edit')) saveThought(sideEditing, f.value);
     else if (k === 'space') {
@@ -5402,7 +5663,7 @@ function endDrop() {
   showDrop(null);
   dropStops = new Map();
   document.body.classList.remove('dragging-files');
-  for (const x of $$('.ai-notes.drop-here')) x.classList.remove('drop-here');
+  for (const x of $$('.ai-notes.drop-here, .ac-card.drop-here')) x.classList.remove('drop-here');
 }
 document.addEventListener('dragenter', (e) => {
   if (!draggingFiles(e) || innerDrag) return;
@@ -5413,8 +5674,8 @@ document.addEventListener('dragenter', (e) => {
 document.addEventListener('dragover', (e) => {
   if (!draggingFiles(e)) return;
   e.preventDefault();                  // a file dropped anywhere in Notesmith must never open in its place
-  const onItem = !innerDrag && cur && !cur.agendaOf && e.target.closest && e.target.closest('.ai-row .ai-notes');
-  for (const x of $$('.ai-notes.drop-here')) if (x !== onItem) x.classList.remove('drop-here');
+  const onItem = !innerDrag && cur && !cur.agendaOf && e.target.closest && e.target.closest('.ai-row .ai-notes, .ac-card');
+  for (const x of $$('.ai-notes.drop-here, .ac-card.drop-here')) if (x !== onItem) x.classList.remove('drop-here');
   if (onItem) {
     onItem.classList.add('drop-here');
     e.dataTransfer.dropEffect = 'copy';
@@ -5438,7 +5699,7 @@ document.addEventListener('dragleave', (e) => {
 document.addEventListener('drop', (e) => {
   if (!draggingFiles(e)) return;
   e.preventDefault();
-  const onItem = !innerDrag && cur && !cur.agendaOf && e.target.closest && e.target.closest('.ai-row .ai-notes');
+  const onItem = !innerDrag && cur && !cur.agendaOf && e.target.closest && e.target.closest('.ai-row .ai-notes, .ac-card');
   if (onItem) {                        // on an action item's notes: attached to it
     endDrop();
     attachToAction(actionOf(onItem), F.droppedItems(e.dataTransfer));
@@ -5617,11 +5878,12 @@ function openAction(id, aid) {
   if (!n) return;
   if (!aiSideOn()) setAiOpen(n, true);
   aiFilters.delete(n.id);
+  if (cardsOn()) { cardOpen = aid; cardJump = n.id; }
   openNote(n.id);
   location.hash = '#/n/' + n.id;
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    const row = $(`.ai-row[data-ai="${CSS.escape(aid)}"]`);
-    if (row) { row.scrollIntoView({ block: 'center' }); row.classList.add('ai-flash'); }
+    const row = $(`#note-actions [data-ai="${CSS.escape(aid)}"]`);
+    if (row && row.offsetParent) { row.scrollIntoView({ block: 'center' }); row.classList.add('ai-flash'); }
   }));
 }
 function setOwner(name, also = pref('ownerAlso', '')) {
@@ -6200,8 +6462,8 @@ function freezePage() {
   document.body.classList.toggle('frozen', on);
   $('#note-title').readOnly = on;
   if (!on) return;
-  for (const f of $$('#note-page textarea, #note-page .rich, #note-page input, #ai-side textarea, #ai-side .rich, #ai-side input')) f.readOnly = true;
-  for (const f of $$('#note-page select, #ai-side select')) f.disabled = true;
+  for (const f of $$('#note-page textarea, #note-page .rich, #note-page input, #ai-side textarea, #ai-side .rich, #ai-side input, #ai-card textarea, #ai-card .rich, #ai-card input')) f.readOnly = true;
+  for (const f of $$('#note-page select, #ai-side select, #ai-card select')) f.disabled = true;
 }
 
 // ---------- photo sizes ----------
