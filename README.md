@@ -79,13 +79,13 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Photos, notes, meetings, recordings and files:** the newest few of each, and all of them when you ask. ▶ plays a recording there. A file on an action item shows once, however many meetings it's been carried through.
   - **Meetings** are sorted by kind, each with how many there were, when the next one is, and what's open. Tap one for its latest minutes, then **All … meetings, items and topics** for the whole series.
   - **People:** who's on the job, which meetings they're in, and what each one owes. **✉** follows up on this project only. **Edit** adds people and takes them off.
-  - **＋ New note, 📷 Photo** and **🎙 Record** make things that are the project's already. Photos go on one note for the day; a recording gets a note of its own. **🔍** searches just this project.
+  - **＋ New note, 📷 Photo** and **🎙 Record** make things that are the project's already. Photos go on one note for the day; a recording gets a note of its own. **🔍** searches just this project (see *Search*, below).
   - **File a line under a project:** writing on a day or page, tap **＋ Project** by the line (or type `[[Maple St]]`). It shows in the project's notes, and a recording on it in the project's recordings. With only the project's name on a line, the lines under it are what's filed.
 - **A knowledge base, like Logseq.** Pages link to each other, and each shows what links to it.
   - **`[[`** starts a link to a page: pick one as you type, or Enter makes a new one. Click a link to open the page. A **`#tag`** is a page too.
   - **A page** is written like a day: lines, tasks, Markdown. Under it, **Linked references** lists every line, on any day or page, that links to it (with the lines under each). Click one to go there. Rename a page (its title at the top) and every link to it changes too.
   - **`((`** shows a line from another day or page, where you're writing: type a few of its words and pick it. Click it to go to the line. A line shown elsewhere has a count at its right: click it to see where.
-  - **🔍 or Ctrl+K searches everything:** pages, days line by line, and documents. ↑↓ and Enter open one.
+  - **🔍 or Ctrl+K searches everything** (see *Search*, below).
   - ＋ New › **Page** makes one too. Pages are in the list of documents, and can be filed in folders.
 - **Links to files and folders on the computer** (the Windows program), on any day or page:
   - **Drag files or folders onto a line** (from File Explorer or Outlook's saved files) and it gets a link to each, by name. Or **paste a path**: in File Explorer, Shift+right-click › *Copy as path*, then Ctrl+V.
@@ -245,7 +245,12 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - Notesmith only ever reads the files: a preview is built from the file's contents and nothing in a file runs. The copy and export list the files by name, and a backup carries each file's last version, up to 25 MB each.
 - **A big area to write in, on the journal and pages (iPad).** Under the day's lines there's a large lined area to write in with Apple Pencil (Scribble), as much as you like. What's written there goes on the day (or page) as new lines when you tap **↵ Add**, press Return, or tap anywhere else; each line written is a line of the day (Shift+Return starts another line in the area).
 - **🎙 Record sound** (a meeting, a site walk, a thought): **🎙 Record** in the toolbar (on the iPad, 🎙 at the top; or ⋯ › 🎙 Record sound). A bar shows the time and how loud it is, with **Pause**, **Stop** and ✕ (throw it away). Stopped, the recording goes on the page as a sound file named for the note (*OAC Meeting #14 – recording 2026-12-10 10.02.m4a*) and plays there. On a day or a page (📅 Today…), it's a line of its own that plays there, and goes to your other devices; its ⋯ renames it, saves or shares a copy, or deletes it. In the Windows program it's saved in **Documents › Notesmith › Recordings** and linked like any file, so it goes with the minutes by email and in the PDF. What's recorded is kept every few seconds: if the app closes or the iPad sleeps mid-recording, Notesmith offers to keep it the next time it opens. The iPad keeps its screen on while recording; it can't record with Notesmith in the background.
-- **Search** covers note text, photo descriptions and the text added to handwriting.
+- **Search shows the very lines your words are on**, the latest first: in a project (**🔍** on its page), or everywhere (**Ctrl+K**, 🔍 on a day or page, or type in the list's search box and press Enter).
+  - It looks in the minutes, topic by topic, action items and their notes, notes, pages, journal days, photo descriptions, file names, RFIs, submittals and changes, and the text added to handwriting.
+  - **Tap a line** and its document opens there, with the line lit up. Open the search again and it's as you left it.
+  - **Meetings, Action items, Notes & pages, Photos & files** show one kind. An item carried from meeting to meeting shows once, as it stands now.
+  - Several words: all of them, in any order. A topic's name or who an item is with counts too. In quotes, *"gas only"*, they're found together.
+  - In a project, it finds the lines filed under it on days and pages too.
 - **🎧 Focus music.** The 🎧 button at the top (or ⋯ › 🎧 Focus music) plays a YouTube video in a small player in the corner while you work: focus music to start with, or any YouTube link you paste (a video, a live stream or a playlist), kept to pick again from 🎧. It loops, keeps playing as you go from note to note, ▾ folds it down to its bar (the sound goes on), ⏸ pauses, ✕ stops it. It needs the internet; on the iPad, tap play in the player if it doesn't start by itself.
 - **Undo / Redo** for every change. Deleting a photo or a note offers **Undo**.
 - **A reminder to back up.** Your notes are only on this device. When something has changed and the last backup is a week old, a note on the list says so: **Back up now** saves a copy (to Files, say), and **Later** asks again tomorrow. The ⋯ menu says when the last backup was, and turns the reminder off.
@@ -333,6 +338,7 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `about.html`, `privacy.html` | What Google wants an app to have: a page about it, and its privacy policy |
 | `js/merge.js` | Two devices' versions of a document put together |
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
+| `js/find.js` | Search: which lines have the words, and how they're shown |
 | `js/files.js` | Files on the page: linking or copying them, keeping up with changes, and the previews (PDF, Excel, Word, CSV, text, pictures, video, sound) |
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
 | `js/ui.js` | Dialogs, menus, the Undo note |
@@ -370,6 +376,7 @@ node tests/waiting.test.js              # what others owe, and the follow-up ema
 node tests/project.test.js              # a page for each project, lines filed under one, projects added by hand
 node tests/meetings.test.js             # every meeting on one page
 node tests/run.test.js                  # running a meeting, and the companies
+node tests/find.test.js                 # searching
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
 node tests/cards.test.js                # a meeting's action items as cards

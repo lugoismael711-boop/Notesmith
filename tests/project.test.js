@@ -121,7 +121,7 @@ async function computer(browser) {
   const pn = await names(p, 'people'); ok(pn.includes('Lee <Park>') && pn.includes('Typed Only') && !pn.includes('Ann Wu') && pn.includes('Maria Lopez'), 'people are added and taken off', pn);
   // ---- search
   await p.click('[data-do="find"]'); await p.waitForSelector('.qs'); ok((await p.getAttribute('.qs-in', 'placeholder')) === 'Search Maple St' && !/Pier|Not of/.test(await p.textContent('.qs-list')), '🔍 looks in this project only', await p.textContent('.qs-list'));
-  await p.fill('.qs-in', 'crane'); ok(/Crane comes off/.test(await p.textContent('.qs-list')), 'in its lines'); await p.fill('.qs-in', 'storefront'); ok(/Site visit, L2 deck/.test(await p.textContent('.qs-list')), 'and in its photos’ descriptions'); await p.fill('.qs-in', 'piles'); ok(/Nothing found/.test(await p.textContent('.qs-list')), 'and nowhere else'); await p.keyboard.press('Escape');
+  await p.fill('.qs-in', 'crane'); ok(/Crane comes off/.test(await p.textContent('.qs-list')), 'in its lines'); await p.fill('.qs-in', 'storefront'); ok(/Site visit, L2 deck/.test(await p.textContent('.qs-list')), 'and in its photos’ descriptions'); await p.fill('.qs-in', 'piles'); ok(/Nothing in Maple St has “piles”/.test(await p.textContent('.qs-list')), 'and nowhere else'); await p.keyboard.press('Escape');
   ok(!errs.length, 'no errors', errs); await c.close();
 }
 
