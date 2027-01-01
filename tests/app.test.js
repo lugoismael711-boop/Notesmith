@@ -1995,6 +1995,34 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await rp.waitForSelector('#rec-bar', { state: 'detached' });
     await rp.waitForTimeout(500);
     ok(await rp.evaluate(() => window.__notesmith.current.blocks.filter((b) => b.type === 'file').length === 2), '✕ throws it away (asked first)');
+    // on today's page, on an iPhone
+    const ictx = await rb.newContext({ ...devices['iPhone 13'], permissions: ['microphone'] }), ip = await ictx.newPage(), lines = () => ip.evaluate(() => window.__notesmith.current.items.map((x) => x.text));
+    ip.on('pageerror', (e) => errs.push(e.message));
+    const record = async (ms = 1300) => { await ip.click('#rec-top'); await ip.waitForSelector('#rec-bar'); await ip.waitForTimeout(ms); await ip.click('#rec-bar .rec-stop'); await ip.waitForSelector('#rec-bar', { state: 'detached' }); };
+    await ip.goto(URL_); await ip.waitForSelector('#new-day'); await ip.click('#new-day'); await ip.waitForSelector('.jn-today-pill');
+    await record(2300); await ip.waitForSelector('.jn-sound audio[src]', { timeout: 8000 }).catch(() => {});
+    let ls = await lines();
+    ok(ls.length === 1 && /^\[Recording \d{1,2}:\d\d( [AP]M)? · 0:0[23]\]\(sound:f[\w-]+\)$/.test(ls[0]) && /^🎙 Recording/.test(await ip.textContent('.jn-sname')), '🎙 on today’s page: the recording is a line of the day, with the time and how long — ' + ls.join(' | '));
+    ok(await ip.evaluate(async () => { const a = document.querySelector('.jn-sound audio'); a.muted = true; await a.play(); await new Promise((r) => setTimeout(r, 400)); return a.currentTime > 0; }), 'it plays there');
+    ok(await ip.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'and it fits the phone');
+    if (process.env.OUT) await ip.screenshot({ path: process.env.OUT + '/rec-day.png' });
+    // notes written while it plays: it goes on playing
+    await ip.evaluate(() => { const a = document.querySelector('.jn-sound audio'); a.loop = true; window.__a = a; return a.play(); });
+    await ip.fill('.jn-pad', 'Pour moved to Friday'); await ip.click('.jn-padadd'); await ip.waitForTimeout(300);
+    ok((await lines()).length === 2 && await ip.evaluate(() => window.__a.isConnected && !window.__a.paused), 'notes written while it plays: it goes on playing');
+    await ip.click('.jn-sound audio', { position: { x: 5, y: 5 } }); ok(!(await ip.$('.jn-ta')), 'tapping the player doesn’t open its line for writing');
+    await ip.evaluate(() => window.__a.pause());
+    await record(); await ip.waitForFunction(() => document.querySelectorAll('.jn-sound audio[src]').length === 2, null, { timeout: 8000 }).catch(() => {});
+    ls = await lines(); ok(ls.length === 3 && ls[1] === 'Pour moved to Friday' && /sound:/.test(ls[2]), 'another: on a line of its own, after the notes', ls);
+    await ip.click('.jn-sound >> nth=1 >> .jn-smore'); await ip.click('.menu [data-v="name"]'); await ip.fill('#sound-name', 'Call with [Kim]'); await ip.click('.dlg button[value="ok"]'); await ip.waitForFunction(() => !document.querySelector('.dlg'));
+    ok(/^\[Call with {1,2}Kim\]\(sound:/.test((await lines())[2]) && (await ip.locator('.jn-sname').nth(1).textContent()).startsWith('🎙 Call with'), '⋯ › Rename', await lines());
+    await ip.click('.jn-sound >> nth=1 >> .jn-smore'); await ip.click('.menu [data-v="del"]'); await ip.waitForFunction(() => document.querySelectorAll('.jn-sound').length === 1);
+    ok((await lines()).length === 2, '⋯ › Delete'); await ip.click('#toast button'); await ip.waitForFunction(() => document.querySelectorAll('.jn-sound').length === 2); ok((await lines()).length === 3, 'and Undo brings it back');
+    await ip.evaluate(() => window.__notesmith.flush()); await ip.reload(); await ip.waitForFunction(() => document.querySelectorAll('.jn-sound audio[src]').length === 2, null, { timeout: 8000 }).catch(() => {});
+    ok(await ip.locator('.jn-sound audio[src]').count() === 2, 'still there, and playing, after Notesmith is opened again');
+    await ip.click('#rec-top'); await ip.waitForSelector('#rec-bar'); await ip.waitForTimeout(2300); await ip.evaluate(() => dispatchEvent(new Event('pagehide'))); await ip.waitForTimeout(400); await ip.reload();
+    await ip.waitForFunction(() => /cut short/.test(document.querySelector('#toast').textContent), null, { timeout: 6000 }).catch(() => {}); await ip.click('#toast button'); await ip.waitForFunction(() => document.querySelectorAll('.jn-sound').length === 3, null, { timeout: 8000 }).catch(() => {});
+    ok((await lines()).length === 4, 'one cut short: offered, and it goes on its day');
     await rb.close();
   }
 

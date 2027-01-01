@@ -2,7 +2,7 @@
 // (in the Windows program it's saved in Documents › Notesmith › Recordings, and goes with the minutes by email and in the PDF).
 // While recording, what's recorded so far is kept every few seconds, so a recording cut short (the app closed, the iPad
 // went to sleep) can be kept the next time Notesmith opens.
-import { $, el, confirmBox } from './ui.js';
+import { $, el, confirmBox, toast } from './ui.js';
 import { media } from './db.js';
 
 const TYPES = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
@@ -10,7 +10,7 @@ const DRAFT = 'rec-draft';
 export const canRecord = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
 const pickType = () => TYPES.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } }) || '';
 const extFor = (type) => (/webm/.test(type) ? 'weba' : /ogg/.test(type) ? 'ogg' : 'm4a');
-const clock = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+export const clock = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Recording';
 
 let rec = null;
@@ -18,7 +18,7 @@ export const recording = () => !!rec;
 export const recordingNote = () => (rec ? rec.noteId : null);
 const elapsed = () => (rec ? (rec.pauseAt || Date.now()) - rec.started - rec.pausedMs : 0);
 
-/** Start recording, for a note: `onDone(file)` gets the recording when it's stopped. Throws if the microphone can't be used. */
+/** Start recording, for a note: `onDone(file, noteId, { ms, at })` gets the recording when it's stopped (how long, and when it began). Throws if the microphone can't be used. */
 export async function startRecording({ noteId, title, onDone, onChange }) {
   if (rec) return;
   if (!canRecord()) throw new Error('This browser can’t record sound');
@@ -60,13 +60,17 @@ export function stopRecording() {
   if (!rec) return Promise.resolve(null);
   const r = rec;
   return new Promise((res) => {
+    let ms = 0;
     r.mr.addEventListener('stop', async () => {
       const blob = new Blob(r.chunks, { type: r.type }), file = new File([blob], r.name, { type: r.type, lastModified: Date.now() });
+      if (rec === r) keepDraft();          // all of it, until it's on its page
       finish(r);
-      try { await r.onDone(file, r.noteId); } finally { media.delete(DRAFT).catch(() => {}); }
+      try { await r.onDone(file, r.noteId, { ms, at: r.started }); media.delete(DRAFT).catch(() => {}); }
+      catch (e) { toast(`The recording couldn’t be put on its page: ${(e && e.message) || e}. It’s kept, and offered when you next open Notesmith.`, null, null, 12000); }
       res(file);
     }, { once: true });
     if (r.pauseAt) { r.pausedMs += Date.now() - r.pauseAt; r.pauseAt = 0; }
+    ms = Date.now() - r.started - r.pausedMs;
     r.mr.stop();
   });
 }
@@ -146,7 +150,7 @@ export async function leftover() {
   try {
     const d = await media.load(DRAFT);
     if (!d || !d.blob || !d.blob.size) return null;
-    return { file: new File([d.blob], d.name || 'Recording.m4a', { type: d.type || d.blob.type }), noteId: d.noteId, ms: d.ms || 0 };
+    return { file: new File([d.blob], d.name || 'Recording.m4a', { type: d.type || d.blob.type }), noteId: d.noteId, ms: d.ms || 0, at: d.t0 || 0 };
   } catch { return null; }
 }
 export const dropLeftover = () => media.delete(DRAFT).catch(() => {});

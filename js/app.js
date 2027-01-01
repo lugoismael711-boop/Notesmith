@@ -16,10 +16,10 @@ import * as F from './files.js';
 import * as J from './journal.js';
 import * as S from './sync.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
-import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
+import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.52.0';
+export const VERSION = '1.53.0';
 
 // ---------- state ----------
 
@@ -1287,12 +1287,46 @@ const journalCtx = () => ({
   saveOther: (n) => { noteStore.put(JSON.parse(JSON.stringify(n))); renderList(); syncSoon(); },
   syncBadge, openSync: () => syncDialog(),
   mine: () => { mineTicked.clear(); drawMine(); },
-  pageNames, findLines, openLine, renamePage, openFile: openLinkedFile,
+  pageNames, findLines, openLine, renamePage, openFile: openLinkedFile, soundMenu,
   showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch(),
   // a big area to write in with the Pencil: on an iPad (or wherever a Pencil has been used)
   writePad: () => !IS_COMPUTER || penSeen(), inputMode: () => (kbdOn() ? 'text' : 'none'),
 });
 const journalUI = J.wireJournal(journalBox, journalCtx);
+const soundURLs = new Map();
+J.setSoundFinder(async (id) => {
+  if (!soundURLs.has(id)) {
+    const rec = await media.load(id), { file } = rec ? await F.latest(rec) : {};
+    if (!file) return null;
+    soundURLs.set(id, URL.createObjectURL(new Blob([await file.arrayBuffer()], { type: (rec.type || file.type || 'audio/mp4').split(';')[0] })));      // (read into memory: an iPhone doesn't always play one straight from storage)
+  }
+  return soundURLs.get(id);
+});
+/** ⋯ by a recording on a day or page. */
+async function soundMenu(btn, itemId, id) {
+  const n = cur, it = n && J.itemsOf(n).find((x) => x.id === itemId), rec = await media.load(id).catch(() => null);
+  if (!it) return;
+  const v = await menu(btn, [{ label: 'Rename…', value: 'name' }, { label: 'Save or share a copy', value: 'copy', disabled: !rec }, ...(F.IN_PROGRAM && rec && rec.path ? [{ label: 'Show in its folder', value: 'show' }] : []), '-', { label: 'Delete', value: 'del', danger: true }]);
+  if (!v || cur !== n || !n.items.includes(it)) return;
+  if (v === 'show') return window.notesmithDesktop.reveal(rec.path);
+  if (v === 'copy') {
+    const { file } = await F.latest(rec);
+    if (!file) return toast('There’s no copy of this recording here to save.');
+    return shareFile(new File([file], rec.name || 'Recording.m4a', { type: rec.type || file.type }));
+  }
+  let name = null;
+  if (v === 'name') {
+    const r = await dialog({ title: 'Rename the recording', body: `<input id="sound-name" class="info-input" value="${esc(J.soundName(it.text, id))}" aria-label="Name" autocomplete="off">`, buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Rename', value: 'ok', primary: true }], onOpen: (d) => { const i = d.querySelector('#sound-name'); i.focus(); i.select(); i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); } }); } });
+    name = r.value === 'ok' ? r.form.querySelector('#sound-name').value.trim() : '';
+    if (!name || cur !== n || !n.items.includes(it)) return;
+  }
+  pushUndo();
+  it.text = J.renameSound(it.text, id, name);
+  if (name === null && !it.text && n.items.length > 1) n.items = n.items.filter((x) => x !== it);
+  renderDay();
+  save();
+  if (name === null) toast('Recording deleted', 'Undo', undo);
+}
 /** ((id)): the line with that id, anywhere. */
 function lineById(id) {
   for (const n of all) if (J.isOutline(n) && Array.isArray(n.items)) { const it = n.items.find((x) => x.id === id); if (it) return { note: n, item: it }; }
@@ -1369,6 +1403,7 @@ function mediaOf(n) {
   const ids = new Set();
   for (const b of n.blocks || []) { if (b.media) ids.add(b.media); if (b.orig) ids.add(b.orig); }
   for (const a of (n.meeting && Array.isArray(n.meeting.actions) ? n.meeting.actions : [])) for (const f of (Array.isArray(a.files) ? a.files : [])) if (f && f.media) ids.add(f.media);
+  for (const id of J.soundsOf(n)) ids.add(id);
   return [...ids];
 }
 /** Where Notesmith is on the web, for the phone and the tablet. */
@@ -1446,7 +1481,7 @@ S.initSync({
   ready: () => loaded,
   notes: () => all,
   keyOf: syncKey,
-  busy: (n) => (J.isOutline(n) ? n === cur && !!journalUI.editing : docBusy(n)),
+  busy: (n) => (J.isOutline(n) ? n === cur && (!!journalUI.editing || journalUI.playing) : docBusy(n)),
   soon: (ms) => syncSoon(ms),
   tidy: tidyDoc,
   settings: sharedSettings,
@@ -1456,6 +1491,7 @@ S.initSync({
   isHere: async (f) => { if (!F.IN_PROGRAM) return false; const s = await window.notesmithDesktop.stat(f.path); return !s.error && !s.dir; },
   /** A photo or file came: shown, if it's on the open page. */
   got(id) {
+    if (cur && J.isOutline(cur)) journalUI.gotSound(id);
     if (cur && mediaOf(cur).includes(id)) for (const b of cur.blocks) {
       if (b.media !== id) continue;
       const e = $(`#blocks > .blk[data-id="${CSS.escape(b.id)}"]`);
@@ -5176,7 +5212,6 @@ for (const b of $$('#add-rec, #rec-top')) b.addEventListener('click', () => (rec
 async function startRec() {
   if (!cur) { toast('Open a note, then record: the recording goes on its page'); return; }
   if (cur.agendaOf) return;
-  if (J.isOutline(cur) && !F.IN_PROGRAM) { toast('Record in a note: the recording goes on its page'); return; }
   if (!canRecord()) { toast('This browser can’t record sound'); return; }
   try {
     await startRecording({ noteId: cur.id, title: noteTitle(cur), onDone: placeRecording, onChange: recButton });
@@ -5196,20 +5231,24 @@ function recButton() {
   t.setAttribute('aria-label', on ? 'Stop recording' : 'Record sound');
 }
 /** The recording, on the page of the note it was made for (in the program: saved in Documents › Notesmith › Recordings, linked). */
-async function placeRecording(file, noteId) {
+async function placeRecording(file, noteId, { ms = 0, at = 0 } = {}) {
   let item = { file };
   if (F.IN_PROGRAM) {
     try { const p = await window.notesmithDesktop.saveRecording(file.name, await file.arrayBuffer()); if (p) item = { path: p }; }
     catch (e) { toast('The recording couldn’t be saved in Documents: it’s kept in Notesmith instead'); }
   }
-  const n = all.find((x) => x.id === noteId);
+  let n = all.find((x) => x.id === noteId);
+  if (!n) { await openDay(); n = all.find((x) => J.isJournal(x) && x.day === J.dayKey()); }      // its page is gone: on today's
   if (n && (!cur || cur.id !== n.id)) { location.hash = '#/n/' + n.id; openNote(n.id); }
-  if (!cur) return;
   if (J.isOutline(cur)) {
-    if (item.path) { journalUI.addLinks([{ path: item.path, dir: false }]); toast('Recording saved in Documents › Notesmith › Recordings, and linked here', 'Show', () => window.notesmithDesktop.reveal(item.path), 8000); }
+    const rec = await F.newRecord(item), time = new Date(at || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    askPersist();
+    journalUI.addSound(rec.id, `Recording ${time}${ms ? ' · ' + clock(ms) : ''}`);
+    toast(item.path ? 'Recording saved in Documents › Notesmith › Recordings, and here' : 'Recording saved here: tap ▶ to play it', item.path ? 'Show' : null, () => window.notesmithDesktop.reveal(item.path), 8000);
     return;
   }
   const blocks = await addFiles([item]);
+  if (!blocks.length) throw new Error('it couldn’t be saved');
   if (blocks.length) { blocks[0].view = 's'; renderBlocks(); save(); }      // open: the player shows
   if (blocks.length) toast(item.path ? 'Recording saved in Documents › Notesmith › Recordings, and on the page' : 'Recording saved on the page: it plays there', item.path ? 'Show' : null, () => window.notesmithDesktop.reveal(item.path), 8000);
 }
@@ -5219,7 +5258,7 @@ function offerLeftover() {
   leftover().then((l) => {
     if (!l) return;
     const m = Math.round(l.ms / 60000);
-    toast(`A recording was cut short${m ? ` (${m} min)` : ''}: keep what was recorded?`, 'Keep it', async () => { await placeRecording(l.file, l.noteId); dropLeftover(); }, 20000);
+    toast(`A recording was cut short${m ? ` (${m} min)` : ''}: keep what was recorded?`, 'Keep it', async () => { try { await placeRecording(l.file, l.noteId, l); dropLeftover(); } catch (e) { toast('The recording couldn’t be saved: ' + ((e && e.message) || e) + '. It’s still kept.', null, null, 9000); } }, 20000);
   });
 }
 
