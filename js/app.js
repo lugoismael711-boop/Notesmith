@@ -18,6 +18,8 @@ import * as S from './sync.js';
 import * as FU from './follow.js';
 import * as K from './kinds.js';
 import * as RL from './records.js';
+import * as RN from './run.js';
+import * as CO from './company.js';
 import * as CAL from './calendar.js';
 import * as PR from './project.js';
 import * as MT from './meetings.js';
@@ -26,7 +28,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.62.0';
+export const VERSION = '1.63.0';
 
 // ---------- state ----------
 
@@ -294,6 +296,7 @@ function meetingOf(n) {
         nextOwner: String(a.nextOwner || ''),
         files: (Array.isArray(a.files) ? a.files : []).filter((f) => f && f.media).map((f) => ({ id: String(f.id || uid('f')), media: String(f.media), name: String(f.name || 'File') })),
         ...(a.carried ? { carried: true, from: Math.max(0, Math.floor(+a.from || 0)) } : {}),
+        ...(a.topic ? { topic: String(a.topic), under: tidy(a.under) } : {}),      // the topic it was raised under
         // a follow-up of another item (a note on it that became an action item): numbered under it, 1.02.01
         ...(a.parent ? { parent: String(a.parent), pnum: String(a.pnum || ''), sub: Math.max(1, Math.floor(+a.sub || 0)) } : {}) };
     }),
@@ -452,11 +455,12 @@ function nextSections(last) {
 /** Who's responsible for an item's next action: its own party, or the item's. */
 const nextOwnerOf = (a) => partiesOf(a.nextOwner || '').join(', ') || a.owner;
 /** The items of a meeting still to be dealt with, ready to carry over to the next: not closed, with their number and history. */
+const underOf = (a) => (a.topic ? { topic: a.topic, under: a.under || '' } : {});
 function carryFrom(prev) {
   if (!prev) return [];
   const no = meetingNo(prev), acts = meetingOf(prev).actions, open = acts.filter((a) => a.text.trim() && a.status !== 'closed');
   const out = open.map((a) => ({
-    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', nextAct: '', nextDue: '', nextOwner: '', files: [], carried: true, from: a.carried ? a.from : no,
+    id: a.id, text: a.text, owner: a.owner, created: a.created, due: a.due, status: a.status, done: false, seq: a.seq, note: '', nextAct: '', nextDue: '', nextOwner: '', files: [], carried: true, from: a.carried ? a.from : no, ...underOf(a),
     ...(a.parent ? { parent: a.parent, pnum: a.pnum, sub: a.sub } : {}) }));
   // an item's next action becomes its next action item: 1.02's → 1.02.01 (and 1.02.01's → 1.02.02); its notes stay its record
   const used = {}, list = seriesMeetings(seriesKey(prev));
@@ -468,7 +472,7 @@ function carryFrom(prev) {
     const sub = had ? had.sub : Math.max(nextSub(pid, prev, id), (used[pid] || 0) + 1);
     used[pid] = Math.max(used[pid] || 0, sub);
     out.push({ id, text: a.nextAct.trim(), owner: nextOwnerOf(a), created: dayOf(meetingDate(prev)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '', nextOwner: '', files: [],
-      carried: true, from: no, parent: pid, pnum: a.parent ? a.pnum : itemNum(a, no), sub });
+      carried: true, from: no, ...underOf(a), parent: pid, pnum: a.parent ? a.pnum : itemNum(a, no), sub });
   }
   return out;
 }
@@ -806,7 +810,7 @@ function restore(snap) {
   save();
 }
 function undo() {
-  if (!hist.undo.length) return;
+  if (hist.undo.length <= (run ? run.base : 0)) return;      // (a meeting that's run doesn't go back to being the agenda)
   hist.redo.push(snapshot());
   restore(hist.undo.pop());
   hist.lastT = 0;
@@ -820,7 +824,7 @@ function redo() {
   syncUndo();
 }
 function syncUndo() {
-  $('#undo').disabled = !hist.undo.length;
+  $('#undo').disabled = hist.undo.length <= (run ? run.base : 0);
   $('#redo').disabled = !hist.redo.length;
 }
 
@@ -971,7 +975,7 @@ function renderList() {
   const subs = inFolders ? folders.filter((f) => parentOf(f) === here) : [];
   const drag = IS_DESKTOP ? ' draggable="true"' : '';
   let lastGroup = null;
-  ul.innerHTML = projectList(words, inFolders) + subs.map((f) => `<li class="folder-row"><div class="folder-item" data-folder="${esc(f)}">
+  ul.innerHTML = projectList(words, inFolders) + companyList(words) + subs.map((f) => `<li class="folder-row"><div class="folder-item" data-folder="${esc(f)}">
       <button type="button" class="fo-open" aria-label="Folder ${esc(leafOf(f))}"><span class="fo-icon" aria-hidden="true">📁</span><b>${esc(leafOf(f))}</b><span class="fo-count">${counts.get(f) || ''}</span></button>
       <button type="button" class="fo-more" aria-label="Folder ${esc(leafOf(f))}: more" aria-haspopup="menu">⋯</button></div></li>`).join('') +
     (details ? detailRows(shown, { mode, words, inFolders, drag }) : shown.map((n) => {
@@ -997,10 +1001,11 @@ function renderList() {
   count.textContent = words.length ? `${shown.length} found` : k ? `${k} document${k === 1 ? '' : 's'}` : '';
   if (curProject) drawProject();
   if (atMeetings) drawMeetings();
+  if (curCompany !== null) drawCompany();
   const fb = $('#folder-bar');                    // with folders, the count goes on their row (the tools row is full)
   if (!fb.hidden) fb.insertAdjacentHTML('beforeend', `<span class="fb-count">${esc(count.textContent)}</span>`);
   count.hidden = !fb.hidden;
-  if (words.length && !shown.length) ul.innerHTML = projectList(words, inFolders) + `<li class="no-match">No notes match “${esc(q)}”.</li>`;
+  if (words.length && !shown.length) ul.innerHTML = projectList(words, inFolders) + companyList(words) + `<li class="no-match">No notes match “${esc(q)}”.</li>`;
   else if (away.size && !shown.length && !subs.length) {
     const its = [...new Set([...away].filter((n) => !here || (n.folder && within(n.folder, here))).map(projectOf))];
     ul.insertAdjacentHTML('beforeend', `<li class="no-match">${!here || its.length ? `Your documents are in ${here && its.length === 1 ? `the project ${esc(its[0])}` : 'their projects'}${here ? '' : ', above'}.` : 'Nothing filed here yet.'}</li>`);
@@ -1036,6 +1041,8 @@ $('#note-list').addEventListener('click', (e) => {
   if (fo) { if (e.target.closest('.fo-more')) folderMenu(e.target.closest('.fo-more'), fo.dataset.folder); else goFolder(fo.dataset.folder); return; }
   const by = e.target.closest('[data-sort]'), se = e.target.closest('[data-series]'), pr = e.target.closest('[data-open-project]'), ps = e.target.closest('[data-projects]');
   if (pr) return goProject(pr.dataset.openProject);
+  const co = e.target.closest('[data-open-company]');
+  if (co) return goCompany(co.dataset.openCompany);
   if (ps) {           // the projects: folded away, or all of them
     if (ps.dataset.projects === 'add') return addProject();
     if (ps.dataset.projects === 'all') allProjs = true; else setPref('projFold', pref('projFold', 'off') === 'on' ? 'off' : 'on');
@@ -1217,6 +1224,7 @@ async function deleteFolder(p) {
 $('#new-folder').addEventListener('click', () => newFolder(flatList() ? '' : here));
 $('#note-folder').addEventListener('click', (e) => { if (cur) moveToFolder(e.currentTarget, cur); });
 $('#to-minutes').addEventListener('click', () => toMinutes());
+$('#run-btn').addEventListener('click', () => startRun());
 $('#kept-bar').addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) location.hash = '#/n/' + b.dataset.open; });
 
 // on a computer: drag a document onto a folder (or onto 📁 All, out of its folder)
@@ -1309,6 +1317,7 @@ function renderInfo() {
   fo.hidden = !(cur.folder || allFolders().length) || (projApart() && !!projectOf(cur));
   fo.textContent = '📁 ' + (cur.folder ? folderLabel(cur.folder) : 'No folder');
   fo.title = 'Move to a folder';
+  runButton();
   $('#to-minutes').hidden = t.id !== 'agenda' || !!cur.agendaOf;      // after the meeting: the agenda becomes the minutes
   const kb = $('#kept-bar'), copy = cur.agendaOf ? null : agendaCopyOf(cur), mins = cur.agendaOf ? all.find((x) => x.id === cur.agendaOf) : null;
   kb.hidden = !cur.agendaOf && !copy;
@@ -2146,7 +2155,7 @@ function drawActions() {
   const none = '<p class="ai-none">Nothing here matches the filter.</p>';
   const cards = cardsOn(), by = cardsBy();
   const row = (a) => {                                 // (a card, opened, is its row with everything on it)
-    const num = itemNum(a, no), h = a.carried ? itemHistory(a.id, cur) : [], down = cards || aiNotesOpen.has(cur.id + ':' + a.id);
+    const num = itemNum(a, no), h = a.carried ? itemHistory(a.id, cur) : [], down = cards || (!!run && cardOpen === a.id) || aiNotesOpen.has(cur.id + ':' + a.id);
     // the notes, folded: the latest one (this meeting's, or the last meeting's) and the status, at a glance
     const lastNote = a.note.trim() || ([...h].reverse().find((e) => e.note) || {}).note || '';
     const peek = [a.status !== 'open' ? STATUSES[a.status] : '', lastNote.split('\n')[0], a.nextAct.trim() ? 'Next: ' + a.nextAct.trim().split('\n')[0] : ''].filter(Boolean).join(' · ');
@@ -2212,7 +2221,7 @@ function drawActions() {
     ${fresh.length ? '' : `<p class="ai-none">${old.length || miss.length ? 'No new action items yet.' : 'No action items yet.'}</p>`}
     <button type="button" class="ai-add">＋ Add action item</button>`}`;
   if (bx) box.querySelector('.ac-board').scrollLeft = bx;
-  drawCard(cards && cardOpen && acts.find((a) => a.id === cardOpen), row, no);
+  drawCard((cards || run) && cardOpen && acts.find((a) => a.id === cardOpen), row, no);
   // the bar: what's there, at a glance; tap it to drop the table down
   const pane = aiSideOn(), down = pane || isAiOpen(cur), olds = old.filter((a) => !a.done).length;
   const sum = [acts.some((a) => a.text.trim()) ? `${open} open` : 'none yet', olds ? `${olds} from earlier meetings` : '', miss.length ? `${miss.length} to bring in` : ''].filter(Boolean).join(' · ');
@@ -2224,6 +2233,7 @@ function drawActions() {
   placeActions();
   for (const t of [...$$('.ai-note', box), ...$$('.ai-note', acBox)]) { const a = actionOf(t), f = a ? getFmt(a, 'note') : []; if (f.length) R.enrich(t, f); }
   for (const t of [...$$('.ai-text, .ai-note, .ai-next, .ai-due, .ai-ndue', box), ...$$('.ai-text, .ai-note, .ai-next, .ai-due, .ai-ndue', acBox)]) fitCell(t);
+  drawRun();
 }
 
 /** A new action item (after another one, or at the end), ready to write in. */
@@ -2298,7 +2308,7 @@ function spinOff(a) {
   pushUndo();
   const acts = noteActions(), pid = a.parent || a.id;
   const k = { id: uid('a'), text: note, owner: nextOwnerOf(a), created: dayOf(meetingDate(cur)) || todayISO(), due: a.nextDue, status: 'open', done: false, seq: 0, note: '', nextAct: '', nextDue: '', nextOwner: '', files: [],
-    parent: pid, pnum: a.parent ? a.pnum : itemNum(a, meetingNo(cur)), sub: nextSub(pid, cur) };
+    ...underOf(a), parent: pid, pnum: a.parent ? a.pnum : itemNum(a, meetingNo(cur)), sub: nextSub(pid, cur) };
   const sibs = acts.filter((x) => x.id === pid || x.parent === pid);
   acts.splice(sibs.length ? acts.indexOf(sibs[sibs.length - 1]) + 1 : acts.length, 0, k);
   save();
@@ -2888,6 +2898,220 @@ $('#note-meeting').addEventListener('click', (e) => {
   const again = p && $(`#note-meeting [data-att="${p.dataset.att}"]`);
   if (again) again.focus({ preventScroll: true });
 });
+
+// ---------- running a meeting (js/run.js) ----------
+// One topic at a time, over the same page: the rest of it steps aside, and what's written goes where it always does.
+// `cur.run` says when it was started (and ended), so it can be picked up again, on any device.
+
+let run = null, runT = 0, runLock = null;       // { id, step }: step 0 is who's here, then the topics, then wrapping up
+const runTop = $('#run-top'), runNav = $('#run-nav'), runAdd = $('#run-add');
+const RUN_HOURS = 12;
+/** Started, and not finished (or forgotten). */
+const runLive = (n) => !!(n && n.run && n.run.at && !n.run.end && Date.now() - Date.parse(n.run.at) < RUN_HOURS * 36e5);
+/** ▶ on the page: for today's meetings, and an agenda that isn't minutes yet. Any other can be run from ⋯. */
+function runButton() {
+  const b = $('#run-btn'), d = cur && isMeeting(cur) && !cur.agendaOf ? dayOf(meetingDate(cur)) : '', live = runLive(cur), agenda = d && typeOf(cur).id === 'agenda';
+  b.hidden = !live && !(d && !(cur.run && cur.run.end) && (d === todayISO() || (agenda && (d < todayISO() || !meetingOf(cur).when))));
+  b.textContent = live ? '▶ Back to the meeting' : '▶ Run the meeting';
+}
+/** The topics gone over, one at a time: its sections (or the whole page, if it has none). */
+function runTopics() {
+  const secs = sectionsOf(cur.blocks), first = secs.length ? secs[0].start : cur.blocks.length, loose = cur.blocks.slice(0, first);
+  const own = !secs.length || loose.some((b) => b.type !== 'text' || b.text.trim()) ? [{ b: null, head: secs.length ? 'Notes' : 'The meeting', start: 0, end: first }] : [];
+  return [...own, ...secs.map((s) => ({ ...s, head: s.b.head }))];
+}
+const runTopic = () => (run ? runTopics()[run.step - 1] || null : null);
+const underTopic = (a, t) => !!(t && t.b && a.topic && (a.topic === topicOf(t.b) || (a.under && headKey(a.under) === headKey(t.b.head))));
+/** The items that come up with a topic (`null`: those that are under none). */
+function runItems(t) {
+  const ts = runTopics(), acts = noteActions().filter((a) => a.text.trim()), anchor = actionsAnchor(cur), loose = (a) => !ts.some((x) => underTopic(a, x));
+  return acts.filter((a) => (t ? underTopic(a, t) || (loose(a) && (t.b ? t.b === anchor : ts.length === 1)) : loose(a) && !anchor));
+}
+async function startRun() {
+  if (!cur || !isMeeting(cur) || cur.agendaOf) return;
+  const n = cur;
+  if (typeOf(n).id === 'agenda') {
+    const r = await dialog({ title: 'Start the meeting?', body: '<p class="dlg-p">The agenda becomes the minutes, and a copy of it is kept as it was.</p>', buttons: [{ label: 'Cancel', value: 'cancel' }, { label: '▶ Start', value: 'ok', primary: true }] });
+    if (r.value !== 'ok' || cur !== n) return;
+    await toMinutes(true);
+    if (cur !== n) return;
+  }
+  if (!runLive(n)) { n.run = { at: now() }; save(); }
+  run = { id: n.id, step: 0, base: hist.undo.length };
+  syncUndo();
+  closeStylePanel(); closeParties();
+  document.body.classList.add('running');
+  $('#run-name').textContent = seriesLabel(n) || noteTitle(n);
+  runNav.hidden = runTop.hidden = false;
+  clearInterval(runT);
+  runT = setInterval(() => { const c = $('.rn-clock', runTop); if (c && cur && cur.run) c.textContent = runClock(); }, 15000);
+  lockRun();
+  toStep(0);
+}
+/** The screen stays on, where the device allows it. */
+async function lockRun() { try { if (navigator.wakeLock && run && !runLock) { runLock = await navigator.wakeLock.request('screen'); runLock.addEventListener('release', () => { runLock = null; }); if (!run) runLock.release(); } } catch { runLock = null; } }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && run) lockRun(); });
+const runClock = () => { const c = RN.clock(cur.run.at); return /started/.test(c) ? c : `${c} in`; };
+function leaveRun(draw = true) {
+  if (!run) return;
+  closeRunAdd();
+  tidyTopic();
+  run = null;
+  syncUndo();
+  clearInterval(runT);
+  if (runLock) runLock.release().catch(() => {});
+  document.body.classList.remove('running', 'run-topic');
+  runNav.hidden = runTop.hidden = true; runTop.innerHTML = '';
+  if (acBox.contains(document.activeElement)) document.activeElement.blur();
+  cardOpen = null;
+  if (draw && cur) { renderInfo(); renderBlocks(); $('#note-scroll').scrollTop = 0; }
+}
+/** Which blocks are the topic's (the others step aside). */
+function markRun() {
+  const t = runTopic(), ids = new Set(t ? cur.blocks.slice(t.start, t.end).map((b) => b.id) : []);
+  for (const e of $$('#blocks > .blk')) e.classList.toggle('run-off', !!run && !ids.has(e.dataset.id));
+}
+function toStep(k) {
+  if (!run || !cur) return;
+  const ts = runTopics();
+  closeRunAdd(); closeCard();
+  const f = document.activeElement; if (f && f.closest && f.closest('#note-page')) f.blur();      // what's being written is kept
+  tidyTopic();
+  run.step = Math.max(0, Math.min(ts.length + 1, k));
+  document.body.classList.toggle('run-topic', !!runTopic());
+  drawRun();
+  renderBlocks();
+  const t = runTopic(), last = t && cur.blocks.slice(t.start, t.end).filter((b) => b.type === 'text').pop();
+  lastFocus = last ? { id: last.id, s: last.text.length, e: last.text.length } : null;       // a photo or a file goes into this topic
+  $('#note-scroll').scrollTop = 0;
+}
+function drawRun() {
+  if (!run || !cur || cur.id !== run.id) return;
+  const ts = runTopics(), m = meetingOf(cur), no = meetingNo(cur);
+  run.step = Math.min(run.step, ts.length + 1);
+  const t = runTopic(), step = run.step === 0 ? 'start' : t ? 'topic' : 'end', mine = (a) => { const x = ts.find((y) => underTopic(a, y)); return x ? x.head : ''; };
+  const say = (a) => ({ id: a.id, num: itemNum(a, no), text: a.text.trim(), owner: tidy(a.owner), due: a.due && a.status !== 'closed' ? (isOverdue(a) ? `due ${fmtDue(a.due)}, late` : isISODay(a.due) ? `due ${fmtDue(a.due)}` : a.due) : '', late: isOverdue(a), done: a.status === 'closed', hold: a.status === 'hold', note: tidy(a.note.split('\n').map((x) => x.replace(/^\s*[•◦▪‣·]\s*/, '').trim()).filter(Boolean).join(' · ')).slice(0, 160), topic: mine(a) });
+  const acts = noteActions().filter((a) => a.text.trim()), its = step === 'topic' ? runItems(t) : step === 'start' ? acts.filter((a) => a.carried || !mine(a)) : acts;
+  const closed = acts.filter((a) => a.carried && a.status === 'closed').length, nobody = acts.filter((a) => !a.carried && a.status !== 'closed' && !tidy(a.owner)).length, key = seriesKey(cur), list = key ? seriesMeetings(key) : [], usual = step === 'end' && !m.next ? usualNext(key, list) : '';
+  const topics = ts.map((x) => x.head), title = (k) => (k === 0 ? 'Start' : k === ts.length + 1 ? 'Wrap up' : topics[k - 1] || '');
+  const past = t && t.b ? sectionHistory(cur, t.b) : [];
+  const html = RN.topHTML({ past: past.length ? past[0].no : 0, down: !!(t && t.b && pastOpen.has(cur.id + ':' + t.b.id)), photo: !PENCIL, step, k: run.step, of: ts.length, clock: runClock(), steps: Array.from({ length: ts.length + 2 }, (_, k) => (k === run.step ? 'on' : k < run.step ? 'past' : '')),
+    head: step === 'start' ? seriesLabel(cur) || noteTitle(cur) : step === 'end' ? 'Before everyone leaves' : t.head,
+    people: m.attendees.map((a) => ({ ...a, said: a.at ? ATTEND[a.at] : '' })), old: its.filter((a) => a.carried).map(say), fresh: its.filter((a) => !a.carried).map(say),
+    next: m.next ? localInput(m.next) : '', usual: usual ? `The usual time: ${fmtCreated(usual)}` : '',
+    sum: [closed && `${closed} item${closed === 1 ? '' : 's'} closed today`, nobody && `${nobody} new ${nobody === 1 ? 'item has' : 'items have'} nobody responsible yet`, `${openActions(cur)} open in all`].filter(Boolean).join(' · ') });
+  if (runTop.dataset.html !== html) { runTop.innerHTML = html; runTop.dataset.html = html; }
+  const nav = RN.navHTML({ step, prev: run.step > 0 ? title(run.step - 1) : '', next: title(run.step + 1) });
+  if (runNav.dataset.html !== nav) { runNav.innerHTML = nav; runNav.dataset.html = nav; }
+}
+runTop.addEventListener('click', async (e) => {
+  if (!run || !cur) return;
+  const li = e.target.closest('.rn-i'), a = li && noteActions().find((x) => x.id === li.dataset.ai), b = e.target.closest('button');
+  if (!b) return;
+  if (b.matches('.rn-jump')) {
+    const ts = runTopics(), v = await menu(b, [{ label: 'Start: who’s here', value: '0', checked: run.step === 0 }, ...ts.map((t, k) => ({ label: `${k + 1}. ${t.head}${t.b && t.b.closed ? ' (closed)' : ''}`, value: String(k + 1), checked: run.step === k + 1 })), { label: 'Wrap up', value: String(ts.length + 1), checked: run.step === ts.length + 1 }, '-', { label: '＋ Add a topic…', value: 'add' }]);
+    if (v === 'add') { const name = await askSectionName('Add a topic'); if (name && run) { const at = (runTopic() || { end: cur.blocks.length }).end; addSection(name, run.step === 0 ? cur.blocks.length : at); const k = runTopics().findIndex((t) => t.head === name); if (k >= 0) { toStep(k + 1); runNote(); } } } else if (v) toStep(+v);
+  } else if (b.matches('.rn-check') && a) {
+    pushUndo(); setStatus(a, a.status === 'closed' ? 'open' : 'closed'); save(); renderActions(); renderList();
+  } else if (b.matches('.rn-open') && a) openCard(a.id);
+  else if (b.matches('.rn-place') && a) {
+    const ts = runTopics().filter((t) => t.b), v = await menu(b, [{ note: 'Its topic' }, ...ts.map((t, k) => ({ label: t.head, value: String(k), checked: underTopic(a, t) })), ...(a.topic ? ['-', { label: 'None', value: 'none' }] : [])]);
+    if (!v || !run) return;
+    pushUndo();
+    if (v === 'none') { delete a.topic; delete a.under; } else { a.topic = topicOf(ts[+v].b); a.under = ts[+v].b.head; }
+    save(); drawRun();
+  } else if (b.dataset.att || b.matches('.rn-all')) {
+    pushUndo();
+    cur.meeting = meetingOf(cur);
+    if (b.matches('.rn-all')) for (const p of cur.meeting.attendees) p.at = p.at || 'present';
+    else { const p = cur.meeting.attendees[+b.dataset.att], nx = p && ATTEND_NEXT[p.at || '']; if (nx) p.at = nx; else if (p) delete p.at; }
+    save(); drawRun();
+  } else if (b.matches('.rn-past')) {
+    const t = runTopic(), k = t && t.b && cur.id + ':' + t.b.id;
+    if (k) { if (pastOpen.has(k)) pastOpen.delete(k); else pastOpen.add(k); drawRun(); renderBlocks(); }
+  } else if (b.matches('.rn-photo')) $('#add-photo').click();
+  else if (b.matches('.rn-people')) { await editInfo('meeting'); drawRun(); }
+  else if (b.matches('.rn-usual')) { const m = meetingOf(cur), u = usualNext(seriesKey(cur), seriesMeetings(seriesKey(cur))); if (u) { pushUndo(); cur.meeting = { ...m, next: u }; save(); drawRun(); } }
+});
+runTop.addEventListener('change', (e) => {
+  if (!run || !e.target.matches('.rn-next')) return;
+  const d = new Date(e.target.value); pushUndo();
+  cur.meeting = { ...meetingOf(cur), next: isNaN(d) ? '' : d.toISOString() }; save(); drawRun();
+});
+runNav.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });      // (the keyboard stays up, and the buttons stay where they were tapped)
+runNav.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-run]'), v = b && b.dataset.run;
+  if (!v || !run) return;
+  if (v === 'prev' || v === 'next') toStep(run.step + (v === 'next' ? 1 : -1));
+  else if (v === 'note') runNote();
+  else if (v === 'finish') finishRun();
+  else openRunAdd(v);
+});
+$('#run-exit').addEventListener('click', () => leaveRun());
+const runText = () => { const t = runTopic(); return (t && cur.blocks.slice(t.start, t.end).filter((x) => x.type === 'text').pop()) || null; };
+const noEmptyEnd = (v) => v.replace(/(^|\n)[^\S\n]*•\s*$/, '').replace(/\s+$/, '');
+/** A bullet started and left empty isn't kept. */
+function tidyTopic() {
+  const b = run && cur && cur.id === run.id ? runText() : null;
+  if (!b || !/(^|\n)[^\S\n]*•\s*$/.test(b.text)) return;
+  const was = noEmptyEnd(b.text), fmt = cutFmt(getFmt(b), 0, was.length);
+  b.text = was; setFmt(b, fmt); save();
+}
+/** ＋ Note: a new bullet at the end of the topic's notes, ready to write on. `said`: written there for you (a decision). */
+function runNote(said = '') {
+  const b = runText();
+  if (!b) return;
+  const was = noEmptyEnd(b.text), line = { text: BULLET + (said ? 'Decision: ' + said : ''), fmt: said ? [[BULLET.length, BULLET.length + 9, { b: 1 }]] : [] };
+  const j = joinTexts([...(was ? [{ text: was, fmt: cutFmt(getFmt(b), 0, was.length) }] : []), line]);
+  if (j.text !== b.text) { pushUndo(); b.text = j.text; setFmt(b, j.fmt); renderBlocks(); save(); }
+  lastFocus = { id: b.id, s: b.text.length, e: b.text.length };
+  const e = $(`.blk-text[data-id="${CSS.escape(b.id)}"]`), sc = $('#note-scroll').getBoundingClientRect();
+  if (!said) focusText(b.id, b.text.length);
+  const lines = Math.max(1, b.text.split('\n').length), y = e.getBoundingClientRect().top + lines * lineHeight();      // the new line is in view
+  if (y > sc.bottom - 40) $('#note-scroll').scrollTop += y - sc.bottom + sc.height / 2;
+}
+function openRunAdd(kind) {
+  const t = runTopic(), m = meetingOf(cur), me = ownerName(), people = [...m.attendees.filter((a) => a.at !== 'absent').map((a) => a.name)];
+  if (me && !people.some((p) => ownerKeys().has(nameKey(p)))) people.push(me);
+  const nx = m.next ? dayOf(m.next) : '';
+  runAdd.innerHTML = RN.addHTML({ kind, head: t ? t.head : '', people: people.slice(0, 16), dues: [nx ? [`Next meeting, ${fmtDue(nx)}`, nx] : ['Next meeting', 'Prior to next meeting'], ['1 week', plusDays(todayISO(), 7)], ['2 weeks', plusDays(todayISO(), 14)], ['ASAP', 'ASAP']] });
+  runAdd.dataset.kind = kind;
+  $('#toast').hidden = true;
+  runAdd.hidden = false;
+  const ta = $('.rn-text', runAdd);
+  setInputMode(ta);
+  ta.focus({ preventScroll: true });
+}
+function closeRunAdd() { if (runAdd.hidden) return; runAdd.hidden = true; runAdd.innerHTML = ''; }
+function addFromRun() {
+  const text = $('.rn-text', runAdd).value.trim(), kind = runAdd.dataset.kind;
+  if (!text) return $('.rn-text', runAdd).focus();
+  if (kind === 'decision') { closeRunAdd(); runNote(text.replace(/\s*\n\s*/g, ' ')); toast('The decision is in the notes', 'Undo', undo); return; }
+  const date = $('.rn-date input', runAdd).value, due = $('.rn-dues [data-due][aria-pressed="true"]', runAdd), t = runTopic(), acts = noteActions();
+  pushUndo();
+  const a = { id: uid('a'), text, owner: $$('.rn-own [aria-pressed="true"]', runAdd).map((x) => x.dataset.own).join(', '), created: todayISO(), due: isISODay(date) ? date : due ? due.dataset.due : '', status: 'open', done: false, nextAct: '', nextDue: '', nextOwner: '', files: [], note: '',
+    seq: Math.max(0, ...acts.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1, ...(t && t.b ? { topic: topicOf(t.b), under: t.b.head } : {}) };
+  acts.push(a);
+  closeRunAdd();
+  save(); renderActions(); renderList();
+  toast(`Action item ${itemNum(a, meetingNo(cur))} added`, 'Undo', undo);
+}
+runAdd.addEventListener('click', (e) => {
+  if (e.target === runAdd || e.target.closest('.rn-x')) return closeRunAdd();
+  const o = e.target.closest('[data-own]'), d = e.target.closest('[data-due]');
+  if (o) { const on = o.getAttribute('aria-pressed') !== 'true'; o.setAttribute('aria-pressed', String(on)); }
+  else if (d) { const on = d.getAttribute('aria-pressed') !== 'true'; for (const x of $$('[data-due]', runAdd)) x.setAttribute('aria-pressed', String(on && x === d)); $('.rn-date input', runAdd).value = ''; $('.rn-date span', runAdd).textContent = 'Date…'; $('.rn-date', runAdd).classList.remove('on'); }
+  else if (e.target.closest('.rn-add')) addFromRun();
+});
+runAdd.addEventListener('change', (e) => { if (e.target.type !== 'date') return; for (const x of $$('[data-due]', runAdd)) x.setAttribute('aria-pressed', 'false'); $('.rn-date', runAdd).classList.toggle('on', !!e.target.value); $('.rn-date span', runAdd).textContent = e.target.value ? fmtDue(e.target.value) : 'Date…'; });
+runAdd.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && e.target.matches('.rn-text')) { e.preventDefault(); addFromRun(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeRunAdd(); } });
+function finishRun() {
+  const n = cur, took = RN.clock(n.run.at);
+  n.run = { ...n.run, end: now() };
+  save();
+  leaveRun();
+  toast(/started/.test(took) ? 'The meeting is finished. These are its minutes' : `Finished: ${took}. These are its minutes`, 'Go back to it', () => { if (cur === n) { delete n.run.end; startRun(); } }, 9000);
+}
 
 // ---------- Clue tracker ----------
 // A detective's notepad for the board game: who holds which card, worked out as far as your marks, the
@@ -4121,9 +4345,11 @@ $('#note-project').addEventListener('click', () => { if (cur && cur.project) goP
 function openNote(id) {
   leaveProject();
   leaveMeetings();
+  leaveCompany();
   closeBig();
   sideCommit();
   hideSide();
+  if (run && run.id !== id) tidyTopic();
   if (cur && saveT) flush();
   pad.close();
   const n = all.find((x) => x.id === id);
@@ -4138,6 +4364,7 @@ function openNote(id) {
   document.body.classList.toggle('show-note', !!cur);
   document.body.classList.toggle('no-note', !cur);
   closeStylePanel();
+  if (run && (!cur || cur.id !== run.id)) leaveRun(false); else if (run) run.base = 0;      // (come from another device: it's drawn again)
   if (!cur) { renderList(); return; }
   cur.blocks = normalize(cur.blocks);
   $('#note-title').value = cur.title || '';
@@ -4158,6 +4385,8 @@ function route() {
   const p = /^#\/p\/(.+)$/.exec(location.hash);
   if (p) { let name = ''; try { name = decodeURIComponent(p[1]); } catch { /* not one of ours */ } return name.trim() ? openProject(name) : openNote(null); }
   if (location.hash === '#/meetings') return openMeetings();
+  const c = /^#\/c(?:\/(.+))?$/.exec(location.hash);
+  if (c) { let name = ''; try { name = decodeURIComponent(c[1] || ''); } catch { /* not one of ours */ } return openCompany(name); }
   const m = /^#\/n\/(.+)$/.exec(location.hash);
   const id = m ? decodeURIComponent(m[1]) : null;
   if (cur && id === cur.id) return;  // already open
@@ -4258,6 +4487,7 @@ function renderBlocks_() {
     box.insertBefore(b.type === 'text' ? textBlockEl(b, i) : b.type === 'ink' ? inkBlockEl(b) : b.type === 'file' ? fileBlockEl(b) : photoBlockEl(b, ++pk), at);
   });
   forgetFiles();
+  markRun();
   measureLines();
   hangFiles();
   for (const b of cur.blocks) {              // what's formatted shows it; plain text stays in a plain box
@@ -4515,7 +4745,7 @@ function autosize(ta) {
   const sc = $('#note-scroll'), keepTop = sc.scrollTop;
   ta.style.height = 'auto';
   let h = ta.scrollHeight;
-  const all = $$('.tb-ta', blocksEl);
+  const all = $$(run ? '.blk:not(.run-off) .tb-ta' : '.tb-ta', blocksEl);
   if (ta === all[all.length - 1]) {
     const sc = $('#note-scroll'), lt = lineHeight();
     const top = ta.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
@@ -4587,7 +4817,7 @@ const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
 function syncKbdKey() {
   $('#kbd-key').setAttribute('aria-pressed', String(kbdOn()));
-  for (const f of $$('#note-title, #search, .ai-text, .ai-owner-in, .ai-nowner-in, .cs-input, .cs-edit')) setInputMode(f);
+  for (const f of $$('#note-title, #search, .rn-text, .ai-text, .ai-owner-in, .ai-nowner-in, .cs-input, .cs-edit')) setInputMode(f);
   if (side) { renderSide(); sideLayout(); sizeSideIn(); }
 }
 
@@ -4853,7 +5083,7 @@ function keyTarget() {
   const a = document.activeElement;
   if (a && a.classList && a.classList.contains('tb-ta')) return a;
   // not focused: go back to where the caret was
-  const ta = (lastFocus && $(`.blk-text[data-id="${CSS.escape(lastFocus.id)}"] .tb-ta`)) || $$('.tb-ta').pop();
+  const ta = (lastFocus && $(`.blk-text[data-id="${CSS.escape(lastFocus.id)}"] .tb-ta`)) || $$(run ? '#blocks .blk:not(.run-off) .tb-ta' : '.tb-ta').pop();
   if (!ta) return null;
   ta.focus({ preventScroll: true });
   if (lastFocus) ta.setSelectionRange(lastFocus.s, lastFocus.e);
@@ -4941,7 +5171,7 @@ function runKey(k) {
   const f = document.activeElement;
   // a field of its own (an action item, the Clue notes, the title): the key works there
   const inField = f && f.closest && (f.rich ? f.classList.contains('ai-note') : /^(TEXTAREA|INPUT)$/.test(f.tagName)) && f.type !== 'date' && f.type !== 'number' &&
-    (f.closest('#note-actions, #clue-side, #ai-side, #ai-card') || (f.id === 'note-title' && (k === 'space' || k === 'bksp')));
+    (f.closest('#note-actions, #clue-side, #ai-side, #ai-card, #run-add') || (f.id === 'note-title' && (k === 'space' || k === 'bksp')));
   if (inField && f.classList.contains('ai-note') && KEYS[k] && k !== 'kbd') {
     lastKeyT = performance.now();
     KEYS[k](f);
@@ -4951,6 +5181,7 @@ function runKey(k) {
     lastKeyT = performance.now();
     if (k === 'enter' && f.classList.contains('ai-text')) enterItem(f);
     else if (k === 'enter' && f.classList.contains('ac-new')) addedCard(f, true);
+    else if (k === 'enter' && f.classList.contains('rn-text')) addFromRun();
     else if (k === 'enter' && f.classList.contains('cs-input')) addThought();
     else if (k === 'enter' && f.classList.contains('cs-edit')) saveThought(sideEditing, f.value);
     else if (k === 'space') {
@@ -6037,7 +6268,7 @@ async function seriesSetup(key, list = seriesMeetings(key), o = {}) {
     ...(all_ ? {} : { every: v('every'), mins: +v('mins'), where: v('where'), also: v('also'), ...(whoSaid ? { who: who.map(({ name, company, off }) => ({ name, company, off })) } : {}) }) });
   if (all_ || !list.length) { const m = readMap('meetKinds'); m[home] = { ...m[home], name: v('kname') || name }; setPref('meetKinds', JSON.stringify(m)); }
   const c2 = contacts(), had = JSON.stringify(c2);
-  for (const a of who) if (a.email !== undefined) { const k = nameKey(a.name), e = { name: a.name, also: '', ...c2[k], email: a.email }; if (e.email || e.also) c2[k] = e; else delete c2[k]; }
+  for (const a of who) if (a.email !== undefined) { const k = nameKey(a.name), e = { name: a.name, also: '', ...c2[k], email: a.email }; if (hasContact(e)) c2[k] = e; else delete c2[k]; }
   if (JSON.stringify(c2) !== had) saveContacts(c2);
   if (project && whoSaid) rememberProjectPeople(project, who);
   if (kind && v('kname') !== name) renameKind(kind, v('kname'));
@@ -6422,8 +6653,9 @@ journalBox.addEventListener('toggle', (e) => { if (e.target.closest('.jn-mine'))
 // and the other ways their names are written, and the day each item was last followed up.
 
 const readMap = (k) => { try { const r = JSON.parse(localStorage.getItem(k) || 'null'); return r && typeof r === 'object' && !Array.isArray(r) ? r : {}; } catch { return {}; } };
-/** name key → { name, email, also (other ways it's written, with commas) } */
+/** name key → { name, email, also (other ways it's written, with commas), phone, company (when it's said here) } */
 const contacts = () => readMap('contacts');
+const hasContact = (e) => !!(e.email || e.also || e.phone || e.company);
 function saveContacts(c) { setPref('contacts', JSON.stringify(c)); syncSoon(); }
 /** action item's id → the day it was last followed up */
 const chased = () => readMap('chased');
@@ -6455,7 +6687,7 @@ function waitingOn(anyone = false) {
     const e = people.get(r) || people.set(r, { key: r, name: (who[r] && who[r].name) || p, email: (who[r] && who[r].email) || '', keys: new Set([r, ...alsoKeys(who[r])]) }).get(r);
     e.keys.add(k);
   }
-  return [...people.values()].map((p) => ({ ...p, items: itemsFor(p.keys, list), person: [...p.keys].some((k) => attend.has(k)), company: [...p.keys].map((k) => attend.get(k)).find(Boolean) || '' }))
+  return [...people.values()].map((p) => ({ ...p, items: itemsFor(p.keys, list), person: [...p.keys].some((k) => attend.has(k)), company: tidy((who[p.key] || {}).company) || [...p.keys].map((k) => attend.get(k)).find(Boolean) || '' }))
     .filter((p) => p.items.length).sort((x, y) => (pressing(x.items[0]) < pressing(y.items[0]) ? -1 : pressing(x.items[0]) > pressing(y.items[0]) ? 1 : y.items.length - x.items.length));
 }
 let waitLate = false, waitAll = false;
@@ -6463,6 +6695,7 @@ const WAIT_MAX = 6;            // this many people (or projects) at first
 const isLate = (x) => isOverdue({ done: false, due: x.due });
 function drawWaiting() {
   if (curProject) return drawProject();
+  if (curCompany !== null) return drawCompany();
   const box = $('.jn-wait', journalBox);
   if (!box) return;
   const everyone = waitingOn(), ids = (f) => new Set(everyone.flatMap((p) => p.items.filter(f).map((x) => mineKey(x.n, x.a)))).size;
@@ -6496,16 +6729,19 @@ function drawWaiting() {
     ${(more > 0 ? groups.slice(0, WAIT_MAX) : groups).join('')}${more > 0 ? `<button type="button" class="wt-more">Show ${more} more</button>` : ''}</details>`;
 }
 /** Who someone is: their address, and the other ways their name is written (two names on the list can be one person). */
-async function personDialog(key) {
-  const list = waitingOn(true), p = list.find((x) => x.key === key), c = contacts(), mine = c[key] || {};
+async function personDialog(key, name = '', company = '') {
+  const list = waitingOn(true), c = contacts(), mine = c[key] || {}, p = list.find((x) => x.key === key) || (name ? { key, name, company } : null);
   if (!p) return;
+  const co = tidy(mine.company) || p.company || company, at = curCompany === null && co && CO.coKey(co) !== CO.coKey(p.name) ? companyNamed(co) : null;
   const others = list.filter((x) => x.key !== key).map((x) => x.name);
   const r = await dialog({
     title: p.name, cls: 'owner-dlg',
     body: `<label class="own-l" for="wp-email">Email address</label><input id="wp-email" name="email" class="info-input" value="${esc(mine.email || '')}" placeholder="name@company.com" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email">
+      <div class="rl-two"><label class="rl-f1"><span class="own-l">Phone (optional)</span><input name="phone" class="info-input" value="${esc(mine.phone || '')}" type="tel" autocomplete="off" inputmode="tel"></label>
+        <label class="rl-f1"><span class="own-l">Company (optional)</span><input name="company" class="info-input" value="${esc(co)}" autocomplete="off" inputmode="text"></label></div>
       <label class="own-l" for="wp-also">Also written as (optional)</label><input id="wp-also" name="also" class="info-input" value="${esc(mine.also || '')}" placeholder="Other ways it’s written, with commas" autocomplete="off" inputmode="text">
       ${others.length ? `<p class="own-l">The same person as one of these? Tap it to put them together.</p><div class="rp-chips">${others.slice(0, 20).map((x) => `<button type="button" class="rp-chip" data-same="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}
-      <p class="own-n" role="status"></p>`,
+      <p class="own-n" role="status"></p>${at ? `<div class="rl-more"><button value="company" formnovalidate>Everything about ${esc(at.name)} ›</button></div>` : ''}`,
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }],
     onOpen: (d) => {
       const email = d.querySelector('#wp-email'), also = d.querySelector('#wp-also');
@@ -6514,29 +6750,32 @@ async function personDialog(key) {
       for (const i of [email, also]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); } });
     },
   });
+  if (r.value === 'company') return goCompany(at.name);
   if (r.value !== 'ok') return;
-  const v = (k) => tidy(r.form.elements.namedItem(k).value), next = { name: p.name, email: v('email'), also: v('also') };
+  const v = (k) => tidy(r.form.elements.namedItem(k).value), next = { name: p.name, email: v('email'), also: v('also'), ...(v('phone') ? { phone: v('phone') } : {}), ...(v('company') && (mine.company || v('company') !== co) ? { company: v('company') } : {}) };
   for (const k of alsoKeys(next)) if (k !== key && c[k]) {      // what was kept under the other name comes along
     next.email = next.email || c[k].email || '';
+    for (const x of ['phone', 'company']) if (!next[x] && c[k][x]) next[x] = c[k][x];
     next.also = [...new Set([...next.also.split(/[,;]/), ...String(c[k].also || '').split(/[,;]/)].map(tidy).filter(Boolean))].join(', ');
     delete c[k];
   }
-  if (next.email || next.also) c[key] = next; else delete c[key];
+  if (hasContact(next)) c[key] = next; else delete c[key];
   saveContacts(c);
   drawWaiting();
 }
 /** An address that isn't one: said in the dialog, before anything is saved or opened. */
 function checkEmail(d, input) {
   d.querySelector('form').addEventListener('submit', (e) => {
-    if (!e.submitter || e.submitter.value === 'cancel' || !input.value.trim() || FU.isEmail(input.value)) return;
+    if (!e.submitter || /^(cancel|company)$/.test(e.submitter.value) || !input.value.trim() || FU.isEmail(input.value)) return;
     e.preventDefault(); e.stopImmediatePropagation();
     d.querySelector('.own-n').textContent = 'That doesn’t look like an email address.'; input.focus();
   });
 }
 /** An email to someone with what they owe, to look over and change; then a draft in Outlook. Nothing is sent from here. */
 async function followUp(key, project = null, late = waitLate) {
-  const p = waitingOn(true).find((x) => x.key === key), today = todayISO();
+  const p = typeof key === 'object' ? key : waitingOn(true).find((x) => x.key === key), today = todayISO();      // (or a company: js/company.js)
   if (!p) return;
+  key = p.key;
   const all_ = p.items.filter((x) => (project === null || rosterKey(tidy(x.n.project) || 'No project') === rosterKey(project)) && (!late || isLate(x)));
   const live = all_.filter((x) => x.a.status !== 'hold'), items = live.length ? live : all_, held = all_.length - items.length;
   if (!items.length) return;
@@ -6544,7 +6783,7 @@ async function followUp(key, project = null, late = waitLate) {
   const program = F.IN_PROGRAM && !!window.notesmithDesktop.draft, touch = !IS_DESKTOP;
   const read = (f) => ({ to: FU.addresses(f.elements.namedItem('to').value).join('; '), subject: tidy(f.elements.namedItem('subject').value) || 'Open items', text: f.elements.namedItem('text').value.trim() });
   const mark = () => { const was = chased(), c = { ...was }; for (const x of items) c[x.a.id] = today; saveChased(c); drawWaiting(); return () => { const back = chased(); for (const x of items) if (was[x.a.id]) back[x.a.id] = was[x.a.id]; else delete back[x.a.id]; saveChased(back); drawWaiting(); }; };
-  const keep = (m) => { const c = contacts(), e = { name: p.name, also: '', ...c[key], email: m.to }; if (e.email || e.also) c[key] = e; else delete c[key]; if (JSON.stringify(c) !== JSON.stringify(contacts())) saveContacts(c); };
+  const keep = (m) => { const c = contacts(), e = { name: p.name, also: '', ...c[key], email: m.to }; if (hasContact(e)) c[key] = e; else delete c[key]; if (JSON.stringify(c) !== JSON.stringify(contacts())) saveContacts(c); };
   let sentTo = null;
   const r = await dialog({
     title: `Follow up with ${p.name}`, cls: 'dlg-wide owner-dlg fu-dlg',
@@ -6646,6 +6885,115 @@ function leaveProject() {
   projBox.hidden = true; projBox.innerHTML = '';
   delete $('#note-pane').dataset.type;
 }
+// ---------- a page for each company (js/company.js) ----------
+// Put together from who comes to the meetings (and a project's people), what they're responsible for, and its files.
+// #/c/Apex%20Electric, and #/c for all of them.
+
+const coBox = $('#note-co');
+let curCompany = null, coHTML = '', coAll = new Set(), coFiles = [];        // null: not open; '': the list of them
+const coScroll = new Map();
+const goCompany = (name) => { location.hash = '#/c/' + encodeURIComponent(name); };
+/** Every company: { key, name, people: Map(key → { key, name, email, phone, open, late }), items: Map, projects: Map, keys (the names it goes by) }. */
+function companyBook() {
+  const c = contacts(), me = ownerKeys(), root = new Map(), who = new Map(), book = new Map();
+  for (const [k, x] of Object.entries(c)) for (const y of alsoKeys(x)) root.set(y, k);
+  const meet = (a, project) => {
+    const nk = nameKey(a && a.name), k = root.get(nk) || nk;
+    if (!k || me.has(k) || me.has(nk)) return;
+    const e = who.get(k) || who.set(k, { name: (c[k] && c[k].name) || tidy(a.name), co: '', projects: new Set(), keys: new Set([k, ...alsoKeys(c[k])]) }).get(k);
+    e.co = tidy((c[k] || {}).company) || tidy(a.company) || e.co;      // the last one written
+    e.keys.add(nk);
+    if (project) e.projects.add(project);
+  };
+  for (const e of Object.values(loadRosters() || {})) if (e && Array.isArray(e.people)) for (const a of e.people) meet(a, tidy(e.name));
+  for (const n of all.filter((x) => isMeeting(x) && !x.agendaOf).sort(meetingOrder)) for (const a of meetingOf(n).attendees) meet(a, tidy(n.project));
+  const at = (co) => { const k = CO.coKey(co); if (!k) return null; return book.get(k) || book.set(k, { key: k, name: tidy(co), people: new Map(), items: new Map(), projects: new Map(), keys: new Set([nameKey(co), k]) }).get(k); };
+  const on = (b, p) => { if (p) b.projects.set(rosterKey(p), projectNamed(p) || p); }, person = (b, key, name) => b.people.get(key) || b.people.set(key, { key, name, email: (c[key] || {}).email || '', phone: (c[key] || {}).phone || '', open: 0, late: 0 }).get(key);
+  for (const [k, e] of who) { const b = at(e.co); if (b) { if (CO.coKey(e.name) !== b.key) person(b, k, e.name); for (const x of e.keys) b.keys.add(x); for (const p of e.projects) on(b, p); } }
+  for (const p of waitingOn(true)) {
+    const said = tidy((c[p.key] || {}).company) || (who.get(p.key) || {}).co, b = said ? at(said) : book.get(CO.coKey(p.name));
+    if (!b) continue;
+    for (const x of p.keys) b.keys.add(x);
+    for (const x of p.items) { b.items.set(mineKey(x.n, x.a) + (x.only ? '>' : ''), x); on(b, tidy(x.n.project)); }
+    if (CO.coKey(p.name) !== b.key) Object.assign(person(b, p.key, p.name), { open: p.items.length, late: p.items.filter(isLate).length });
+  }
+  return book;
+}
+const companyNamed = (name) => companyBook().get(CO.coKey(name)) || null;
+const companySum = (b) => ({ name: b.name, people: [...b.people.values()].map((p) => p.name), projects: [...b.projects.values()], open: b.items.size, late: [...b.items.values()].filter(isLate).length });
+/** Searching: the companies with that name. */
+function companyList(words) {
+  if (words.join('').length < 2) return '';
+  return CO.companyRows([...companyBook().values()].filter((b) => words.every((w) => b.name.toLowerCase().includes(w))).slice(0, 5).map(companySum));
+}
+function openCompany(raw) {
+  const name = tidy(raw);
+  if (curCompany === name) return drawCompany();
+  openNote(null);                        // what was open is saved and closed
+  curCompany = name;
+  document.body.classList.add('show-note');
+  document.body.classList.remove('no-note', 'frozen');
+  $('#note-pane').dataset.type = 'company';
+  applyStyle();
+  coBox.hidden = false;
+  drawCompany();
+  renderList();
+  $('#note-scroll').scrollTop = coScroll.get(CO.coKey(name)) || 0;
+}
+function leaveCompany() {
+  if (curCompany === null) return;
+  coScroll.set(CO.coKey(curCompany), $('#note-scroll').scrollTop);
+  curCompany = null; coHTML = ''; coAll = new Set(); coFiles = [];
+  coBox.hidden = true; coBox.innerHTML = '';
+  delete $('#note-pane').dataset.type;
+}
+function companyData(b) {
+  const items = companyItems(b), today = todayISO(), done = chased(), groups = new Map(), c = contacts();
+  for (const x of items) { const p = tidy(x.n.project), k = rosterKey(p), g = groups.get(k) || groups.set(k, { project: projectNamed(p) || p, items: [], late: 0 }).get(k); if (isLate(x)) g.late++;
+    g.items.push({ note: x.n.id, ai: x.a.id, num: x.num, text: x.only ? x.next : tidy(x.a.text), owner: x.only ? nextOwnerOf(x.a) : tidy(x.a.owner), hold: x.a.status === 'hold', next: x.only ? '' : x.next, due: fmtDue(x.due), late: isLate(x), done: done[x.a.id] ? FU.shortDay(done[x.a.id], today) : '' }); }
+  const theirs = (a) => { const k = nameKey(a.name), co = tidy((c[k] || {}).company) || tidy(a.company); return co ? CO.coKey(co) === b.key : b.keys.has(k); };
+  const meets = [], files = new Map(), put = (f, n, small, at) => files.set(f.media, { f, n, small, at });
+  for (const n of all.filter((x) => isMeeting(x) && !x.agendaOf).sort(meetingOrder)) {
+    const came = meetingOf(n).attendees.filter((a) => a.at !== 'absent' && theirs(a)).map((a) => a.name), held = dayOf(meetingDate(n)) <= today && (typeOf(n).id !== 'agenda' || runLive(n));
+    if (came.length && held) meets.push({ note: n.id, title: noteTitle(n), small: [n.project, FU.names(came)].filter(Boolean).join(' · '), at: meetingDate(n) });
+    for (const a of keptActions(n)) if ((a.files || []).length && isNamed(a.owner, b.keys)) for (const f of a.files) put(f, n, [n.project, `${numTag(n) + itemNum(a, meetingNo(n))} ${tidy(a.text)}`].filter(Boolean).join(' · '), meetingDate(n));
+  }
+  for (const n of all) if (!isMeeting(n) && Array.isArray(n.blocks)) {        // an RFI or submittal they've had, and a document with their name
+    const had = RL.isRecord(n) ? RL.recOf(n).moves.some((m) => isNamed(m.who, b.keys)) : !J.isOutline(n) && b.key.length > 2 && CO.coKey(n.title || '').includes(b.key);
+    if (had) for (const f of n.blocks) if (f.type === 'file' && F.kindOf(f.name) !== 'audio') put(f, n, [n.project, RL.isRecord(n) ? `${RL.label(n)} ${tidy(n.title)}` : noteTitle(n)].filter(Boolean).join(' · '), n.created);
+  }
+  const newest = (l) => l.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0)), many = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  coFiles = newest([...files.values()]);
+  const sum = companySum(b);
+  return { name: b.name, all: coAll, call: !IS_DESKTOP, open: sum.open, late: sum.late, groups: [...groups.values()],
+    sub: [sum.projects.length && many(sum.projects.length, 'project'), sum.projects.length > 0 && sum.projects.length < 5 && sum.projects.join(', ')].filter(Boolean).join(': '),
+    people: [...b.people.values()].sort((x, y) => y.open - x.open || x.name.localeCompare(y.name)), meets: newest(meets).map((m) => ({ ...m, date: numDate(m.at) })),
+    files: coFiles.map((x, i) => ({ i, name: x.f.name || 'File', small: x.small, date: numDate(x.at) })) };
+}
+function drawCompany() {
+  if (curCompany === null) return;
+  const book = companyBook(), b = curCompany && book.get(CO.coKey(curCompany));
+  const html = b ? CO.companyHTML(companyData(b)) : curCompany ? `<div class="pp-top"><h1>${esc(curCompany)}</h1></div><p class="pp-sub">Nobody from ${esc(curCompany)} is in your meetings.</p><div class="pp-acts"><button type="button" data-do="list">All companies</button></div>` : CO.companiesHTML([...book.values()].map(companySum));
+  if (html !== coHTML) { coHTML = html; coBox.innerHTML = html; }
+}
+coBox.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-do]'), d = b && b.dataset;
+  if (!b || curCompany === null) return;
+  const co = () => companyNamed(curCompany);
+  if (d.do === 'item') openAction(d.note, d.ai);
+  else if (d.do === 'open') location.hash = '#/n/' + d.note;
+  else if (d.do === 'project') goProject(d.project);
+  else if (d.do === 'company') goCompany(d.name);
+  else if (d.do === 'list') location.hash = '#/c';
+  else if (d.do === 'find') quickSearch(curCompany);
+  else if (d.do === 'who') personDialog(d.who, d.name, curCompany);
+  else if (d.do === 'mail') followUp(d.who, null, false);
+  else if (d.do === 'mail-all') { const x = co(); if (x) { const key = nameKey(x.name), mine = (contacts()[key] || {}).email, its = [...x.people.values()].filter((p) => p.open && p.email).map((p) => p.email); followUp({ key, name: x.name, email: mine || [...new Set(its.flatMap(FU.addresses))].join('; '), person: false, items: companyItems(x) }, null, false); } }
+  else if (d.do === 'file') { const x = coFiles[+d.i]; if (x) openFile(x.f); }
+  else if (d.do === 'all') { if (coAll.delete(d.id)) b.closest('.pp-c').scrollIntoView({ block: 'nearest' }); else coAll.add(d.id); drawCompany(); }
+});
+const companyItems = (b) => [...b.items.values()].map((x) => [pressing(x), x]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map((x) => x[1]);
+
 // ---------- a project's logs: RFIs, submittals and changes (js/records.js) ----------
 // Each is a document of its project, with its own page (notes, photos, files): it syncs, is found and is restored like any other.
 
@@ -6894,6 +7242,8 @@ function projectData(name) {
       meets: [...list].reverse().filter((n) => !next || n.id !== next.id).map(held).map((m) => ({ ...m, date: numDate(m.at) })) };
   });
   const series = new Set(meets.map(seriesKey)).size, last = [...docs.map((n) => n.updated || n.created), ...filed.lines.map((l) => dayIn(l.note))].sort().pop();
+  const people = projectPersons(name, items, kinds.length > 1 ? meets : []), book = contacts();
+  for (const p of people) p.company = tidy((book[p.key] || {}).company) || p.company;
   const count = docs.length + filed.lines.length, plain = docs.filter((n) => !RL.isRecord(n)).length;
   return {
     logs: count ? RL.cards(docs.filter(RL.isRecord), { all: projAll, ...recordWords() }) : [],
@@ -6903,7 +7253,7 @@ function projectData(name) {
     items: items.map((x) => { const names = partiesOf(noBrackets(x.a.owner)); return { note: x.n.id, ai: x.a.id, num: x.num, text: x.a.text.trim(), owner: tidy(x.a.owner) || 'Nobody yet', you: names.length > 0 && names.every((p) => me.has(nameKey(p))), hold: x.a.status === 'hold',
       where: several ? tidy(meetingOf(x.n).series) || noteTitle(x.n) : '', next: pendingNext(x.n, x.a), due: fmtDue(x.due), late: isLate(x) }; }),
     photoCount: photos.length, photos: projPhotos.slice(0, projAll.has('photos') ? photoMax : 4).map((p, i) => ({ i, media: p.b.media, desc: p.b.desc || '' })),
-    notes: dated(notes), recordings: dated(recs), kinds, people: projectPersons(name, items, kinds.length > 1 ? meets : []),
+    notes: dated(notes), recordings: dated(recs), kinds, people, companies: [...new Map(people.filter((p) => !p.you && p.company).sort((a, b) => b.company.length - a.company.length).map((p) => [CO.coKey(p.company), p.company])).values()].sort((a, b) => a.localeCompare(b)),
     files: projFiles.map((x, i) => ({ i, name: x.f.name || 'File', small: x.small, date: numDate(x.at) })),
   };
 }
@@ -7019,6 +7369,7 @@ projBox.addEventListener('click', async (e) => {
   else if (what === 'file') { const x = projFiles[+b.dataset.i]; if (x) openFile(x.f); }
   else if (what === 'play') playProject(b.closest('.pp-rec'));
   else if (what === 'who') personDialog(b.dataset.who);
+  else if (what === 'company') goCompany(b.dataset.name);
   else if (what === 'mail') followUp(b.dataset.who, name, false);
   else if (what === 'people') peopleDialog(name);
   else if (what === 'photos') { photoMax += 24; drawProject(); }
@@ -7283,7 +7634,7 @@ async function seriesLog(n) {
 }
 
 /** An agenda, after the meeting: the same document becomes the minutes (its items, notes, files and people stay). */
-async function toMinutes() {
+async function toMinutes(quiet = false) {
   if (!cur || typeOf(cur).id !== 'agenda' || cur.agendaOf) return;
   const n = cur, was = agendaCopyOf(n);
   await flush();
@@ -7298,7 +7649,7 @@ async function toMinutes() {
   renderInfo();
   save();
   renderList();
-  toast('Now meeting minutes. The agenda is kept as it was (📄 above)', 'Undo', () => { if (cur === n) undo(); dropNote(copy); renderInfo(); renderList(); }, 7000);
+  if (!quiet) toast('Now meeting minutes. The agenda is kept as it was (📄 above)', 'Undo', () => { if (cur === n) undo(); dropNote(copy); renderInfo(); renderList(); }, 7000);
 }
 /** The agenda kept when a document became the minutes, or null. */
 const agendaCopyOf = (n) => (n ? all.find((x) => x.agendaOf === n.id) || null : null);
@@ -8040,6 +8391,7 @@ $('#app-menu').addEventListener('click', async (e) => {
     '-',
     { label: focusOpen() ? '🎧 Focus music: another video…' : '🎧 Focus music', value: 'focus' },
     { label: ownerName() ? `👤 Notebook owner: ${ownerName()}…` : '👤 Notebook owner: your name…', value: 'owner' },
+    { label: '🏢 Companies', value: 'companies' },
     { label: '🏷 Letterhead for minutes…', value: 'letterhead' },
     '-',
     { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
@@ -8062,6 +8414,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   ]);
   if (v === 'install') installApp();
   else if (v === 'letterhead') letterheadDialog();
+  else if (v === 'companies') location.hash = '#/c';
   else if (v === 'owner') ownerDialog();
   else if (v === 'focus') { if (focusOpen()) pickVideo(e.currentTarget); else openFocus(); }
   else if (v === 'minutes-folder') window.notesmithDesktop.info().then((i) => window.notesmithDesktop.reveal(i.minutesFolder));
@@ -8090,6 +8443,7 @@ $('#note-menu').addEventListener('click', async (e) => {
     ...(typeOf(cur).id === 'agenda' && !cur.agendaOf ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
     ...(cur.agendaOf && all.some((x) => x.id === cur.agendaOf) ? [{ label: '→ Open the minutes', value: 'open:' + cur.agendaOf }] : []),
     ...(agendaCopyOf(cur) ? [{ label: '📄 The agenda, as it was', value: 'open:' + agendaCopyOf(cur).id }] : []),
+    ...(isMeeting(cur) && !cur.agendaOf ? [{ label: runLive(cur) ? '▶ Back to running the meeting' : '▶ Run the meeting', value: 'run' }] : []),
     ...(isMeeting(cur) ? [{ label: aiSideOn() ? '⇤ Action items back on the page' : '⇥ Action items in a side pane', value: 'ai-side' },
       { label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
     '-',
@@ -8113,6 +8467,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   else if (v === 'move') moveToFolder($('#note-menu'), cur);
   else if (v === 'project') moveToProject($('#note-menu'), cur);
   else if (v === 'record') logLine();
+  else if (v === 'run') startRun();
   else if (v === 'to-minutes') toMinutes();
   else if (v && v.startsWith('open:')) location.hash = '#/n/' + v.slice(5);
   else if (v === 'next-meeting') nextInSeries(cur);

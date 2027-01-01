@@ -43,6 +43,18 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **An internal meeting's** PDF, web page and copied text say *Internal, not for distribution*, once you've set it as internal.
   - **Kinds to start from:** OAC, subcontractor coordination, design team, pre-installation, team check-in, and buyout and scope, each with its usual topics. Change them as you like.
   - **Renaming a kind** renames it on every meeting of it. The documents keep their titles.
+- **▶ Run the meeting.** A clean screen, one topic at a time, with big buttons for what you need to catch.
+  - It's on the page of today's meetings, and of an agenda that isn't minutes yet. For any other meeting: ⋯ › *Run the meeting*. An agenda becomes the minutes, with a copy kept as it was.
+  - **Before you start:** mark who's here, and see what's open from earlier meetings. Put an item under its **topic**, and it comes up when you get there, at this meeting and the next ones.
+  - **On a topic:** its open items (tap the circle to close one, or its words for everything on it), and its notes. **＋ Action item** asks what, who and when. **＋ Decision** goes in the topic's notes, with *Decision* in bold. **＋ Note** starts a new bullet.
+  - **On an iPad** you write with the Pencil as on any page: the paper under *Notes* is the topic's, and Enter and the handwriting pad are at the bottom.
+  - Tap *Topic 2 of 6* to go straight to another, or to add one. **Wrap up** shows what's new and sets the next meeting. **✓ Finish** opens the minutes.
+  - **✕ Close** goes back to the page, and **▶ Back to the meeting** picks it up again.
+- **A page for each company.** Everything about one sub or vendor, on every project: what they owe you, its people, the meetings they came to, and their files.
+  - It's made from who comes to your meetings: a company shows up when it's written next to someone's name. *Apex Electric* and *Apex Electric, Inc.* are the same one.
+  - Open one from a project's **People**, by searching for its name, or from ⋯ › **🏢 Companies**, which lists them all.
+  - **✉ Follow up** writes one email with everything they owe, by project. The ✉ next to a person is only for what that person owes.
+  - Tap a person for their email address, **phone number** and company. On the phone and iPad, tap the number to call.
 - **RFIs, submittals and changes.** Each project's page keeps your own list of them. It isn't connected to other software.
   - **RFIs and submittals:** who has each one now, and for how many days. What's late is first, then what's **your turn**. Change *Who has it now* and the days start again; where it's been is kept under History.
   - **When the answer is in,** pick *Answered*, *Approved*, *Approved as noted*, *Rejected* or *Withdrawn*, and it's closed. *Revise and resubmit* keeps it open and asks who has it.
@@ -357,6 +369,7 @@ node tests/mine.test.js                 # the notebook's owner, and their action
 node tests/waiting.test.js              # what others owe, and the follow-up email
 node tests/project.test.js              # a page for each project, lines filed under one, projects added by hand
 node tests/meetings.test.js             # every meeting on one page
+node tests/run.test.js                  # running a meeting, and the companies
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
 node tests/cards.test.js                # a meeting's action items as cards
