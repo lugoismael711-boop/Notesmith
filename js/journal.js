@@ -6,7 +6,8 @@
 // A page is a note: { type: 'page', title, items }, made by [[Its title]] or #its-title.
 // Markdown on a line: # heading, **bold**, *italic*, <u>underlined</u>, ~~struck~~, ==highlight==, `code`, [text](link),
 // web addresses, [[Page]] (a link to that page), #tag (a page too), ((line id)) (a line shown where it's
-// referred to), [name](file:///C:/…) (a file or folder on the computer), > quote, --- a rule.
+// referred to), [name](file:///C:/…) (a file or folder on the computer), [name](sound:id) (a recording, kept
+// with the photos and files), > quote, --- a rule.
 
 import { esc } from './ui.js';
 import { clipLines, OWN } from './rich.js';
@@ -107,6 +108,40 @@ let findLine = () => null;
 export function setLineFinder(fn) { findLine = fn; }
 const plainLinks = (html) => html.replace(/<a\b/g, '<span').replace(/<\/a>/g, '</span>');
 
+
+// ---------- recordings ----------
+// [Recording 10:22 AM · 2:13](sound:id): plays on its line. Notesmith tells this module how to find the sound.
+const SOUND_RE = /\[([^\]]*)\]\(sound:([\w-]+)\)/g;
+let findSound = async () => null;
+export function setSoundFinder(fn) { findSound = fn; }
+export const soundLink = (id, name) => `[${String(name).replace(/[[\]\n]/g, ' ').trim() || 'Recording'}](sound:${id})`;
+/** The recordings a day or page has. */
+export const soundsOf = (n) => (isOutline(n) ? (n.items || []).flatMap((it) => [...String(it.text || '').matchAll(SOUND_RE)].map((m) => m[2])) : []);
+export const soundName = (text, id) => { for (const m of text.matchAll(SOUND_RE)) if (m[2] === id) return m[1]; return ''; };
+/** A line with a recording called something else, or (name null) without it. */
+export const renameSound = (text, id, name) => { const t = text.replace(SOUND_RE, (all, _, x) => (x !== id ? all : name === null ? '' : soundLink(id, name))); return name === null ? t.trim() : t; };
+const players = new Map();          // id → its player: the same one when the page is drawn again, so it goes on playing
+function showSounds(li) {
+  for (const s of li.querySelectorAll('.jn-sound')) {
+    const id = s.dataset.sound;
+    let p = players.get(id);
+    if (!p) {
+      p = document.createElement('audio');
+      p.controls = true; p.preload = 'metadata'; p.setAttribute('playsinline', '');
+      players.set(id, p);
+    }
+    p.setAttribute('aria-label', s.textContent.trim());
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'jn-smore'; b.textContent = '⋯'; b.setAttribute('aria-label', 'Rename, save or delete this recording');
+    s.append(b, p);
+    if (!p.src) loadSound(id, p);
+  }
+}
+function loadSound(id, p) {
+  const say = (t) => { const s = p.closest('.jn-sound'), n = s && s.querySelector('.jn-snone'); if (n) n.remove(); p.hidden = !!t; if (t && s) s.append(Object.assign(document.createElement('span'), { className: 'jn-snone', textContent: t })); };
+  findSound(id).catch(() => null).then((url) => { if (url) { p.src = url; say(''); } else say('It isn’t on this device yet: it comes when it has synced.'); });
+}
+
 /** One line of Markdown as HTML: everything escaped first, so nothing in it can run. */
 export function mdInline(text, depth = 0) {
   const keep = [];
@@ -119,6 +154,7 @@ export function mdInline(text, depth = 0) {
     const tk = taskOf(t);
     return stash(`<span class="jn-bref" data-ref="${esc(id)}" role="link" tabindex="0" title="Go to this line">${plainLinks(mdInline(tk ? tk.rest : t, depth + 1))}</span>`);
   });
+  s = s.replace(SOUND_RE, (_, t, id) => stash(`<span class="jn-sound" data-sound="${esc(id)}"><span class="jn-sname">🎙 ${esc(t || 'Recording')}</span></span>`));
   s = s.replace(/\[([^\]]+)\]\(<?([^)\s>]+)>?\)/g, (_, t, u) => stash(/^file:/i.test(u)
     ? `<a href="#" class="jn-file" data-path="${esc(pathOfFileURL(u))}" title="${esc(pathOfFileURL(u))}"><span class="jn-fi" aria-hidden="true">${fileIcon(u)}</span>${esc(t)}</a>`
     : safeURL(u) ? `<a href="${esc(u)}" class="jn-link" target="_blank" rel="noopener">${esc(t)}</a>` : esc(t)));
@@ -204,7 +240,7 @@ const noteName = (n) => (isJournal(n) ? dayShort(n.day) : n.title || 'Untitled')
 
 /** The day as plain lines (for search, the list, Copy as text). */
 export function journalLines(n) {
-  return itemsOf(n).filter((it) => it.text.trim()).map((it) => '  '.repeat(it.indent) + '- ' + it.text);
+  return itemsOf(n).filter((it) => it.text.trim()).map((it) => '  '.repeat(it.indent) + '- ' + it.text.replace(SOUND_RE, (_, t) => '🎙 ' + (t || 'Recording')));
 }
 /** The day as HTML (for the web page and PDF export). */
 export function journalHTML(n) {
@@ -251,6 +287,7 @@ export function renderJournal(box, ctx) {
       <ul class="jn-items" role="list"></ul>${padHTML(ctx, true)}${refsHTML}`;
     const ul = box.querySelector('.jn-items');
     for (const it of items) ul.append(itemEl(it, items.length === 1, true));
+    dropPlayers();
     return;
   }
   box.innerHTML = `<div class="jn-nav">
@@ -271,7 +308,9 @@ export function renderJournal(box, ctx) {
   if (isToday && ctx.mine) ctx.mine();       // the action items of meetings you're responsible for (js/app.js)
   const ul = box.querySelector('.jn-items');
   for (const it of items) ul.append(itemEl(it, items.length === 1));
+  dropPlayers();
 }
+const dropPlayers = () => { for (const [id, p] of players) if (!p.isConnected) { p.pause(); players.delete(id); } };
 
 /** A big area to write in with Apple Pencil (or type): what's written there becomes the next lines of the day or page. */
 const padHTML = (ctx, page) => ctx.writePad && ctx.writePad() ? `<div class="jn-padbox">
@@ -296,6 +335,7 @@ function fillItem(li, it, only = false, page = false) {
     (it.text.trim() ? `<div class="jn-md ${l.cls}" tabindex="0">${l.html}</div>`
       : `<div class="jn-md jn-empty" tabindex="0">${only ? (page ? 'Write on this page…' : 'Write today’s notes and tasks here…') : ''}</div>`) +
     (k ? `<button type="button" class="jn-refn" title="Referred to ${k} time${k === 1 ? '' : 's'}: show where" data-ref="${esc(it.id)}">${k}</button>` : '');
+  showSounds(li);
 }
 
 /** Wire a journal box once: editing a line, its keys, the boxes, links, the days. */
@@ -608,6 +648,8 @@ export function wireJournal(box, getCtx) {
     if (e.target.closest('.jn-go-today')) return c.openDay(c.today());
     if (e.target.closest('.jn-find')) return c.search();
     if (e.target.closest('.jn-sync')) return c.openSync();
+    const so = e.target.closest('.jn-items .jn-sound');
+    if (so) { const m = e.target.closest('.jn-smore'); if (m) c.soundMenu(m, so.closest('.jn-item').dataset.id, so.dataset.sound); return; }      // (playing it isn't editing its line)
     const box2 = e.target.closest('.jn-box');
     if (box2) {
       const ci = box2.closest('.jn-ci');
@@ -648,6 +690,22 @@ export function wireJournal(box, getCtx) {
     /** Start writing: on the first empty line, or at the end of the last one. */
     focusEnd() { const list = items(), last = list[list.length - 1]; edit(last.id); },
     get editing() { return editing; },
+    /** A recording is playing here. */
+    get playing() { return [...box.querySelectorAll('.jn-sound audio')].some((p) => !p.paused && !p.ended); },
+    /** A recording's sound came from another device. */
+    gotSound(id) { const p = players.get(id); if (p && p.isConnected && !p.src) loadSound(id, p); },
+    /** A recording, on a line of its own after the last one. */
+    addSound(id, name) {
+      const c = ctx(), list = items(), last = list[list.length - 1], text = soundLink(id, name);
+      if (editing) commit();
+      c.change();
+      let it = last;
+      if (last.text.trim()) list.push(it = newItem(text, 0)); else last.text = text;
+      redraw();
+      c.saved();
+      const li = liOf(it.id);
+      if (li) li.scrollIntoView({ block: 'nearest' });
+    },
     edit,
     /** Show a line: scrolled to, and lit up for a moment. */
     flash(id) {

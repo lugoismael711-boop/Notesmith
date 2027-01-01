@@ -83,7 +83,7 @@ const KINDS = {
   line: {                       // a journal day, a page: lines
     dir: 'notes', content,
     unpack: (d) => ({ title: d.title || '', folder: d.folder || '', items: (d.items || []).map((x) => ({ id: String(x.id), text: String(x.text || ''), indent: x.indent | 0 })) }),
-    pack: (n, c) => ({ v: 1, type: n.type, ...(n.day ? { day: n.day } : {}), id: n.id, ...c, created: n.created, updated: n.updated }),
+    pack: (n, c, files) => ({ v: 1, type: n.type, ...(n.day ? { day: n.day } : {}), id: n.id, ...c, created: n.created, updated: n.updated, ...(files ? { files } : {}) }),
     written: (n) => (n.items || []).some((x) => x.text.trim()),
     merge(base, mine, theirs, newer) {
       const result = merge(base, mine, theirs, newer);
@@ -210,7 +210,7 @@ async function syncOnce() {
     const st = states.get(key), k = kindOf(key), tick = touched.get(key);
     if (k === KINDS.doc && st && seen.has(key) && !tick) return;
     if (k === KINDS.line && hooks.busy(n)) return;
-    const files = k === KINDS.doc ? await aboutFiles(n) : undefined, c = k.content(n);
+    const files = await filesFor(k, n), c = k.content(n);
     if (!(st && same(c, st.base) && same(files, st.files))) {
       const it = await C.put(k.dir, key + '.json', JSON.stringify(k.pack(n, c, files)), etag);
       if (!it) { again = true; return; }           // changed there meanwhile: once more, with that
@@ -233,7 +233,7 @@ async function syncOnce() {
     if (lost) await keepOlder((n.updated || '') > (data.updated || '') ? theirs : mine);
     if (lost && !same(k.content(n), mine)) { again = true; return; }        // written in just then
     if (n === SETTINGS) { if (!same(mine, result)) { hooks.setSettings(result); count++; } } else if (!n || !same(mine, result)) { n = hooks.apply(key, data, n, result); count++; }
-    await setState({ key, id: item.id, etag: item.eTag, base: sent || theirs, ...(k === KINDS.doc ? { files: data.files || {} } : {}) });
+    await setState({ key, id: item.id, etag: item.eTag, base: sent || theirs, ...(k === KINDS.doc ? { files: data.files || {} } : data.files ? { files: data.files } : {}) });
     if (!same(result, sent || theirs)) { changed(key); await push(key, n, item.eTag); }
   };
   /** Two files for one document (made on two devices at the same moment): the second is put into the first. */
@@ -316,6 +316,12 @@ async function aboutFiles(n) {
   }
   return out;
 }
+/** With a document, always; with a day or page, if it has any (recordings). */
+async function filesFor(k, n) {
+  if (k === KINDS.settings) return undefined;
+  const files = await aboutFiles(n);
+  return k === KINDS.doc || Object.keys(files).length ? files : undefined;
+}
 
 const getting = new Map();
 /** A photo or file from there, kept on this device. null: it isn't there (yet), or there's no connection. */
@@ -359,7 +365,7 @@ async function filesOnce() {
   if (!signedIn()) return;
   await loadStates();
   const ups = [], downs = [], had = new Set();
-  const docs = hooks.notes().filter((n) => kindOf(hooks.keyOf(n) || '') === KINDS.doc).sort((a, b) => ((a.updated || '') < (b.updated || '') ? 1 : -1));
+  const docs = hooks.notes().filter((n) => [KINDS.doc, KINDS.line].includes(kindOf(hooks.keyOf(n) || ''))).sort((a, b) => ((a.updated || '') < (b.updated || '') ? 1 : -1));
   for (const n of docs) for (const id of hooks.filesOf(n)) {
     if (had.has(id)) continue;
     had.add(id);

@@ -1640,6 +1640,14 @@ html.desktop #bottombar button:hover { background: rgba(0, 0, 0, 0.06); }
 .jn-bref.jn-missing { color: #a33; border-bottom-style: dashed; background: none; cursor: default; font-size: 0.85em; }
 .jn-file { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
 .jn-file:hover { border-bottom-color: currentColor; }
+.jn-sound { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; max-width: 440px; margin: 4px 0; padding: 6px 10px 8px; border-radius: 10px; background: rgba(255, 255, 255, 0.55); border: 1px solid rgba(0, 0, 0, 0.1); cursor: default; text-decoration: none; }
+.jn-sname { flex: 1; min-width: 0; font: 600 14px/1.4 var(--font); color: #3a3a3c; }
+.jn-smore { flex: none; width: 36px; height: 32px; border-radius: 8px; font: 700 17px/1 var(--font); color: #6b6b70; }
+.jn-smore:hover { background: rgba(0, 0, 0, 0.06); }
+.jn-sound audio { width: 100%; height: 40px; }
+.jn-sound audio[hidden] { display: none; }
+.jn-snone { width: 100%; font: 13px/1.4 var(--font); color: #6b6b70; }
+.jn-bref .jn-sound, .jn-rl .jn-sound, .jn-ci .jn-sound { display: inline; padding: 0; margin: 0; border: 0; background: none; }
 .jn-fi { margin-right: 3px; text-decoration: none; display: inline-block; }
 .jn-refn { flex: none; align-self: flex-start; min-width: 22px; height: 20px; margin-top: calc(0.775em - 10px); padding: 0 6px; border-radius: 10px;
   font: 600 12px/20px var(--font); background: rgba(0, 0, 0, 0.08); color: var(--note-ink); }

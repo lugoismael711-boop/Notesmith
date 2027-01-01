@@ -1,6 +1,6 @@
 // The whole notebook on a computer, a tablet and a phone, through a stand-in for Google (tests/gmock.js) or Microsoft (tests/msmock.js):
 // meetings, photos, files and settings; both changing the same meeting; and what must never delete anything.
-// Run: node tests/devices.test.js [google|ms] [everywhere|together|safe]  (with the app served on URL)
+// Run: node tests/devices.test.js [google|ms] [everywhere|together|days|safe]  (with the app served on URL)
 const { chromium, devices } = require('playwright');
 const args = process.argv.slice(2), G = !args.includes('ms'), mock = require(G ? './gmock' : './msmock');
 const URL_ = process.env.URL || 'http://localhost:8765/', J = JSON.stringify;
@@ -118,6 +118,28 @@ async function together(browser) {
   ok(!a.errs.length && !b.errs.length, 'no errors', [a.errs, b.errs]); await a.c.close(); await b.c.close(); await ms.close();
 }
 
+/** Recordings on a day's page. */
+async function days(browser) {
+  const ms = await mock.start(), a = await device(browser, ms, phone), b = await device(browser, ms, desktop), day = (d) => d.p.evaluate(() => { const n = window.__notesmith.notes.find((x) => x.type === 'journal'); return n ? n.items.map((x) => x.text) : null; });
+  const file = () => [...ms.drive.keys()].filter((k) => k.startsWith('files/')), put1 = () => JSON.parse(ms.drive.get([...ms.drive.keys()].find((k) => /day-/.test(k))).text);
+  await a.p.click('#new-day'); await a.p.waitForSelector('.jn-today-pill'); await a.p.fill('.jn-pad', 'Walk with the super'); await a.p.click('.jn-padadd'); await a.sync();
+  ok(!('files' in put1()), 'a day without a recording: sent as before', put1());
+  await b.sync(); await b.p.click('#new-day'); await b.p.waitForSelector('.jn-today-pill');
+  await a.p.evaluate(async () => { const F = await import('./js/files.js'), J = await import('./js/journal.js'), r = await F.newRecord({ file: new File(['the sound'], 'Friday – recording.m4a', { type: 'audio/mp4' }) }), n = window.__notesmith.current; n.items.push(J.newItem(J.soundLink(r.id, 'Recording 10:22 AM · 2:13'))); n.updated = new Date().toISOString(); await window.__notesmith.flush(); location.hash = ''; await new Promise((x) => setTimeout(x, 60)); history.back(); });
+  await a.p.waitForSelector('.jn-sound'); await a.p.fill('.jn-pad', 'And the GC'); await a.p.click('.jn-padadd'); await a.sync(); await a.sync();
+  ok(file().length === 1 && String(ms.drive.get(file()[0]).data) === 'the sound' && /m4a$/.test(file()[0]) && Object.keys(put1().files).length === 1, 'a recording on the phone’s day: the sound goes up, and the day says so', [...ms.drive.keys()]);
+  await b.sync(); await b.p.waitForSelector('.jn-sound audio[src]', { state: 'attached' });
+  ok(J(await day(b)) === J(await day(a)) && (await day(b)).length === 3 && await b.p.evaluate(async () => (await (await fetch(document.querySelector('.jn-sound audio').src)).text()) === 'the sound'), 'on the computer: the same lines, and the sound', [await day(a), await day(b)]);
+  const puts = ms.stats.puts; await a.sync(); await b.sync(); await a.sync(); ok(ms.stats.puts === puts, 'nothing changed: nothing sent', ms.stats.puts - puts);
+  await b.p.evaluate(async () => { const J = await import('./js/journal.js'), n = window.__notesmith.current; n.items.push(J.newItem('From the computer')); n.updated = new Date().toISOString(); await window.__notesmith.flush(); });
+  await b.sync(); await a.sync(); ok((await day(a)).length === 4 && Object.keys(put1().files).length === 1 && await a.p.locator('.jn-sound audio[src]').count() === 1, 'a line added there: the recording stays', [await day(a), put1().files]);
+  // one from a Notesmith that doesn't know of recordings: put back
+  const o = put1(); delete o.files; o.items.push({ id: 'jold1', text: 'From an older Notesmith', indent: 0 }); o.updated = new Date(Date.now() + 5000).toISOString(); ms.drive.set([...ms.drive.keys()].find((k) => /day-/.test(k)), { text: JSON.stringify(o), etag: '"{old},1"' });
+  await a.sync(); await a.sync(); ok((await day(a)).length === 5 && Object.keys(put1().files || {}).length === 1, 'changed by an older Notesmith: the day says it has a recording again', put1());
+  await b.sync(); ok((await day(b)).length === 5 && await b.p.locator('.jn-sound audio[src]').count() === 1, 'and it’s still there on the computer', await day(b));
+  ok(!a.errs.length && !b.errs.length, 'no errors', [a.errs, b.errs]); await a.c.close(); await b.c.close(); await ms.close();
+}
+
 async function safe(browser) {
   const ms = await mock.start(), many = Array.from({ length: 14 }, (_, i) => ({ ...meeting(), id: 'k' + i, title: 'Meeting ' + i, meeting: { ...meeting().meeting, series: 'S' + i } }));
   const a = await device(browser, ms, desktop, { notes: [meeting(), ...many] });
@@ -145,7 +167,7 @@ async function safe(browser) {
 (async () => {
   const browser = await chromium.launch(), only = args.find((a) => a !== 'google' && a !== 'ms');
   const run = (n, f) => (!only || only === n ? f(browser).catch((e) => ok(false, `${n} stopped`, e.stack)) : null);
-  await Promise.all([run('everywhere', everywhere), run('together', together), run('safe', safe)]);
+  await Promise.all([run('everywhere', everywhere), run('together', together), run('days', days), run('safe', safe)]);
   await browser.close();
   console.log(failed ? `\n${failed} failed` : '\nAll passed');
   process.exit(failed ? 1 : 0);

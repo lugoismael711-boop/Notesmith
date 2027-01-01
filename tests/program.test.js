@@ -301,6 +301,15 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(g.drive.has(`day-${today}.json`) && [...g.drive.keys()].filter((k) => k.startsWith('documents/doc-')).length === docs2.length, 'signed in with Google instead: the whole notebook goes to Google Drive', [...g.drive.keys()]);
     const upG = g.drive.get(`files/${lid}.${lx.name.split('.').pop().toLowerCase()}`); ok(upG && upG.data.equals(was) && ms.stats.deletes === 0, 'linked files too, byte for byte; what’s in OneDrive is left alone');
     ok(await page.evaluate(() => window.notesmithDesktop.msFetch({ url: 'https://example.com/' }).then(() => false, (e) => /Not an address/.test(e.message))), 'and the program talks to no other address');
+    // recorded on today's page: saved in Documents, played on its line, and on the other devices
+    const k0 = await page.evaluate(() => window.__notesmith.current.items.length);
+    if (await page.isVisible('#add-rec')) await page.click('#add-rec'); else { await page.click('#note-menu'); await page.click('.menu [data-v="rec"]'); }
+    await page.waitForSelector('#rec-bar', { timeout: 8000 }); await wait(1600); await page.click('#rec-bar .rec-stop');
+    await page.waitForSelector('.jn-items .jn-sound audio[src]', { state: 'attached', timeout: 10000 }).catch(() => {});
+    const line = await page.evaluate(() => window.__notesmith.current.items.slice(-1)[0].text), sid = (/\(sound:([\w-]+)\)$/.exec(line) || [])[1];
+    await page.evaluate(async () => { await window.__notesmith.flush(); for (let k = 0; k < 2; k++) { await window.__notesmith.sync(); await window.__notesmith.filesDone(); } });
+    const recs = fs.readdirSync(path.join(docs, 'Notesmith', 'Recordings')).filter((x) => /2027|20\d\d-/.test(x)), sent = [...g.drive.keys()].find((k) => sid && k.startsWith(`files/${sid}.`)), dayIs = JSON.parse(g.drive.get(`day-${today}.json`).text);
+    ok(await page.evaluate(() => window.__notesmith.current.items.length) === k0 + 1 && recs.length === 2 && sent && recs.some((x) => fs.readFileSync(path.join(docs, 'Notesmith', 'Recordings', x)).equals(g.drive.get(sent).data)) && dayIs.files[sid], 'recorded on today’s page: saved in Documents › Notesmith › Recordings, on its line, and up for the phone and the tablet', [line, recs, sent]);
     if (OUT) await page.screenshot({ path: OUT + '/program-journal.png' });
   }
   await main((_e, p) => { global.__saveTo = p; }, path.join(docs, 'backup.json'));
@@ -308,7 +317,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.click('.menu [data-v="backup"]');
   await page.waitForFunction(() => /Backed up/.test(document.querySelector('#toast').textContent), null, { timeout: 10000 }).catch(() => {});
   const bk = fs.existsSync(path.join(docs, 'backup.json')) ? JSON.parse(fs.readFileSync(path.join(docs, 'backup.json'), 'utf8')) : { media: [] };
-  const ids = new Set(bk.notes.flatMap((n) => [...n.blocks.map((b) => b.media), ...((n.meeting && n.meeting.actions) || []).flatMap((a) => (a.files || []).map((f) => f.media))]).filter(Boolean));
+  const ids = new Set(bk.notes.flatMap((n) => [...n.blocks.map((b) => b.media), ...((n.meeting && n.meeting.actions) || []).flatMap((a) => (a.files || []).map((f) => f.media)), ...(n.items || []).flatMap((it) => [...it.text.matchAll(/\(sound:([\w-]+)\)/g)].map((m) => m[1]))]).filter(Boolean));
   ok(bk.media.length === ids.size && ids.size > 4 && bk.media.every((m) => m.path && m.data === null), 'a backup: where each file is (not the file), the ones on action items too');
 
   console.log(errs.length ? 'Page errors:\n' + errs.join('\n') : 'No page errors');
