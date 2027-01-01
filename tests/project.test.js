@@ -225,6 +225,8 @@ async function adding(browser) {
     await p.click('.pp-left .p'); await p.waitForSelector('.br-dlg'); ok(J(await p.$$eval('.br-l input:checked', (e) => e.map((x) => x.value))) === J(['o1']), 'that one is ticked'); if (OUT) await p.screenshot({ path: `${OUT}/add-${where}-4.png` }); ok(await p.evaluate(() => { const d = document.querySelector('.br-dlg'); return d.scrollWidth <= d.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth; }), 'the list fits the screen');
     await p.click('.br-dlg button[value="ok"]'); await p.waitForFunction(() => /is in Maple St/.test(document.querySelector('#toast').textContent)); ok((await of('o1'))[0] === 'Maple St' && !(await p.$('.pp-left')), 'put back');
     await p.click('#toast button'); await p.waitForSelector('.pp-left'); await p.click('[data-do="skip"]'); await p.reload(); await p.waitForSelector('.pp-top'); ok(!(await p.$('.pp-left')), '“Not now” is remembered');
+    // a folder of projects' folders
+    await list(); await file(['o1'], 'Jobs/Pier 9'); await again(); await drop(); ok(J(await of('o1')) === J(['Pier 9', '']), 'a folder with a project’s folder in it is deleted: its documents are that project’s', await of('o1')); await p.click('#toast button'); await p.waitForSelector('.folder-item'); ok(J(await of('o1')) === J(['', 'Jobs/Pier 9']), 'and Undo');
     ok(!errs.length, 'no errors', errs); await c.close();
   }
 }

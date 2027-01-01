@@ -1172,17 +1172,18 @@ async function renameFolder(p) {
 }
 async function deleteFolder(p) {
   const inside = all.filter((n) => n.folder && within(n.folder, p) && !J.isJournal(n)), up = parentOf(p);
-  const where = up ? `“${leafOf(up)}”` : 'the top of the list', proj = projectNamed(leafOf(p)), loose = proj ? inside.filter((n) => !n.project) : [];
+  const where = up ? `“${leafOf(up)}”` : 'the top of the list', proj = projectNamed(leafOf(p));
+  const its = (n) => n.project || n.folder.split('/').slice(p.split('/').length - 1).reverse().map(projectNamed).find(Boolean) || '', loose = inside.filter((n) => !n.project).map((n) => [n, its(n)]).filter(([, x]) => x);      // (a folder in it can be a project's too)
   const many = `${inside.length} document${inside.length === 1 ? '' : 's'}`;
-  if (!(await confirmBox(inside.length ? proj ? `Delete the folder “${leafOf(p)}”? Nothing in it is deleted: its ${many} ${inside.length === 1 ? 'is' : 'are'} still in the list${inside.every((n) => !n.project || rosterKey(n.project) === rosterKey(proj)) ? ` and on the project page of ${proj}` : ''}.`
+  if (!(await confirmBox(inside.length ? proj ? `Delete the folder “${leafOf(p)}”? Nothing in it is deleted: its ${many} ${inside.length === 1 ? 'is' : 'are'} still in the list${inside.every((n) => rosterKey(its(n)) === rosterKey(proj)) ? ` and on the project page of ${proj}` : ''}.`
     : `Delete the folder “${leafOf(p)}”? Its ${many} move${inside.length === 1 ? 's' : ''} to ${where}; nothing is deleted but the folder.` : `Delete the folder “${leafOf(p)}”?`, 'Delete folder'))) return;
   const kept = savedFolders(), before = inside.map((n) => [n, n.folder]);
   setSavedFolders(kept.filter((f) => !within(f, p)));
   if (within(here, p)) { here = up; setPref('folder', here); }
-  for (const n of loose) n.project = proj;         // the folder said whose they are: now they do
+  for (const [n, x] of loose) n.project = x;      // the folder said whose they are: now they do
   moveNotes(inside, up, false);
   toast(`Folder “${leafOf(p)}” deleted`, 'Undo', () => {
-    for (const n of loose) delete n.project;
+    for (const [n] of loose) { if (J.isPage(n)) delete n.project; else n.project = ''; }
     setSavedFolders([...savedFolders(), ...kept.filter((f) => within(f, p))]);
     for (const [n, f] of before) { n.folder = f; if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n))); }
     if (cur) renderInfo();
