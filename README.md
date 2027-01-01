@@ -31,9 +31,22 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Each row says** when the next one is, whether the last minutes were sent, and how many items are open and late. The next date comes from its agenda, or from *Next meeting* in the last minutes.
   - **Internal or external.** Pick it when you name a new series, or tap the label on the row to change it. Until then Notesmith goes by the name (*OAC*, *Subcontractor coordination* and *Design* are external). The page can show just one of them, **by project** or **by date**.
   - **Minutes sent:** external meetings show *Minutes not sent* until you mark them. Tap the label, or the minutes' ⋯ › **Mark the minutes as sent**. Notesmith can't tell by itself that an email went out. After sharing the minutes, or making the email in Outlook, it offers **Mark as sent**.
-  - **Tap a meeting** for its past minutes and open items, and **＋ Next meeting**. If the next agenda is started already, the button opens it. **Change**, at the top, sets its short name (OAC, SUB) too.
+  - **Tap a meeting** for its past minutes and open items, and **＋ Next meeting**. If the next agenda is started already, the button opens it.
   - **＋ New meeting** starts the next one of any series, or a new kind.
+  - **📅** puts the next meeting on your own calendar (see *On your own calendar*, below).
   - One with no next date and nothing open, last held more than 60 days ago, is under **Show finished meetings**.
+- **A setup for each kind of meeting.** Set an OAC meeting or a team check-in up once, and every one after it starts filled in. **⚙ Kinds**, on the Meetings page, lists them all. Or tap a meeting, then **⚙ Set up this meeting**.
+  - **On each project:** how often it meets, how long, where, who comes, and who gets the minutes, with their email addresses.
+  - **The same on every project:** internal or external, its name and short name, its **standard agenda**, and whether its item numbers start with the short name (*OAC 15.01*).
+  - **The next meeting** has the standard topics, and any other topic still open from the last one. A topic you closed stays off. If the minutes didn't set a next date, the usual one is suggested.
+  - **Emailing the minutes** from the Windows program fills in who they go to. Elsewhere, the minutes' ⋯ › **Copy the addresses it goes to**.
+  - **An internal meeting's** PDF, web page and copied text say *Internal, not for distribution*, once you've set it as internal.
+  - **Kinds to start from:** OAC, subcontractor coordination, design team, pre-installation, team check-in, and buyout and scope, each with its usual topics. Change them as you like.
+  - **Renaming a kind** renames it on every meeting of it. The documents keep their titles.
+- **On your own calendar.** **📅** is by the next meeting (on the Meetings page, the project's page and in the meeting's own details). A due date has it too: tap the date on Today, or **▾** by an item's target.
+  - The first time, pick the calendar you use: Outlook, Google Calendar, or the iPhone or iPad's own. Each device remembers its own. You look the event over and save it there.
+  - On an iPhone or iPad, its own calendar is reached through Safari: tap **Add to my calendar** there.
+  - If the date changes later, Notesmith says so and offers to put it on again. Delete the old one if it's still there.
 - **A page for each project.** The **Projects** list, above your documents, has every project in use, the one last worked on first, with how many items are open and late. Tap one to open its page. So does the project's name on a document, a line, or in *Waiting on others › By project*.
   - **Nothing to set up:** it's put together from the documents that have the project, as they are now. A document gets its project in Document info.
   - **A project's documents are only in the project.** The list below Projects has what's in no project. Searching finds everything. To have them all in the list as well: the sort button › **Projects' documents here too**.
@@ -43,7 +56,8 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Next meeting:** the agenda for it, or the day the last meeting set, with **＋ Start agenda**.
   - **Open items** of all its meetings, the latest first, whoever they're for. Tap one to open it in its meeting.
   - **Photos, notes, meetings, recordings and files:** the newest few of each, and all of them when you ask. ▶ plays a recording there. A file on an action item shows once, however many meetings it's been carried through.
-  - **People:** who's on the job, and what each one owes. **✉** follows up on this project only. **Edit** adds people and takes them off.
+  - **Meetings** are sorted by kind, each with how many there were, when the next one is, and what's open. Tap one for its latest minutes, then **All … meetings, items and topics** for the whole series.
+  - **People:** who's on the job, which meetings they're in, and what each one owes. **✉** follows up on this project only. **Edit** adds people and takes them off.
   - **＋ New note, 📷 Photo** and **🎙 Record** make things that are the project's already. Photos go on one note for the day; a recording gets a note of its own. **🔍** searches just this project.
   - **File a line under a project:** writing on a day or page, tap **＋ Project** by the line (or type `[[Maple St]]`). It shows in the project's notes, and a recording on it in the project's recordings. With only the project's name on a line, the lines under it are what's filed.
 - **A knowledge base, like Logseq.** Pages link to each other, and each shows what links to it.
@@ -334,6 +348,7 @@ node tests/mine.test.js                 # the notebook's owner, and their action
 node tests/waiting.test.js              # what others owe, and the follow-up email
 node tests/project.test.js              # a page for each project, lines filed under one, projects added by hand
 node tests/meetings.test.js             # every meeting on one page
+node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
 node tests/cards.test.js                # a meeting's action items as cards
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting
 node tests/sync.test.js                 # a computer and an iPad syncing, through a stand-in for Microsoft (tests/msmock.js)

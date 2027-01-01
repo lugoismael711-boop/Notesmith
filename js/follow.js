@@ -7,6 +7,8 @@ const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
 
 /** The addresses in what was typed (“a@x.com; b@y.com”). */
 export const addresses = (s) => String(s || '').split(/[;,\s]+/).filter(Boolean);
+/** “Tom Reed”, “Tom Reed and Dana Cole”, “Tom Reed, Dana Cole and 2 more”. */
+export const names = (l) => (l.length < 2 ? l[0] || '' : l.length === 2 ? l.join(' and ') : `${l.slice(0, 2).join(', ')} and ${l.length - 2} more`);
 /** Is it an address, or a few? */
 export const isEmail = (s) => { const l = addresses(s); return l.length > 0 && l.every((x) => /^[^\s@<>"?&]+@[^\s@<>"?&]+\.[^\s@<>"?&.]+$/.test(x)); };
 /** How many days late (0: not). */

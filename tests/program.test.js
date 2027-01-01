@@ -143,6 +143,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.click('#note-menu');
   const nm = await page.$$eval('.menu button', (b) => b.map((x) => x.textContent.trim()));
   ok(nm.includes('✉ Email the minutes, with their files…') && nm.includes('⇩ Save as a PDF…'), 'the note menu: Email the minutes, Save as a PDF');
+  await page.click('.menu [data-v="email"]', { trial: true });
+  await page.evaluate(() => { const n = window.__notesmith.current; n.meeting = { ...n.meeting, attendees: [...(n.meeting.attendees || []), { name: 'Dana Cole', company: 'Architect' }, { name: 'No Address', company: '' }] }; localStorage.setItem('contacts', JSON.stringify({ 'dana cole': { name: 'Dana Cole', email: 'dana@studio.test', also: '' } })); });
   await page.click('.menu [data-v="email"]');
   await page.waitForFunction(() => /email/i.test(document.querySelector('#toast').textContent) && !/Making/.test(document.querySelector('#toast').textContent), null, { timeout: 20000 }).catch(() => {});
   console.log('    toast:', await page.textContent('#toast'));
@@ -154,8 +156,15 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const mail = eml ? fs.readFileSync(path.join(outDir, eml), 'latin1') : '';
   const attached = (mail.match(/Content-Disposition: attachment/g) || []).length;
   ok(/^X-Unsent: 1/.test(mail) && attached === 4, `an email to send, with the PDF and the 3 files attached (${attached})`);
+  ok(/^To: dana@studio\.test\r?$/m.test(mail), 'addressed to those who came, where there’s an address', mail.slice(0, 200));
   ok((await main(() => global.__opened)).some((p) => p.endsWith('.eml')), 'opened in the email program (Outlook is used first, where it’s there)');
   ok(mail.includes(Buffer.from(fs.readFileSync(moved)).toString('base64').slice(0, 20)), 'the files as they are now');
+
+  console.log('On the computer’s calendar');
+  {
+    const how = await page.evaluate(() => window.notesmithDesktop.calendar('OAC meeting #15, Maple St', 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n')), at = (await main(() => global.__opened)).find((p) => p.endsWith('.ics'));
+    ok(how === 'open' && /OAC meeting #15, Maple St\.ics$/.test(at) && fs.readFileSync(at, 'utf8').startsWith('BEGIN:VCALENDAR'), 'the event, opened in the program Windows uses for calendars', [how, at]);
+  }
 
   console.log('Waiting on others: a follow-up, drafted');
   {

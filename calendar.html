@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Add to your calendar</title>
+<link rel="icon" href="icons/icon.svg">
+<style>
+  body { max-width: 480px; margin: 0 auto; padding: 40px 20px; font: 17px/1.5 system-ui, sans-serif; color: #2b2119; background: #fffdf6; }
+  h1 { margin: 0 0 4px; font-size: 24px; line-height: 1.25; overflow-wrap: anywhere; } p { margin: 0 0 24px; color: #5c5046; }
+  a { display: block; margin: 0 0 12px; padding: 15px; border-radius: 12px; text-align: center; font-weight: 600; text-decoration: none; color: #8b4a1f; box-shadow: inset 0 0 0 1px #c9a98c; } a.p { color: #fff; background: #8b4a1f; box-shadow: none; }
+  small { color: #5c5046; }
+</style>
+<h1 id="t">Nothing to add</h1>
+<p id="w">Open this page from Notesmith, with 📅 on a meeting.</p>
+<div id="b" hidden>
+  <a class="p" id="go" download="event.ics" target="_self">Add to my calendar</a>
+  <a id="alt" target="_self">It didn’t open: try the other way</a>
+  <small>Then go back to Notesmith. The event stays on your device: this page doesn’t send it anywhere.</small>
+</div>
+<script>
+  // The event comes after the # in the address, which a browser doesn't send to the site. It's offered as a calendar file, and only that.
+  var q = new URLSearchParams(location.hash.slice(1)), ics = q.get('i') || '', $ = function (id) { return document.getElementById(id); };
+  if (/^BEGIN:VCALENDAR\r?\n/.test(ics)) {
+    var url = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
+    $('t').textContent = q.get('t') || 'Event'; $('w').textContent = q.get('w') || '';
+    $('go').href = url; $('alt').href = url; $('b').hidden = false;
+  }
+</script>
+</html>
