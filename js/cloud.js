@@ -14,7 +14,7 @@
 /** Notesmith's ID from its registration with Microsoft (entra.microsoft.com › App registrations). Not a secret. */
 export const BUILT_IN_CLIENT_ID = '';
 /** Notesmith's ID from Google (console.cloud.google.com › Clients: “TVs and Limited Input devices”). Not a secret; what Google calls its secret is entered on each device. */
-export const BUILT_IN_GOOGLE_ID = '';
+export const BUILT_IN_GOOGLE_ID = '855179999057-1l45s6l5mqoiem0iqv4h9fbd84te4iqj.apps.googleusercontent.com';
 const MS_SCOPE = 'openid profile offline_access Files.ReadWrite.AppFolder';
 const G_SCOPE = 'https://www.googleapis.com/auth/drive.file';       // the files Notesmith makes, and no others
 const D = window.notesmithDesktop || null;
@@ -110,8 +110,11 @@ async function call(url, opts = {}) {
 
 // ---------- Google ----------
 
-/** Notesmith's ID and “secret” from Google: built in, or entered on this device. `ok`: they've worked (until then they can be corrected). */
-export const googleClient = () => { const c = load('gClient') || {}; return { id: BUILT_IN_GOOGLE_ID || c.id || '', secret: c.secret || '', ok: !!(c.ok || (load('gAuth') && c.ok !== false)) }; };
+/** Notesmith's ID (built in, or one entered here that works) and its “secret” (entered here; another ID's is no use). `ok`: they've worked (until then they can be corrected). */
+export const googleClient = () => {
+  const c = load('gClient') || {}, works = !!(c.ok || (load('gAuth') && c.ok !== false)), id = (works && c.id) || BUILT_IN_GOOGLE_ID || c.id || '', same = c.id === id;
+  return { id, secret: same ? c.secret || '' : '', ok: works && same };
+};
 export const setGoogleClient = (id, secret, ok = false) => store('gClient', { id: String(id || '').trim(), secret: String(secret || '').trim(), ok });
 const googleClientIs = (ok) => { const c = googleClient(); setGoogleClient(c.id, c.secret, ok); };
 const reason = (r) => { const e = r.json && r.json.error; return e && typeof e === 'object' ? String((e.errors && e.errors[0] && e.errors[0].reason) || e.status || '') + ' ' + ((e.details || []).map((d) => d.reason || '').join(' ')) : ''; };
@@ -159,7 +162,7 @@ export async function googleWait(p, stopped = () => false) {
     if (j.error === 'authorization_pending' || r.status >= 500) continue;
     if (j.error === 'slow_down' || r.status === 429) { every += 5; continue; }
     store('gPending', null);
-    if (badClient(j)) googleClientIs(false);
+    if (badClient(j)) setGoogleClient(c.id, '');
     throw err(googleSays(j) || `Google answered ${r.status}`, 'client');
   }
   return false;

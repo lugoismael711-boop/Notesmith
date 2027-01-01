@@ -293,8 +293,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     // over to Google: a code, entered in the computer's browser
     await page.click('#sync-btn'); await page.click('.dlg button[value="out"]'); await page.click('.dlg button[value="ok"]');
     await page.waitForFunction(() => document.querySelector('#sync-btn').textContent === '☁ Sign in');
-    await page.click('#sync-btn'); await page.click('#other-cloud'); await page.waitForSelector('#g-id');
-    await page.fill('#g-id', g.client.id); await page.fill('#g-secret', g.client.secret); await page.click('.dlg button[value="ok"]');
+    await page.click('#sync-btn'); await page.click('#other-cloud'); await page.waitForSelector('#g-secret');
+    await page.fill('#g-secret', g.client.secret); await page.click('.dlg button[value="ok"]');
     await page.waitForSelector('#g-open');
     await page.waitForFunction(() => document.querySelector('#sync-btn').textContent === '☁ ✓', null, { timeout: 20000 });
     await page.evaluate(async () => { await window.__notesmith.sync(); await window.__notesmith.filesDone(); });

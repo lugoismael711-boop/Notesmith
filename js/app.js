@@ -19,7 +19,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.49.0';
+export const VERSION = '1.50.0';
 
 // ---------- state ----------
 
@@ -1563,9 +1563,9 @@ async function syncDialog() {
     body: `<p>Signed in as <b>${esc(acct.name || acct.email)}</b>${acct.name && acct.email ? ` (${esc(acct.email)})` : ''}.</p>
       <p>${esc(syncSays()[1])}.</p>
       <p>Your whole notebook (meetings, notes, the journal, photos and files) is kept in your ${esc(S.words().at)}.</p>
-      ${F.IN_PROGRAM || IS_DESKTOP ? `<p class="dlg-hint"><b>On your phone or tablet:</b> open <span class="sync-at">${esc(HOME)}</span> in Safari, Share › Add to Home Screen, open it, and tap ☁ Sign in with the same account.${secret ? ' It asks once for the ID and secret from Google: <button type="button" class="linkish" id="g-copy">copy both</button>, get them to that device, and paste them there.' : ''}</p>` : ''}`,
+      ${F.IN_PROGRAM || IS_DESKTOP ? `<p class="dlg-hint"><b>On your phone or tablet:</b> open <span class="sync-at">${esc(HOME)}</span> in Safari, Share › Add to Home Screen, open it, and tap ☁ Sign in with the same account.${secret ? ' It asks once for the client secret from Google: <button type="button" class="linkish" id="g-copy">copy it</button>, get it to that device, and paste it there.' : ''}</p>` : ''}`,
     buttons: [{ label: 'Sign out', value: 'out' }, { label: 'Close', value: 'close' }, { label: 'Sync now', value: 'sync', primary: true }],
-    onOpen: (d) => { const b = d.querySelector('#g-copy'); if (b) b.addEventListener('click', () => { const both = `${S.googleClient().id} ${secret}`; navigator.clipboard.writeText(both).then(() => { b.textContent = 'copied'; }, () => { b.replaceWith(both); }); }); },
+    onOpen: (d) => { const b = d.querySelector('#g-copy'); if (b) b.addEventListener('click', () => { const both = S.googleClient().id === S.BUILT_IN_GOOGLE_ID ? secret : `${S.googleClient().id} ${secret}`; navigator.clipboard.writeText(both).then(() => { b.textContent = 'copied'; }, () => { b.replaceWith(both); }); }); },
   });
   if (r.value === 'sync') { await S.syncNow(); toast(syncState.state === 'idle' ? 'Synced' : 'Couldn’t sync: ' + (syncState.error || 'try again')); }
   else if (r.value === 'out' && await confirmBox('Sign out? Your notes stay on this device; they just stop syncing.', 'Sign out', false)) { await S.signOut(); toast('Signed out'); }
@@ -1582,7 +1582,7 @@ async function signInDialog(w = S.which(), problem = '') {
       <p class="dlg-hint">They're kept in your own ${esc(W.at)}. Notesmith can't see your email or anything else in your ${esc(W.place)}. What's on this ${F.IN_PROGRAM ? 'computer' : 'device'} now is added, not replaced.</p>
       ${needId ? field(google ? 'g-id' : 'ms-id', google ? 'Client ID' : 'Notesmith’s ID from Microsoft', google ? '….apps.googleusercontent.com' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', google ? client.id : S.clientId()) : ''}
       ${needSecret ? field('g-secret', 'Client secret', 'GOCSPX-…', client.secret) : ''}
-      ${needId || needSecret ? `<p class="dlg-hint">${google ? `Once on each device, and kept on it. From <a href="${GOOGLE_CLIENTS}" target="_blank" rel="noopener">Google’s Clients page</a> › Notesmith (“TVs and Limited Input devices”). Or on a computer that’s signed in: ☁ ✓ › <b>copy both</b>, and paste here.` : 'Microsoft gives each app an ID when it’s registered with them (once). It isn’t a password.'}</p>` : ''}
+      ${needId || needSecret ? `<p class="dlg-hint">${google ? `Once on each device, and kept on it. Google shows it when the “TVs and Limited Input devices” client is made; <b>Add secret</b> on <a href="${GOOGLE_CLIENTS}" target="_blank" rel="noopener">Google’s Clients page</a> makes another. Or on a computer that’s signed in: ☁ ✓ › <b>copy it</b>.` : 'Microsoft gives each app an ID when it’s registered with them (once). It isn’t a password.'}</p>` : ''}
       <p class="dlg-hint"><button type="button" class="linkish" id="other-cloud">Use ${google ? 'a Microsoft account (Outlook)' : 'a Google account (Gmail)'} instead</button></p>`,
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: `Sign in with ${W.company}`, value: 'ok', primary: true }],
     onOpen: (d) => {
