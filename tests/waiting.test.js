@@ -68,7 +68,7 @@ async function computer(browser) {
   await p.click('.wt-p .my-t >> nth=0'); await p.waitForSelector('.ai-row[data-ai="a1"]'); ok((await p.evaluate(() => window.__notesmith.current.id)) === 'm2', 'tap an item: it opens in its meeting');
   // closed in its meeting: off the list
   await p.evaluate(async () => { const n = window.__notesmith.current, a = n.meeting.actions.find((x) => x.id === 'a1'); a.status = 'closed'; a.done = true; await window.__notesmith.flush(); }); await p.click('#new-day'); await p.waitForSelector('.wt-p'); ok(!(await view(p)).some((x) => x.items.includes('Submit the panel schedule')), 'closed in its meeting: off the list');
-  await p.click('.jn-wait summary'); await again(p); ok((await p.getAttribute('.jn-wait details', 'open')) === null, 'folded, it stays folded');
+  await p.click('.jn-wait summary'); await p.waitForFunction(() => localStorage.getItem('waitOpen') === 'off', null, { timeout: 1000 }).catch(() => {}); await again(p); ok((await p.getAttribute('.jn-wait details', 'open')) === null, 'folded, it stays folded');
   ok(!errs.length, 'no errors', errs); await c.close();
 }
 
@@ -78,7 +78,7 @@ async function phone(browser) {
   ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.wt-mail')].every((b) => b.getBoundingClientRect().height >= 30 && b.getBoundingClientRect().right <= innerWidth)), 'it fits the phone');
   if (OUT) { await p.locator('.jn-wait').evaluate((e) => e.scrollIntoView()); await p.screenshot({ path: OUT + '/wait-phone.png' }); }
   await p.click('.wt-mail[data-who="maria lopez"]'); await p.waitForSelector('.fu-dlg'); if (OUT) await p.screenshot({ path: OUT + '/wait-phone-mail.png' });
-  ok((await p.$$eval('.fu-dlg .dlg-buttons button', (b) => b.map((x) => x.textContent))).join() === 'Cancel,Other email app,✉ Draft in Outlook' && await p.evaluate(() => { const r = document.querySelector('.fu-dlg').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.querySelector('.fu-dlg').scrollWidth <= document.querySelector('.fu-dlg').clientWidth + 1; }), 'on a phone: a draft in Outlook, or another email app');
+  ok((await p.$$eval('.fu-dlg .dlg-buttons button', (b) => b.map((x) => x.textContent))).join() === 'Cancel,Other email app,✉ Draft in Outlook' && await p.evaluate(() => { const r = document.querySelector('.fu-dlg').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && document.querySelector('.fu-dlg').scrollWidth <= document.querySelector('.fu-dlg').clientWidth + 1 && document.querySelector('.fu-dlg button.primary').getBoundingClientRect().bottom <= Math.min(innerHeight, r.bottom); }), 'on a phone: a draft in Outlook, or another email app, all in view');
   await p.fill('#fu-to', 'maria@example.com, pm@example.com'); await p.click('.fu-dlg button[value="outlook"]'); let l = await p.evaluate(() => window.__links), m = parse(l[0]);
   ok(l.length === 1 && m.at === 'ms-outlook://compose' && m.to === 'maria@example.com;pm@example.com' && m.subject === 'Open items: Maple St' && /^Hi Maria,\r\n\r\nThese are/.test(m.body), 'Draft in Outlook: the Outlook app, filled in', m);
   ok(await p.locator('.wt-done').count() === 0, 'not marked until Outlook comes up'); await p.evaluate(() => window.__hide(true)); await p.evaluate(() => window.__hide(false)); await p.waitForSelector('.wt-done'); ok(await p.locator('.wt-done').count() === 3, 'then marked', await p.locator('.wt-done').count());
