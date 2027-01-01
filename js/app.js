@@ -19,7 +19,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.53.0';
+export const VERSION = '1.54.0';
 
 // ---------- state ----------
 
@@ -28,7 +28,7 @@ let cur = null;          // the open note
 let hist = { undo: [], redo: [], lastT: 0 };
 let saveT = null, listT = null;
 let lastFocus = null;    // { id, s, e }: where the caret was in a text block
-let kbdPref = null;      // null: follow the Pencil; true / false: chosen with ⌨
+let kbdPref = false;     // the iPad: its on-screen keyboard, turned on with ⌨ (until Notesmith is next opened)
 let keyStep = false;     // the next change comes from a key (lists, ⇥…): its own undo step
 const pad = createPad();
 
@@ -1289,8 +1289,8 @@ const journalCtx = () => ({
   mine: () => { mineTicked.clear(); drawMine(); },
   pageNames, findLines, openLine, renamePage, openFile: openLinkedFile, soundMenu,
   showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch(),
-  // a big area to write in with the Pencil: on an iPad (or wherever a Pencil has been used)
-  writePad: () => !IS_COMPUTER || penSeen(), inputMode: () => (kbdOn() ? 'text' : 'none'),
+  // a big area to write in with the Pencil, on the iPad; elsewhere you type on the lines
+  writePad: () => PENCIL, phone: IS_PHONE, inputMode: () => (kbdOn() ? 'text' : 'none'),
 });
 const journalUI = J.wireJournal(journalBox, journalCtx);
 const soundURLs = new Map();
@@ -1835,7 +1835,7 @@ function searchFor(q) {
   $('#search').value = q;
   renderList();
   if (document.body.classList.contains('list-hidden')) { setPref('listHidden', 'false'); applyListHidden(); }
-  if (IS_PHONE) location.hash = '';
+  if (IS_PHONE || innerWidth < 600) location.hash = '';
 }
 /** Days with nothing written (but today) aren't kept, nor pages with nothing on them. */
 function dropEmptyDays() {
@@ -3818,7 +3818,7 @@ const pastOpen = new Set();     // the sections whose earlier notes are dropped 
 function textBlockEl(b, i) {
   const only = cur.blocks.length === 1, meet = b.head && isMeeting(cur);
   const h = meet ? sectionHistory(cur, b) : [], down = h.length && pastOpen.has(cur.id + ':' + b.id);
-  const ph = b.head ? b.hint || '' : only ? (IS_DESKTOP ? 'Type here, or drop files on the page' : 'Write here with Apple Pencil, or type') : '';
+  const ph = b.head ? b.hint || '' : only ? (IS_DESKTOP ? 'Type here, or drop files on the page' : PENCIL ? 'Write here with Apple Pencil, or type' : 'Type here') : '';
   return el(`<div class="blk blk-text${b.head ? ' has-head' : ''}${meet && b.closed ? ' closed' : ''}" data-id="${esc(b.id)}">
     ${b.head ? `<div class="tb-head"><button type="button" class="tb-head-btn" aria-label="Section: ${esc(b.head)}. Section options">${esc(b.head)}</button>${meet ? `<button type="button" class="tb-state" aria-pressed="${!!b.closed}" title="${b.closed ? 'Closed: left off the next meeting. Tap to reopen' : 'Open: on the next meeting too. Tap to close'}">${b.closed ? '✓ Closed' : 'Open'}</button>` : ''}${h.length ? `<button type="button" class="tb-pastbtn" aria-expanded="${!!down}">${down ? '▾' : '▸'} Earlier notes <span>(${h.length})</span></button>` : ''}</div>` : ''}
     <div class="tb">
@@ -3833,7 +3833,7 @@ function textBlockEl(b, i) {
 function inkBlockEl(b) {
   const lp = lineHeight() * (SIZES[b.size] || SIZES.m);
   return el(`<div class="blk blk-ink" data-id="${esc(b.id)}">
-    <button type="button" class="ink-view" aria-label="Handwriting. Tap to edit" data-lp="${lp}">${inkSVG(b, lp, { rules: false })}</button>
+    <button type="button" class="ink-view" aria-label="Handwriting${PENCIL ? '. Tap to edit' : ''}" data-lp="${lp}">${inkSVG(b, lp, { rules: false })}</button>
     ${b.recognized ? `<div class="ink-text" title="Text for search">Aa ${esc(b.recognized)}</div>` : ''}
     <button type="button" class="blk-more" aria-label="Handwriting options">⋯</button>
   </div>`);
@@ -4197,12 +4197,17 @@ const typingWithKeys = () => kbdOn() || performance.now() - lastKeyT < 600;
 
 // Pencil first: on iPad the on-screen keyboard never comes up by itself, only with ⌨.
 // Write into any text field with Apple Pencil (Scribble). An iPhone has no Pencil, so it keeps its keyboard.
-const IS_PHONE = /iPhone|iPod/.test(navigator.userAgent) || matchMedia('(max-width: 599px) and (pointer: coarse)').matches;
+const IS_PAD = /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);      // (in a narrow window too)
+const IS_PHONE = /iPhone|iPod/.test(navigator.userAgent) || (!IS_PAD && matchMedia('(max-width: 599px) and (pointer: coarse)').matches);
 // a computer (Windows, a Mac, a Chromebook), touch screen or not: its keyboard is always there
 const IS_DESKTOP = IS_COMPUTER;
+// What each is for: a phone, typing and recording; a tablet, writing with the Pencil; a computer, typing.
+const PENCIL = !IS_PHONE && !IS_DESKTOP;
+document.documentElement.classList.toggle('phone', IS_PHONE);
+document.documentElement.classList.toggle('no-pencil', !PENCIL);
 document.documentElement.classList.toggle('desktop', IS_DESKTOP);
 document.documentElement.classList.toggle('program', F.IN_PROGRAM);     // the Windows program
-const kbdOn = () => kbdPref ?? (IS_PHONE || IS_DESKTOP);
+const kbdOn = () => !PENCIL || !!kbdPref;
 const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
 function syncKbdKey() {
@@ -4635,7 +4640,7 @@ async function convertInk(b) {
     title: 'Turn this into text',
     cls: 'dlg-wide',
     body: `<div class="convert-ink">${inkSVG(b, lp)}</div>
-      <label class="lbl" for="conv-ta">Write it again with Apple Pencil, or type it</label>
+      <label class="lbl" for="conv-ta">${PENCIL ? 'Write it again with Apple Pencil, or type it' : 'Type what it says'}</label>
       <textarea id="conv-ta" class="ruled" rows="4" name="text" inputmode="${kbdOn() ? 'text' : 'none'}">${esc(b.recognized || '')}</textarea>`,
     buttons: [
       { label: 'Cancel', value: 'cancel' },
@@ -4784,7 +4789,7 @@ blocksEl.addEventListener('click', async (e) => {
   if (op) { location.hash = '#/n/' + op.dataset.open; return; }
   const head = e.target.closest('.tb-head-btn');
   if (head) return sectionMenu(b, head);
-  if (e.target.closest('.ink-view')) return editInk(b);
+  if (e.target.closest('.ink-view')) return PENCIL ? editInk(b) : undefined;
   if (e.target.closest('.ph-open')) return viewPhoto(b);
   if (e.target.closest('.ph-desc')) return describe(b);
   const grip = e.target.closest('.ph-grip');
@@ -4803,7 +4808,7 @@ blocksEl.addEventListener('click', async (e) => {
   const others = cur.blocks.filter((x) => x.type !== 'text');
   const k = others.indexOf(b);
   const items = b.type === 'ink'
-    ? [{ label: '✎ Edit handwriting', value: 'edit' }, { label: 'Aa Convert to text…', value: 'convert' }]
+    ? [...(PENCIL ? [{ label: '✎ Edit handwriting', value: 'edit' }] : []), { label: 'Aa Convert to text…', value: 'convert' }]
     : b.type === 'file' ? await fileItems(b)
     : [{ label: '⤢ Open', value: 'open' }, { label: '✎ Description…', value: 'desc' }, { label: '✏︎ Markup', value: 'markup' }, '-', ...photoSizeItems(b)];
   items.push('-',
@@ -6419,11 +6424,11 @@ $('#app-menu').addEventListener('click', async (e) => {
     { label: 'Ask for photo descriptions', value: 'ask', checked: pref('askDesc', 'true') === 'true' },
     ...(IS_DESKTOP ? [{ label: 'Open on today’s journal', value: 'start-day', checked: pref('startDay', 'on') === 'on' }] : []),
     '-',
-    { note: 'Fingers on the handwriting pad' },
-    { label: 'Draw until a Pencil is used', value: 'f-auto', checked: fm === 'auto' },
-    { label: 'Always scroll', value: 'f-scroll', checked: fm === 'scroll' },
-    { label: 'Always draw', value: 'f-draw', checked: fm === 'draw' },
-    '-',
+    ...(PENCIL ? [{ note: 'Fingers on the handwriting pad' },
+      { label: 'Draw until a Pencil is used', value: 'f-auto', checked: fm === 'auto' },
+      { label: 'Always scroll', value: 'f-scroll', checked: fm === 'scroll' },
+      { label: 'Always draw', value: 'f-draw', checked: fm === 'draw' },
+      '-'] : []),
     { note: 'Notebook style' },
     { label: 'Aged', value: 'look-aged', checked: isAged() },
     { label: 'Classic', value: 'look-classic', checked: !isAged() },
