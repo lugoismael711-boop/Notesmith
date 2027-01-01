@@ -29,7 +29,7 @@ const lines = (p) => p.evaluate(() => {
     if (li.matches('.group-head')) return '## ' + li.textContent;
     if (li.matches('.nd-series')) return '= ' + seen(li.querySelector('.nd-sname')) + ' (' + seen(li.querySelector('.nd-count')) + ')';
     if (li.matches('.nd-li')) return (li.matches('.nd-kept') ? '-> ' : '') + [seen(li.querySelector('.nd-no')), seen(li.querySelector('b')), seen(li.querySelector('.type-pill')), seen(li.querySelector('.ni-kept')), seen(li.querySelector('.ni-project')), seen(li.querySelector('.ni-folder')), seen(li.querySelector('.nd-open')), seen(li.querySelector('.nd-date'))].filter(Boolean).join(' | ');
-    return li.matches('.nd-head, .pl') ? '' : '? ' + li.className;
+    return li.matches('.nd-head, .pl, .find-row') ? '' : '? ' + li.className;
   }).filter(Boolean);
 });
 async function start(browser, o, extra = 0) {
@@ -59,7 +59,7 @@ async function computer(browser) {
   await sort('sort:type'); l = await lines(p); ok(l.includes('## Meeting agenda') && !l.some((x) => x.startsWith('=')) && l.some((x) => x === `${W} #3 | Agenda | as it was | 45 Malta | Jan 30` || x === 'Weekly Team Check-In #3 | Agenda | as it was | 45 Malta | Jan 30'), 'by type: each under its own', l);
   await sort('sort:project'); l = await lines(p); ok(J(l.slice(1, 7)) === J(['## 45 Malta', ...SERIES]) && l[7] === 'Electrical room walk | Site visit | Jan 28', 'by project: said once, over them', l);
   await sort('sort:created');
-  await p.fill('#search', 'check-in'); l = await lines(p); ok(l.length === 4 && l.every((x) => x.startsWith('Weekly Team Check-In #')), 'found by search: each by itself', l);
+  await p.fill('#search', 'check-in'); l = await lines(p); ok(l.length === 4 && l.every((x) => x.startsWith('Weekly Team Check-In #')), 'found by search: each by itself', l); ok(await p.$eval('#note-list > li', (x) => x.matches('.find-row') && /check-in/.test(x.textContent)), 'with a way to the lines themselves, first');
   await p.fill('#search', 'filed'); l = await lines(p); ok(J(l) === J(['Filed one | Note | 📁 Jobs | Jan 1']), 'with its folder', l); await p.fill('#search', '');
   await p.locator('.nd[data-id="n1"]').dragTo(p.locator('.folder-item[data-folder="Jobs"]')); await p.waitForFunction(() => window.__notesmith.notes.find((n) => n.id === 'n1').folder === 'Jobs'); ok(true, 'drag a line onto a folder');
   await p.click('.nd[data-id="g1"]'); await p.waitForFunction(() => window.__notesmith.current.id === 'g1' && document.querySelector('#note-title').value.startsWith('Descope')); await p.fill('#note-title', 'New name'); await p.waitForFunction(() => document.querySelector('.nd[data-id="g1"] b').textContent === 'New name'); ok(true, 'a new title shows in the list');
