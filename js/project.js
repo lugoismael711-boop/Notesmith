@@ -47,11 +47,11 @@ export function filedLines(all, name) {
   return { lines, sounds };
 }
 
-const card = (id, title, { badge = '', link = '', act = '' } = {}, body = '') => `<section class="pp-c" data-card="${id}" aria-label="${esc(title)}"><h2>${esc(title)}${badge}${link ? `<button type="button" class="pp-l" data-do="${act}">${esc(link)}</button>` : ''}</h2>${body}</section>`;
-const ul = (rows) => `<ul role="list">${rows.join('')}</ul>`;
-const line = (attrs, title, small, date, late = false) => `<button type="button" class="pp-r" ${attrs}><span class="pp-g"><span class="pp-t">${title}</span>${small ? `<small>${small}</small>` : ''}</span>${date ? `<span class="pp-d${late ? ' late' : ''}"${late ? ' title="Overdue"' : ''}>${esc(date)}</span>` : ''}</button>`;
-const row = (...a) => `<li>${line(...a)}</li>`;
-const attr = (o) => Object.entries(o).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
+export const card = (id, title, { badge = '', link = '', act = '' } = {}, body = '') => `<section class="pp-c" data-card="${id}" aria-label="${esc(title)}"><h2>${esc(title)}${badge}${link ? `<button type="button" class="pp-l" data-do="${act}">${esc(link)}</button>` : ''}</h2>${body}</section>`;
+export const ul = (rows) => `<ul role="list">${rows.join('')}</ul>`;
+export const line = (attrs, title, small, date, late = false) => `<button type="button" class="pp-r" ${attrs}><span class="pp-g"><span class="pp-t">${title}</span>${small ? `<small>${small}</small>` : ''}</span>${date ? `<span class="pp-d${late ? ' late' : ''}"${late ? ' title="Overdue"' : ''}>${esc(date)}</span>` : ''}</button>`;
+export const row = (...a) => `<li>${line(...a)}</li>`;
+export const attr = (o) => Object.entries(o).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
 
 /**
  * The page's HTML, of what was gathered: { name, sub, next, items, late, photos, photoCount, notes, recordings, kinds (of meetings), logs (js/records.js), people, files,
@@ -81,7 +81,7 @@ export function projectHTML(d) {
   const meets = card('meetings', 'Meetings', { link: d.kinds.length ? '＋ New meeting' : '＋ New agenda', act: 'first' }, d.kinds.length ? ul(cut('meetings', d.kinds, 8).map(kind)) + foot('meetings', d.kinds, 8) : '<p class="pp-none">None yet.</p>');
   const people = card('people', 'People', { link: d.people.length ? 'Edit' : '＋ Add', act: 'people' }, d.people.length ? ul(cut('people', d.people, 6).map((p) => `<li class="pp-p">${p.owes ? `<button type="button" class="pp-r" ${attr({ do: 'who', who: p.key })} title="Their email address">` : '<div class="pp-r">'}
     <span class="pp-g"><span class="pp-t">${esc(p.name)}</span><small>${[p.company && esc(p.company), p.at && p.at.length && `in ${esc(p.at.length > 1 ? `${p.at.slice(0, -1).join(', ')} and ${p.at[p.at.length - 1]}` : p.at[0])}`, p.you && '<b>You</b>', p.open && `${p.open} open`, p.late && `<b class="wt-late">${p.late} overdue</b>`].filter(Boolean).join(' · ') || 'Nothing open'}</small></span>${p.owes ? '</button>' : '</div>'}
-    ${p.owes ? `<button type="button" class="pp-mail" ${attr({ do: 'mail', who: p.key })} aria-label="Follow up with ${esc(p.name)}" title="Follow up">✉</button>` : ''}</li>`)) + foot('people', d.people, 6) : '<p class="pp-none">The people on this job: they’re kept from its meetings too.</p>');
+    ${p.owes ? `<button type="button" class="pp-mail" ${attr({ do: 'mail', who: p.key })} aria-label="Follow up with ${esc(p.name)}" title="Follow up">✉</button>` : ''}</li>`)) + foot('people', d.people, 6) + (d.companies.length ? `<div class="co-on"><span>Companies</span>${d.companies.map((c) => `<button type="button" class="rp-chip" ${attr({ do: 'company', name: c })}>${esc(c)} ›</button>`).join('')}</div>` : '') : '<p class="pp-none">The people on this job: they’re kept from its meetings too.</p>');
   const files = d.files.length ? card('files', 'Files', more('files', d.files, 4), ul(cut('files', d.files, 4).map((f) => row(attr({ do: 'file', i: f.i }), esc(f.name), esc(f.small), f.date)))) : '';
   return `<div class="pp-top"><h1>${esc(d.name)}</h1><span class="pp-pill">Project</span></div><p class="pp-sub">${esc(d.sub)}</p>
     <div class="pp-acts"><button type="button" class="p" data-do="note">＋ New note</button><button type="button" data-do="photos-add">📷 Photo</button><button type="button" data-do="rec">🎙 Record</button><button type="button" data-do="find" aria-label="Search this project">🔍<span> Search this project</span></button></div>
