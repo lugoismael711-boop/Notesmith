@@ -81,7 +81,7 @@ async function everywhere(browser) {
   await pc.p.click('.mt-sent'); await pc.p.click('.menu [data-v="sent"]'); await pc.p.waitForFunction(() => /^Minutes sent/.test(document.querySelector('.mt-sent').textContent));
   await pc.p.click('.mt-sent'); await pc.p.click('.menu [data-v="side"]'); await pc.p.waitForTimeout(100); const s1 = await side(pc);
   const hadPh = await ph.p.evaluate(() => location.hash); await go(ph, '#/meetings'); await ph.p.waitForSelector('.mt-sent'); const p0 = await side(ph);      // (the page is open there, and draws itself again)
-  await pc.sync(); await ph.sync();
+  await pc.sync(); await ph.sync(); await ph.p.waitForFunction((t) => (document.querySelector('.mt-sent') || {}).textContent === t, s1[1], { timeout: 3000 }).catch(() => {});
   ok(J(p0) === J(s0) && s0[0] !== s1[0] && s1[1] === 'Minutes sent' && J(await side(ph)) === J(s1), 'minutes marked as sent, and internal or external: the same on the phone', [s0, p0, s1, await side(ph)]);
   await go(pc, hadMeet); await go(ph, hadPh);
 

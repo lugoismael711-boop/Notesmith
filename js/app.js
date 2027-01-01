@@ -5830,6 +5830,8 @@ const isMinutes = (n) => !!n && typeOf(n).id === 'meeting';
 /** The day minutes were sent ('' if they weren't). */
 const sentOn = (n) => (isMinutes(n) && isISODay(n.sent) ? n.sent : '');
 function markSent(n, on) {
+  n = all.find((x) => x.id === n.id);      // (as it is now: another device may have changed it, or deleted it)
+  if (!n) return;
   if (on) n.sent = todayISO(); else delete n.sent;
   n.updated = now();
   if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n))).catch((e) => toast('Could not save: ' + e.message));
