@@ -227,7 +227,7 @@ Google and Microsoft give an ID to each app people sign in to. Notesmith's comes
 3. **Google Auth Platform** (or *OAuth consent screen*): app name `Notesmith`, your email, audience **External**.
 4. **Clients** › **Create client**, type **TVs and Limited Input devices**, name `Notesmith`. It gives a **client ID** and a **client secret**.
 5. **Branding**: home page `https://lugoismael711-boop.github.io/Notesmith/about.html`, privacy policy `https://lugoismael711-boop.github.io/Notesmith/privacy.html`, authorized domain `lugoismael711-boop.github.io`. Then **Audience** › **Publish app**. Until it's published, only the addresses under *Test users* can sign in, and Google wants it done again every 7 days.
-6. ☁ **Sign in** in Notesmith asks for the client ID and secret, once on each device. On a computer that's signed in, ☁ ✓ › *copy both* copies them; pasted together into either box, each goes to its own. The ID isn't a secret, and can be built in (`BUILT_IN_GOOGLE_ID` in `js/cloud.js`). Keep the client secret out of this repository: it's public.
+6. ☁ **Sign in** in Notesmith asks for the client secret, once on each device. On a computer that's signed in, ☁ ✓ › *copy it* copies it. The ID isn't a secret, and is built in (`BUILT_IN_GOOGLE_ID` in `js/cloud.js`); without one, Notesmith asks for it too. Keep the client secret out of this repository: it's public.
 
 ### Microsoft (Outlook.com)
 

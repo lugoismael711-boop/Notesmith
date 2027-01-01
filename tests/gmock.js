@@ -2,7 +2,8 @@
 // matters: the secret, only the fields asked for, 5 MB for a simple upload, two files of one name allowed, no “only if unchanged”.
 // Run inside a test: start() → { url, drive, stats, … }; `drive` reads like msmock's (documents/doc-x.json → { text, data }).
 const http = require('http');
-const ID = '1234-abc.apps.googleusercontent.com', SECRET = 'GOCSPX-stand-in-secret', SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const built = (/BUILT_IN_GOOGLE_ID = '([^']*)'/.exec(require('fs').readFileSync(require('path').join(__dirname, '../js/cloud.js'), 'utf8')) || [])[1];
+const ID = built || '1234-abc.apps.googleusercontent.com', SECRET = 'GOCSPX-stand-in-secret', SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER = 'application/vnd.google-apps.folder', MB5 = 5 * 1024 * 1024;
 
 function start({ auto = true, every = 1, lives = 1800 } = {}) {

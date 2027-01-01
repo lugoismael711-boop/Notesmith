@@ -1,15 +1,17 @@
 // Signing in with Google, and what only Google Drive does: a code entered on Google's page, two files of one name,
 // lists that lag, two devices saving at the same moment. Through a stand-in (tests/gmock.js).
-// Run: node tests/google.test.js [signin|drive]  (with the app served on URL)
+// Run: node tests/google.test.js [signin|builtin|drive]  (with the app served on URL)
 const { chromium, devices } = require('playwright');
 const mock = require('./gmock');
 const URL_ = process.env.URL || 'http://localhost:8765/', J = JSON.stringify;
 let failed = 0;
 const ok = (c, m, x) => { console.log((c ? '  ✓ ' : '  ✗ ') + m + (c || x === undefined ? '' : '  → ' + J(x).slice(0, 900))); if (!c) failed++; };
-const ID2 = '1234-abc.apps.googleusercontent.com';
+const ID2 = mock.ID;
 
-async function open(browser, g, o, client = null) {
+/** `own`: a Notesmith with no ID built in, which asks for it. */
+async function open(browser, g, o, client = null, own = false) {
   const c = await browser.newContext({ serviceWorkers: 'block', ...o });
+  if (own) await c.route('**/js/cloud.js', async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, body: (await a.text()).replace(/(BUILT_IN_GOOGLE_ID = ')[^']*'/, "$1'") }); });
   await c.addInitScript(([m, cl]) => { try { localStorage.setItem('gEndpoints', J2({ auth: m + '/auth', api: m + '/api' })); if (cl && !localStorage.getItem('gClient')) localStorage.setItem('gClient', J2(cl)); localStorage.setItem('backupRemind', 'off'); localStorage.setItem('startDay', 'off'); } catch { /* about:blank */ } function J2(v) { return JSON.stringify(v); } }, [g.url, client]);
   const p = await c.newPage(), errs = []; p.setDefaultTimeout(9000); p.on('pageerror', (e) => errs.push(e.stack));
   await p.goto(URL_); await p.waitForFunction(() => window.__notesmith);
@@ -22,7 +24,7 @@ async function open(browser, g, o, client = null) {
 }
 
 async function signin(browser) {
-  const g = await mock.start({ auto: false }), a = await open(browser, g, devices['iPhone 13']), p = a.p;
+  const g = await mock.start({ auto: false }), a = await open(browser, g, devices['iPhone 13'], null, true), p = a.p;
   await a.add('n1', 'From the phone');
   await p.click('#sync-btn');
   ok(/Gmail/.test(await p.textContent('.dlg')) && await p.isVisible('#g-secret'), 'Sign in: with Google, and it asks for what Google gave');
@@ -65,11 +67,24 @@ async function signin(browser) {
   ok(!a.errs.length, 'no errors', a.errs); await a.c.close(); await g.close();
 }
 
+/** With the ID built in, as it's published. */
+async function builtin(browser) {
+  const g = await mock.start(), a = await open(browser, g, devices['iPhone 13'], { id: 'the-one-before.apps.googleusercontent.com', secret: 'GOCSPX-its-secret' }), p = a.p;
+  await p.click('#sync-btn'); ok(mock.ID.length > 40 && !(await p.$('#g-id')) && (await p.inputValue('#g-secret')) === '', 'the ID is built in: only the secret is asked for (an earlier ID’s isn’t offered)');
+  if (process.env.OUT) await p.screenshot({ path: process.env.OUT + '/g-4.png' });
+  await p.fill('#g-secret', 'GOCSPX-a-wrong-one'); await p.click('.dlg button[value="ok"]'); await p.waitForSelector('.dlg-problem'); ok(/doesn’t accept that client secret/.test(await p.textContent('.dlg-problem')) && (await p.inputValue('#g-secret')) === '', 'a wrong secret: it says so, with the box empty for the right one');
+  await p.fill('#g-secret', `${g.client.id} ${g.client.secret}`); ok((await p.inputValue('#g-secret')) === g.client.secret, 'both pasted in: the secret is picked out');
+  await p.click('.dlg button[value="ok"]'); await a.in(); await p.reload(); await p.waitForFunction(() => window.__notesmith && document.querySelector('#sync-btn').textContent === '☁ ✓'); ok(true, 'signed in, and still after opening it again');
+  // signed in with an ID of one's own from before: it goes on with that
+  const b = await open(browser, g, devices['iPad (gen 7) landscape'], { id: 'own-1.apps.googleusercontent.com', secret: 'GOCSPX-its-own-one', ok: true }); ok((await b.p.evaluate(async () => { const m = await import('./js/cloud.js'); const c = m.googleClient(); return c.id + c.secret + c.ok; })) === 'own-1.apps.googleusercontent.comGOCSPX-its-own-onetrue', 'an ID entered before that works is kept');
+  ok(!a.errs.length && !b.errs.length, 'no errors', [a.errs, b.errs]); await a.c.close(); await b.c.close(); await g.close();
+}
+
 async function drive(browser) {
   const g = await mock.start(), signIn = async (d) => { await d.p.click('#sync-btn'); await d.p.click('.dlg button[value="ok"]'); await d.in(); await d.sync(); };
   const a = await open(browser, g, { viewport: { width: 1200, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] }, g.client); await a.add('n1', 'one\ntwo\nthree'); await signIn(a);
   const b = await open(browser, g, devices['iPad (gen 7) landscape'], g.client); await signIn(b); ok((await b.text('n1')) === 'one\ntwo\nthree', 'the computer’s note is on the tablet');
-  await a.p.bringToFront(); await a.p.click('#sync-btn'); await a.p.click('#g-copy'); await a.p.waitForFunction(() => document.querySelector('#g-copy').textContent === 'copied'); ok((await a.p.evaluate(() => navigator.clipboard.readText())) === `${g.client.id} ${g.client.secret}`, 'on the computer: the ID and secret, copied together for the phone'); await a.p.click('.dlg button[value="close"]');
+  await a.p.bringToFront(); await a.p.click('#sync-btn'); await a.p.click('#g-copy'); await a.p.waitForFunction(() => document.querySelector('#g-copy').textContent === 'copied'); ok((await a.p.evaluate(() => navigator.clipboard.readText())) === g.client.secret, 'on the computer: the client secret, copied for the phone'); await a.p.click('.dlg button[value="close"]');
   const KEY = 'documents/doc-n1.json', body = () => JSON.parse(g.drive.get(KEY).text), there = () => body().note.blocks[0].text;
   // both save at the same moment: the computer's goes in just before the tablet's
   await b.edit('n1', 'one\ntwo\nthree\nfrom the tablet');
@@ -99,6 +114,6 @@ async function drive(browser) {
 }
 (async () => {
   const browser = await chromium.launch(), only = process.argv[2], run = (n, f) => (!only || only === n ? f(browser).catch((e) => ok(false, `${n} stopped`, e.stack)) : null);
-  await Promise.all([run('signin', signin), run('drive', drive)]);
+  await Promise.all([run('signin', signin), run('builtin', builtin), run('drive', drive)]);
   await browser.close(); console.log(failed ? `\n${failed} failed` : '\nAll passed'); process.exit(failed ? 1 : 0);
 })();
