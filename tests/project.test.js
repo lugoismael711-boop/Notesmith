@@ -1,0 +1,194 @@
+// A page for each project: what's on it, what's made from it, lines filed under it, and the projects in the list.
+// Run: node tests/project.test.js [computer|making|phone|words]  (with the app served on URL; OUT=folder for pictures)
+const { chromium, devices } = require('playwright');
+const URL_ = process.env.URL || 'http://localhost:8765/', OUT = process.env.OUT || null, J = JSON.stringify;
+let failed = 0;
+const ok = (c, m, x) => { console.log((c ? '  ✓ ' : '  ✗ ') + m + (c || x === undefined ? '' : '  → ' + J(x).slice(0, 900))); if (!c) failed++; };
+
+/** Two projects with everything on them, saved as if written before. */
+const seed = (p) => p.evaluate(async () => {
+  const pad = (k) => String(k).padStart(2, '0'), day = (k) => { const d = new Date(); d.setDate(d.getDate() + k); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }, iso = (k, t = '10:00') => new Date(day(k) + 'T' + t).toISOString();
+  const A = (o) => ({ owner: '', status: 'open', done: o.status === 'closed', note: '', nextAct: '', nextDue: '', nextOwner: '', files: [], due: '', created: day(-20), ...o }), T = (id, text = '') => ({ id, type: 'text', text });
+  const P = [['Sam Hill', 'Builder', 'present'], ['Maria Lopez', 'Apex Electric', 'present'], ['Dana Cole', 'Architect', 'absent']];
+  const mt = (o) => ({ series: '', number: 0, when: '', attendees: [], dropped: [], actions: [], location: '', purpose: '', next: '', actionsAt: '', ...o }), ppl = P.map(([name, company, at]) => ({ name, company, at }));
+  const doc = (id, type, title, project, k, blocks = [T(id + 't')], o = {}) => ({ id, type, title, project, created: iso(k), updated: iso(k), blocks, ...o });
+  // pictures and sounds
+  const pic = async (c) => { const x = Object.assign(document.createElement('canvas'), { width: 640, height: 480 }), g = x.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 640, 480); g.fillStyle = '#fff8'; g.fillRect(80, 200, 480, 30); g.fillRect(200, 60, 30, 360); return new Promise((r) => x.toBlob(r, 'image/jpeg', 0.8)); };
+  const wav = (s) => { const n = 8000 * s, b = new DataView(new ArrayBuffer(44 + n)), w = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0))); w(0, 'RIFF'); b.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 8000, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, 'data'); b.setUint32(40, n, true); for (let i = 0; i < n; i++) b.setUint8(44 + i, 128 + 20 * Math.sin(i / 4)); return new Blob([b], { type: 'audio/wav' }); };
+  const med = [], ph = [];
+  for (let i = 0; i < 7; i++) { const blob = await pic(['#7d98ad', '#a58f6c', '#7f9179', '#8a8380', '#6d86a3', '#b08a6a', '#6f7f6a'][i]); med.push({ id: 'pic' + i, kind: 'photo', blob, name: `p${i}.jpg`, type: 'image/jpeg' }); ph.push({ id: 'pb' + i, type: 'photo', media: 'pic' + i, name: `p${i}.jpg`, desc: ['Rebar, L2 deck', 'Stair B landing', 'Storefront opening', 'Panel room', 'Roof drain', '', 'Curb'][i], taken: iso(-3 - i), w: 640, h: 480 }); }
+  for (const [id, name, s] of [['snd1', 'walk.wav', 3], ['snd2', 'r.wav', 2]]) med.push({ id, kind: 'file', blob: wav(s), name, type: 'audio/wav', size: 1, modified: 1 });
+  med.push({ id: 'pdf1', kind: 'file', blob: new Blob(['RFI 041: the landing is 2 inches short.'], { type: 'text/plain' }), name: 'RFI 041 - Stair landing.txt', type: 'text/plain', size: 39, modified: 1 });
+  const att = { id: 'af1', media: 'pdf1', name: 'RFI 041 - Stair landing.txt' }, c = { carried: true, from: 1 };
+  const one = [A({ id: 'a1', seq: 1, text: 'Submit the panel schedule for approval', owner: 'Maria Lopez', due: day(-14) }), A({ id: 'a2', seq: 2, text: 'Done since', owner: 'Maria Lopez', due: day(-9) }), A({ id: 'a3', seq: 3, text: 'Answer RFI 041, stair landing', owner: 'Dana Cole', due: day(-5), files: [att] })];
+  const two = [A({ ...one[0], ...c }), A({ ...one[1], ...c, status: 'closed', done: true }), A({ ...one[2], ...c }), A({ id: 'b1', seq: 1, text: 'Send the updated lookahead', owner: 'Sam Hill', due: day(-1), nextAct: 'Add the crane days', nextOwner: 'Sam Hill' }),
+    A({ id: 'b2', seq: 2, text: 'Send the riser shop drawings', owner: 'Tom Reed', due: day(6) }), A({ id: 'b3', seq: 3, text: 'Door schedule', owner: '', due: 'TBD', status: 'hold' }), A({ id: 'b4', seq: 4, text: 'Price the lobby lighting <option B>', owner: 'Dana Cole', due: day(9) })];
+  const notes = [
+    doc('m1', 'meeting', 'OAC Meeting #1', 'Maple St', -14, undefined, { meeting: mt({ series: 'OAC Meeting', number: 1, when: iso(-14), attendees: ppl, actions: one }) }),
+    doc('m2', 'meeting', 'OAC Meeting #2', 'Maple St', -7, undefined, { meeting: mt({ series: 'OAC Meeting', number: 2, when: iso(-7), attendees: ppl, actions: two, location: 'Site trailer', next: iso(5) }) }),
+    doc('m2a', 'agenda', 'OAC Meeting #2', 'Maple St', -7, undefined, { agendaOf: 'm2', meeting: mt({ series: 'OAC Meeting', number: 2, when: iso(-7), attendees: ppl, actions: two }) }),
+    doc('e1', 'meeting', 'Electrical coordination #4', 'Maple St', -9, undefined, { meeting: mt({ series: 'Electrical coordination', number: 4, when: iso(-9), attendees: ppl.slice(0, 2).map(({ at, ...x }) => x), actions: [] }) }),
+    doc('s1', 'site', 'Site visit, L2 deck', 'Maple St', -2, [T('s1a', 'Walked the deck'), ...ph.slice(0, 6).flatMap((b, i) => [b, T('s1x' + i)])]),
+    doc('n1', 'note', 'Lobby lighting options', 'Maple St', -12, [T('n1a', 'Three fixtures to price'), { id: 'fa', type: 'file', media: 'snd1', name: 'Walk with the super.wav' }, T('n1b'), ph[6], T('n1c')]),
+    doc('p9', 'meeting', 'Check-In #3', 'Pier 9', -4, undefined, { meeting: mt({ series: 'Check-In', number: 3, when: iso(-4), attendees: [{ name: 'Sam Hill', company: '' }], actions: [A({ id: 'g1', seq: 1, text: 'Order the piles', owner: 'Tom Reed', due: day(3) })] }) }),
+    doc('o1', 'note', 'Not of a project', '', -1),
+    { id: 'j1', type: 'journal', title: '', day: day(-3), created: iso(-3), updated: iso(-3), blocks: [T('j1t')], items: [{ id: 'l1', text: 'Crane comes off the lot Friday [[Maple St]]', indent: 0 }, { id: 'l2', text: 'Something else', indent: 0 }, { id: 'l3', text: '[[maple st]]', indent: 0 }, { id: 'l4', text: 'TODO Call the **inspector**', indent: 1 }, { id: 'l5', text: 'Badge at gate B', indent: 1 }, { id: 'l6', text: '[Recording 2:15 PM · 0:02](sound:snd2) [[Maple St]]', indent: 0 }] },
+  ];
+  const db = await new Promise((res, rej) => { const r = indexedDB.open('notesmith'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const tx = db.transaction(['notes', 'media'], 'readwrite'); for (const n of notes) tx.objectStore('notes').put(n); for (const m of med) tx.objectStore('media').put(m);
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); db.close();
+});
+
+const md = (p, k) => p.evaluate((k) => { const d = new Date(); d.setDate(d.getDate() + k); return d.toLocaleDateString([], { month: 'numeric', day: 'numeric', year: '2-digit' }); }, k);
+/** A card: its heading, and each row's name, small print and date. */
+const card = (p, id) => p.evaluate((id) => { const c = document.querySelector(`.pp-c[data-card="${id}"]`), t = (e, s) => { const x = e.querySelector(s); return x ? x.textContent.replace(/\s+/g, ' ').trim() : ''; };
+  return c && { head: t(c, 'h2'), rows: [...c.querySelectorAll('li')].map((r) => [t(r, '.pp-t'), t(r, 'small'), t(r, '.pp-d')]) }; }, id);
+const names = async (p, id) => { const c = await card(p, id); return c && c.rows.map((r) => r[0]); };
+const hash = (p) => p.evaluate(() => decodeURIComponent(location.hash));
+const noteNow = (p) => p.evaluate(() => { const id = location.hash.slice(4), n = window.__notesmith.notes.find((x) => x.id === id); return n && JSON.parse(JSON.stringify(n)); });
+async function start(browser, o, prefs = {}) {
+  const c = await browser.newContext({ serviceWorkers: 'block', ...o });
+  await c.addInitScript((prefs) => { try { for (const [k, v] of Object.entries({ ownerName: 'Sam Hill', backupRemind: 'off', askDesc: 'false', ...prefs })) if (localStorage.getItem(k) === null) localStorage.setItem(k, v); } catch { /* about:blank */ } }, prefs);
+  const p = await c.newPage(), errs = []; p.setDefaultTimeout(8000); p.on('pageerror', (e) => errs.push(e.stack || e.message));
+  await p.goto(URL_); await p.waitForFunction(() => window.__notesmith); await seed(p); await p.goto('about:blank'); await p.goto(URL_); await p.waitForFunction(() => window.__notesmith && window.__notesmith.notes.length);
+  return { c, p, errs };
+}
+const open = async (p, name) => { await p.click(`.pl-i:has-text("${name}")`); await p.waitForFunction((n) => { const h = document.querySelector('.pp-top h1'); return h && h.textContent === n; }, name); };
+const PEOPLE = J({ 'maple st': { name: 'Maple St', people: [{ name: 'Sam Hill', company: 'Builder' }, { name: 'Maria Lopez', company: 'Apex Electric' }, { name: 'Ann Wu', company: 'City' }] } });
+/** A microphone that isn't there: a tone. */
+const fakeMic = (p) => p.evaluate(() => { const ac = new AudioContext(), o = ac.createOscillator(), d = ac.createMediaStreamDestination(); o.connect(d); o.start(); navigator.mediaDevices.getUserMedia = async () => d.stream.clone(); });
+const jpg = (p) => p.evaluate(() => { const x = Object.assign(document.createElement('canvas'), { width: 200, height: 150 }); x.getContext('2d').fillRect(0, 0, 200, 150); return x.toDataURL('image/jpeg').split(',')[1]; }).then((b) => Buffer.from(b, 'base64'));
+
+async function computer(browser) {
+  console.log('on a computer');
+  const { c, p, errs } = await start(browser, { viewport: { width: 1320, height: 900 } }, { projectPeople: PEOPLE });
+  // ---- the list
+  ok(J(await p.$$eval('.pl-i', (e) => e.map((x) => x.innerText.replace(/\s+/g, ' ').trim()))) === J(['Maple St 3 late 6 open', 'Pier 9 1 open']), 'the projects are above the documents, the one last worked on first, with what’s open and late', await p.$$eval('.pl-i', (e) => e.map((x) => x.innerText)));
+  await p.click('.pl-h'); ok(!(await p.isVisible('.pl-i')), 'they fold away'); await p.reload(); await p.waitForSelector('.pl-h'); ok(!(await p.isVisible('.pl-i')), 'and stay folded'); await p.click('.pl-h');
+  await p.fill('#search', 'pier'); ok(J(await p.$$eval('.pl-i b', (e) => e.map((x) => x.textContent))) === J(['Pier 9']), 'search finds a project by name'); await p.fill('#search', 'zzz'); ok(!(await p.isVisible('.pl')) && await p.isVisible('.no-match'), 'and shows none when none match'); await p.fill('#search', '');
+  // ---- the page
+  await open(p, 'Maple St');
+  ok((await hash(p)) === '#/p/Maple St' && await p.isVisible('.pl-i.current:has-text("Maple St")'), 'a project opens its page, marked in the list');
+  ok(!(await p.isVisible('#note-title')) && !(await p.isVisible('#blocks')) && !(await p.isVisible('#undo')) && !(await p.isVisible('#note-menu')), 'with nothing of a document on it');
+  ok(/2 meeting series · 5 documents/.test(await p.textContent('.pp-sub')), 'it says what there is (an agenda kept as it was isn’t counted)', await p.textContent('.pp-sub'));
+  const nx = (await p.textContent('.pp-next')).replace(/\s+/g, ' ');
+  ok(/OAC Meeting #3/.test(nx) && /10:00 AM · Site trailer · 6 open items to review/.test(nx) && /Start agenda/.test(nx), 'the next meeting: the day the last one set, where, and what’s to review', nx);
+  const it = await card(p, 'items');
+  ok(/^Open items 6 3 overdueSee all$/.test(it.head) && it.rows.length === 5 && it.rows[0][0] === 'Submit the panel schedule for approval', 'the open items, the latest first, five at first', it);
+  ok(J(it.rows[0].slice(1)) === J(['1.01 · Maria Lopez', await md(p, -14)]) && /^2\.01 · YouNext: Add the crane days/.test(it.rows[2][1]) && (await p.$$('.pp-d.late')).length === 3, 'with their number, whose they are (or You), the next step and the target', it.rows);
+  ok(it.rows[4][0] === 'Price the lobby lighting <option B>', 'words are words, never code');
+  await p.click('[data-card="items"] .pp-l'); const all_ = await card(p, 'items'); ok(all_.rows.length === 6 && /On hold/.test(all_.rows[5][1]) && /^2\.03 · Nobody yet/.test(all_.rows[5][1]) && /Show less/.test(all_.head), 'See all shows the rest, those on hold last', all_);
+  await p.click('[data-card="items"] .pp-l'); ok((await card(p, 'items')).rows.length === 5, 'and back');
+  ok(J((await card(p, 'meetings')).rows) === J([['OAC Meeting #2', 'Minutes · 2 attended', await md(p, -7)], ['Electrical coordination #4', 'Minutes · 2 people', await md(p, -9)], ['OAC Meeting #1', 'Minutes · 2 attended', await md(p, -14)]]), 'its meetings, newest first, with who came', await card(p, 'meetings'));
+  const nt = await card(p, 'notes');
+  ok(J(nt.rows.map((r) => r[0])) === J(['Site visit, L2 deck', '“Crane comes off the lot Friday”', '☐ “Call the inspector”', '“Badge at gate B”', 'Lobby lighting options']) && /From /.test(nt.rows[1][1]) && nt.rows[0][1] === 'Site visit notes · 6 photos', 'its notes, with the lines filed under it, and the lines under its name', nt);
+  const rc = await card(p, 'recs'); ok(J(rc.rows.map((r) => r[0])) === J(['Recording 2:15 PM', 'Walk with the super']) && /0:02 long$/.test(rc.rows[0][1]) && rc.rows[1][1] === 'On Lobby lighting options', 'its recordings, from days and from notes', rc);
+  const pe = await card(p, 'people'); ok(J(pe.rows.map((r) => r.slice(0, 2))) === J([['Dana Cole', '2 open · 1 overdue'], ['Sam Hill', 'Builder · You · 1 open · 1 overdue'], ['Maria Lopez', 'Apex Electric · 1 open · 1 overdue'], ['Tom Reed', '1 open'], ['Ann Wu', 'City']]) || J(pe.rows.map((r) => r[0]).sort()) === J(['Ann Wu', 'Dana Cole', 'Maria Lopez', 'Sam Hill', 'Tom Reed']), 'its people, and anyone else who owes something', pe);
+  ok((await p.$$('.pp-mail')).length === 3, 'with ✉ by those who owe something (not you)');
+  ok(J((await card(p, 'files')).rows) === J([['RFI 041 - Stair landing.txt', '1.03 · OAC Meeting #2', await md(p, -7)]]), 'a file on an action item is there once, where it is now', await card(p, 'files'));
+  // ---- photos
+  await p.waitForFunction(() => [...document.querySelectorAll('.pp-ph img')].every((i) => i.naturalWidth > 0));
+  ok((await p.$$('.pp-ph button')).length === 4 && (await p.textContent('.pp-ph button')).trim() === 'Rebar, L2 deck', 'the newest four photos, with their descriptions');
+  await p.click('[data-card="photos"] .pp-l'); ok((await p.$$('.pp-ph button')).length === 7, 'All 7 shows them all');
+  await p.click('.pp-ph button:nth-child(7)'); await p.waitForSelector('.viewer');
+  ok(/7 of 7/.test(await p.textContent('.pv-count')) && J(await p.$$eval('.pv-actions button', (e) => e.map((x) => x.dataset.a))) === J(['open', 'share']), 'a photo opens big, with its note and Save / Share', await p.$$eval('.pv-actions button', (e) => e.map((x) => x.dataset.a)));
+  await p.click('.pv-actions [data-a="open"]'); await p.waitForSelector('#note-title:visible'); ok((await hash(p)) === '#/n/n1' && !(await p.$('.viewer')) && !(await p.isVisible('#note-proj')), '↗ opens the note it’s on');
+  await p.goBack(); await p.waitForSelector('.pp-top'); ok(await p.isVisible('.pp-next'), 'and back is the project’s page');
+  // ---- where things open
+  const at = async (sel, want, m) => { await p.click(sel); await p.waitForFunction((w) => location.hash === w, want).catch(() => {}); ok((await hash(p)) === want, m, await hash(p)); };
+  await at('[data-card="items"] li:nth-child(2) .pp-r', '#/n/m2', 'an open item opens in its meeting'); await p.waitForSelector('.ai-flash'); ok((await p.getAttribute('.ai-flash', 'data-ai')) === 'a3', 'at that item'); await p.goBack(); await p.waitForSelector('.pp-top');
+  await p.evaluate(() => { document.querySelector('#note-scroll').scrollTop = 120; });
+  await at('[data-card="notes"] li:nth-child(4) .pp-r', '#/n/j1', 'a line opens on its day'); await p.waitForSelector('.jn-flash'); ok((await p.getAttribute('.jn-flash', 'data-id')) === 'l5', 'at that line'); await p.goBack(); await p.waitForSelector('.pp-top');
+  ok((await p.evaluate(() => document.querySelector('#note-scroll').scrollTop)) > 60, 'coming back is where you were on the page');
+  await p.click('[data-card="files"] .pp-r'); await p.waitForSelector('.file-viewer'); await p.waitForFunction(() => /2 inches short/.test(document.querySelector('.file-viewer').innerText)); ok((await hash(p)) === '#/p/Maple St', 'a file opens big, here'); await p.keyboard.press('Escape');
+  await p.click('[data-card="meetings"] .pp-l'); await p.click('.menu button:has-text("OAC Meeting")'); await p.waitForSelector('.series-dlg'); ok(/Meetings \(2\)/.test(await p.textContent('.series-dlg')), 'Series log asks which series, and opens it'); await p.click('.series-dlg button[value="cancel"]');
+  // ---- recordings
+  await p.click('.pp-rec:nth-child(1) .pp-play'); await p.waitForFunction(() => { const a = document.querySelector('.pp-rec audio'); return a && a.currentTime > 0.1; });
+  ok((await p.textContent('.pp-rec:nth-child(1) .pp-play')) === '❚❚' && Math.abs((await p.$eval('.pp-rec audio', (a) => a.duration)) - 2) < 0.1, '▶ plays a recording there');
+  await p.click('.pp-rec:nth-child(2) .pp-play'); await p.waitForFunction(() => { const [a, b] = document.querySelectorAll('.pp-rec audio'); return a && b && a.paused && !b.paused; }); ok(true, 'one at a time');
+  await p.click('.pp-rec:nth-child(2) .pp-play'); await p.waitForFunction(() => document.querySelectorAll('.pp-rec audio')[1].paused && document.querySelector('.pp-rec:nth-child(2) .pp-play').textContent === '▶').catch(() => {}); ok((await p.textContent('.pp-rec:nth-child(2) .pp-play')) === '▶', 'and stops');
+  if (OUT) await p.screenshot({ path: `${OUT}/project-computer.png` });
+  // ---- people
+  await p.click('.pp-mail[data-who="dana cole"]'); await p.waitForSelector('.fu-dlg'); const mail = await p.inputValue('#fu-text');
+  ok(/RFI 041/.test(mail) && /lobby lighting/.test(mail) && !/piles/.test(mail), '✉ writes what someone owes on this project', mail); await p.click('.fu-dlg button[value="cancel"]');
+  await p.click('.pp-mail[data-who="tom reed"]'); await p.waitForSelector('.fu-dlg'); ok(!/piles/.test(await p.inputValue('#fu-text')), 'and nothing of another one'); await p.click('.fu-dlg button[value="cancel"]');
+  await p.click('[data-card="people"] h2 .pp-l'); await p.waitForSelector('.pe-dlg'); await p.click('[data-off]:near(:text("Ann Wu"))'); await p.fill('[name="person"]', 'Lee <Park>'); await p.fill('[name="co"]', 'Harbor Plumbing'); await p.keyboard.press('Enter'); await p.fill('[name="person"]', 'Typed Only'); await p.click('.pe-dlg button[value="ok"]');
+  await p.waitForFunction(() => /Lee <Park>/.test(document.querySelector('#note-proj').textContent)); await p.evaluate(() => { const b = document.querySelector('[data-do="all:people"]'); if (b) b.click(); });
+  const pn = await names(p, 'people'); ok(pn.includes('Lee <Park>') && pn.includes('Typed Only') && !pn.includes('Ann Wu') && pn.includes('Maria Lopez'), 'people are added and taken off', pn);
+  // ---- search
+  await p.click('[data-do="find"]'); await p.waitForSelector('.qs'); ok((await p.getAttribute('.qs-in', 'placeholder')) === 'Search Maple St' && !/Pier|Not of/.test(await p.textContent('.qs-list')), '🔍 looks in this project only', await p.textContent('.qs-list'));
+  await p.fill('.qs-in', 'crane'); ok(/Crane comes off/.test(await p.textContent('.qs-list')), 'in its lines'); await p.fill('.qs-in', 'storefront'); ok(/Site visit, L2 deck/.test(await p.textContent('.qs-list')), 'and in its photos’ descriptions'); await p.fill('.qs-in', 'piles'); ok(/Nothing found/.test(await p.textContent('.qs-list')), 'and nowhere else'); await p.keyboard.press('Escape');
+  ok(!errs.length, 'no errors', errs); await c.close();
+}
+
+async function making(browser) {
+  console.log('making things, and lines filed under a project');
+  const { c, p, errs } = await start(browser, { viewport: { width: 1320, height: 900 } }, { projectPeople: PEOPLE }), at = async (sel, want, m) => { await p.click(sel); await p.waitForFunction((w) => location.hash === w, want).catch(() => {}); ok((await hash(p)) === want, m, await hash(p)); };
+  await open(p, 'Maple St');
+  await p.click('.pp-acts [data-do="note"]'); await p.waitForSelector('dialog.dlg'); ok((await p.inputValue('dialog [name="project"]')) === 'Maple St', '＋ New note has the project filled in'); await p.fill('#info-title', 'Hoist plan'); await p.click('dialog button[value="ok"]');
+  await p.waitForFunction(() => /^#\/n\//.test(location.hash)); ok((await noteNow(p)).project === 'Maple St' && (await p.textContent('#note-project')) === 'Maple St', 'and it’s the project’s');
+  await p.click('#note-project'); await p.waitForSelector('.pp-top'); ok((await names(p, 'notes'))[0] === 'Hoist plan', 'the project’s name on a document opens its page, with the note on it');
+  await fakeMic(p); await p.click('[data-do="rec"]'); await p.waitForSelector('#rec-bar'); ok((await hash(p)) === '#/p/Maple St', '🎙 records from the page'); await p.waitForTimeout(1300); await p.click('.rec-stop'); await p.waitForFunction(() => /^#\/n\//.test(location.hash)); await p.waitForSelector('.blk-file');
+  const rn = await noteNow(p), rb = rn.blocks.find((b) => b.type === 'file'); ok(rn.project === 'Maple St' && /^Recording, /.test(rn.title) && rb.ms > 900 && /^Maple St – recording/.test(rb.name), 'the recording is on a note of its own, of the project', rn);
+  await p.goBack(); await p.waitForSelector('.pp-top'); ok(/^Recording, /.test((await names(p, 'recs'))[0]) && /0:01 long/.test((await card(p, 'recs')).rows[0][1]), 'and first in its recordings, with how long it is', await card(p, 'recs'));
+  await fakeMic(p); const k0 = await p.evaluate(() => window.__notesmith.notes.length); await p.click('[data-do="rec"]'); await p.waitForSelector('#rec-bar'); await p.click('.rec-x'); await p.click('dialog button.primary, dialog button.danger'); await p.waitForSelector('#rec-bar', { state: 'detached' }); ok((await p.evaluate(() => window.__notesmith.notes.length)) === k0, 'one thrown away leaves no empty note');
+  const buf = await jpg(p), shoot = async (n) => { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('[data-do="photos-add"]')]); await fc.setFiles(Array.from({ length: n }, (_, i) => ({ name: `x${i}.jpg`, mimeType: 'image/jpeg', buffer: buf }))); await p.waitForFunction(() => /^#\/n\//.test(location.hash) && document.querySelectorAll('.blk-photo').length); };
+  await shoot(2); const pn1 = await noteNow(p); ok(pn1.project === 'Maple St' && /^Photos, /.test(pn1.title) && pn1.blocks.filter((b) => b.type === 'photo').length === 2, '📷 puts photos on a note of the project'); await p.goBack(); await p.waitForSelector('.pp-top');
+  await shoot(1); await p.waitForFunction(() => document.querySelectorAll('.blk-photo').length === 3); ok((await noteNow(p)).id === pn1.id, 'more the same day go on the same note'); await p.goBack(); await p.waitForSelector('.pp-top'); ok(/All 10/.test((await card(p, 'photos')).head), 'and they’re all on the page');
+  await p.click('.pp-next .wt-mail'); await p.waitForFunction(() => /^#\/n\//.test(location.hash)); const ag = await noteNow(p); ok(ag.type === 'agenda' && ag.title === 'OAC Meeting #3' && ag.project === 'Maple St' && ['a1', 'a3', 'b1', 'b2', 'b3', 'b4'].every((id) => ag.meeting.actions.some((a) => a.id === id)) && !ag.meeting.actions.some((a) => a.id === 'a2'), '＋ Start agenda makes the next meeting’s, with the open items', ag.meeting.actions.map((a) => a.id));
+  await p.goBack(); await p.waitForSelector('.pp-top'); ok((await p.textContent('.pp-next .wt-mail')) === 'Open agenda' && !(await names(p, 'meetings')).includes('OAC Meeting #3'), 'and then it’s Open agenda'); await at('.pp-next .wt-mail', '#/n/' + ag.id, 'which opens it');
+  // ---- lines filed under a project
+  await p.click('#new-day'); await p.waitForSelector('.jn-today-pill'); await p.waitForSelector('.jn-ta'); const y0 = await p.$eval('.jn-help', (e) => e.getBoundingClientRect().top); await p.keyboard.type('Hoist inspection Monday');
+  ok((await p.textContent('.jn-projb')) === '＋ Project' && Math.abs((await p.$eval('.jn-help', (e) => e.getBoundingClientRect().top)) - y0) < 1, 'a line being written has ＋ Project by it, and nothing moves');
+  await p.click('.jn-projb'); ok(J(await p.$$eval('.menu button', (e) => e.map((x) => x.textContent.trim())).then((l) => l.sort())) === J(['Maple St', 'Pier 9']), 'it offers the projects'); await p.click('.menu button:has-text("Pier 9")'); await p.waitForSelector('.jn-proj');
+  ok((await p.textContent('.jn-proj')) === 'Pier 9' && (await p.evaluate(() => window.__notesmith.notes.find((n) => n.type === 'journal' && n.items.some((i) => i.text === 'Hoist inspection Monday [[Pier 9]]')) !== undefined)), 'the line has the project on it');
+  await p.click('.jn-item .jn-md', { position: { x: 20, y: 8 } }); await p.waitForSelector('.jn-projb'); ok((await p.textContent('.jn-projb')) === 'Pier 9', 'and the button says which'); await p.click('.jn-projb'); await p.click('.menu button:has-text("Maple St")'); await p.waitForFunction(() => { const x = document.querySelector('.jn-proj'); return x && x.textContent === 'Maple St'; }); ok((await p.$$('.jn-proj')).length === 1, 'another one takes its place');
+  await p.click('.jn-proj'); await p.waitForSelector('.pp-top'); ok((await hash(p)) === '#/p/Maple St' && (await names(p, 'notes')).includes('“Hoist inspection Monday”'), 'a project’s name on a line opens its page, with the line there');
+  await p.click('#new-day'); await p.waitForSelector('.jn-proj'); await p.click('.jn-item .jn-md', { position: { x: 20, y: 8 } }); await p.click('.jn-projb'); await p.click('.menu button:has-text("Take it off")'); await p.waitForFunction(() => !document.querySelector('.jn-proj')); ok(/^Hoist inspection Monday$/.test((await p.textContent('.jn-items .jn-md')).trim()), 'and it’s taken off');
+  await p.keyboard.press('Enter'); await p.waitForSelector('.jn-ta'); await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.type('See [[map'); await p.waitForSelector('.jn-ac-i'); ok(/Maple St\s*Project/.test(await p.textContent('.jn-ac-i')), '[[ offers projects first', await p.textContent('.jn-ac')); await p.keyboard.press('Escape');
+  await p.waitForSelector('.jn-wait details'); await p.click('[data-wt="project"]'); await p.click('button.wt-who[data-proj="Pier 9"]'); await p.waitForSelector('.pp-top'); ok((await p.textContent('.pp-top h1')) === 'Pier 9' && /No next meeting set/.test(await p.textContent('.pp-next')), 'Waiting on others, by project: its name opens its page');
+  ok(!(await card(p, 'photos')) && !(await card(p, 'files')) && !(await card(p, 'recs')) && /None yet/.test((await p.textContent('[data-card="notes"]'))), 'what a project has none of isn’t shown');
+  // ---- put away, and opened again
+  await p.reload(); await p.waitForSelector('.pp-top'); ok((await p.textContent('.pp-top h1')) === 'Pier 9', 'opened again, it’s where you were');
+  await p.evaluate(() => { location.hash = '#/p/' + encodeURIComponent('No such job'); }); await p.waitForFunction(() => document.querySelector('.pp-top h1').textContent === 'No such job'); ok(/Nothing here yet/.test(await p.textContent('.pp-sub')) && !(await card(p, 'items')), 'a project with nothing says so');
+  await p.evaluate(() => { location.hash = '#/p/%E0%A4%A'; }); await p.waitForTimeout(100); ok(!errs.length, 'an address that’s broken does no harm');
+  ok(!errs.length, 'no errors', errs); await c.close();
+}
+
+async function phone(browser) {
+  console.log('on a phone');
+  const { c, p, errs } = await start(browser, { ...devices['iPhone 13'] }, { projectPeople: PEOPLE });
+  if (!(await p.isVisible('.pl-i'))) await p.click('#back');
+  ok((await p.$eval('.pl-i', (e) => e.getBoundingClientRect().height)) >= 44, 'the projects are easy to tap');
+  await p.tap('.pl-i:has-text("Maple St")'); await p.waitForSelector('.pp-top'); const wide = () => p.evaluate(() => { const s = document.querySelector('#note-scroll'); return s.scrollWidth - s.clientWidth; });
+  ok((await wide()) <= 0 && (await p.$$eval('.pp-acts button', (e) => new Set(e.map((x) => Math.round(x.getBoundingClientRect().top))).size)) === 1, 'the page fits, its buttons on one row', await p.$$eval('.pp-acts button', (e) => e.map((x) => x.getBoundingClientRect().right)));
+  ok((await p.$$eval('.pp-ph button', (e) => e.filter((x) => x.offsetWidth).length)) === 3, 'three photos across'); await p.tap('[data-card="photos"] .pp-l'); ok((await p.$$eval('.pp-ph button', (e) => e.filter((x) => x.offsetWidth).length)) === 7 && (await wide()) <= 0, 'and all of them when asked');
+  if (OUT) await p.screenshot({ path: `${OUT}/project-phone.png` });
+  ok(await p.isVisible('#rec-top'), '🎙 is at the top too'); await fakeMic(p); await p.tap('#rec-top'); await p.waitForSelector('#rec-bar'); await p.waitForTimeout(1200); await p.tap('.rec-stop'); await p.waitForSelector('.blk-file'); ok((await noteNow(p)).project === 'Maple St', 'and records for the project');
+  await p.tap('#back'); await p.waitForSelector('.pp-top'); ok(true, '‹ goes back to the project'); await p.tap('#back'); await p.waitForSelector('#note-list', { state: 'visible' }); ok(await p.isVisible('.pl-i'), 'and then to the list');
+  await p.tap('#new-day'); await p.waitForSelector('.jn-today-pill'); await p.tap('.jn-items .jn-md'); await p.waitForSelector('.jn-ta'); await p.keyboard.type('Long line about the elevator pit that goes on past the edge of the phone'); const b = await p.$eval('.jn-projb', (e) => { const r = e.getBoundingClientRect(); return { h: r.height, right: r.right }; });
+  ok(b.h >= 34 && b.right <= 390, '＋ Project is there, in reach', b); await p.tap('.jn-projb'); await p.tap('.menu button:has-text("Maple St")'); await p.waitForSelector('.jn-proj'); ok((await wide()) <= 0, 'and files the line');
+  ok(!errs.length, 'no errors', errs); await c.close();
+}
+
+async function words(browser) {
+  console.log('the words on a line');
+  const c = await browser.newContext(), p = await c.newPage(); await p.goto(URL_);
+  const r = await p.evaluate(async () => {
+    const PR = await import('./js/project.js'), un = (t) => PR.untag(t, 'Maple St'), line = (t, n = ['Maple', 'Maple St', 'Pier 9']) => PR.lineProject(t, n);
+    const fl = (texts, name = 'Maple St') => PR.filedLines([{ type: 'page', id: 'x', title: 'X', items: texts.map((t, i) => { const m = /^( *)(.*)$/.exec(t); return { id: 'i' + i, text: m[2], indent: m[1].length }; }) }], name).lines.map((l) => [l.text, l.done]);
+    return [
+      un('Crane [[Maple St]]') === 'Crane', un('[[Maple St]]: crane comes') === 'crane comes', un('TODO [[maple st]] call') === 'TODO call', un('Meet at [[Maple St]].') === 'Meet at Maple St.', un('The [[Maple St]] crane') === 'The Maple St crane', un('Crane #[[Maple St]]') === 'Crane', un('No tag') === 'No tag',
+      line('x [[Maple St]]') === 'Maple St', line('x [[maple]]') === 'Maple', line('x [[Maple Street]]') === '', line('#Maple is on') === 'Maple', line('#Maples') === '', line('a#Maple') === '', line('none') === '', line('[[Pier 9]] and [[Maple]]') === 'Pier 9',
+      PR.tagged('Crane', 'Pier 9') === 'Crane [[Pier 9]]', PR.tagged('Crane [[Maple St]]', 'Pier 9', 'Maple St') === 'Crane [[Pier 9]]', PR.tagged('', 'Pier 9') === '[[Pier 9]]', !PR.canTag('A [b]') && PR.canTag('A (b) + c'), PR.untag('x [[A (b) + c]]', 'A (b) + c') === 'x',
+      JSON.stringify(fl(['DONE Pour [[Maple St]]', '[[Maple St]]', ' TODO One', '  deeper', ' Two', 'Other', '[[Maple St]]'])) === JSON.stringify([['Pour', true], ['One', false], ['Two', null]]),
+    ];
+  });
+  ok(r.every(Boolean), 'a project on a line is found, taken off and changed', r.map((x, i) => x || i).filter((x) => x !== true)); await c.close();
+}
+
+(async () => {
+  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), only = process.argv[2], parts = { computer, making, phone, words };
+  for (const [k, f] of Object.entries(parts)) if (!only || only === k) { try { await f(browser); } catch (e) { ok(false, `${k} ran to its end`, (e.stack || e.message).split('\n').slice(0, 6).join(' | ')); } }
+  await browser.close(); console.log(failed ? `\n${failed} failed` : '\nAll passed'); process.exit(failed ? 1 : 0);
+})();
