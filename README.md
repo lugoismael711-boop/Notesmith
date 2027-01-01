@@ -91,6 +91,12 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
       - Dropping notes down, checking items off and Ctrl+Z keep the page where it is.
       - **A bar that drops down:** the action items sit under a bar (*Action items · 3 open · 2 from earlier meetings*). Tap it to show or fold the table; it stays as you left it. **＋ Add** adds one.
       - **Under your heading:** when the agenda has a heading like *Last week's action items*, *Action items*, *Open items* or *Old business*, the bar goes under it. Or tap any heading › *Put the action items here* (or *Move the action items to the top*). The export, PDF and copy put them there too.
+      - **▦ Cards:** the same items as cards, like a Planner board or To Do. **☰ List** goes back, and each device stays on the one it was left on. Nothing about the items, the minutes or the exports changes.
+        - **Columns by status** (Open, On hold, Closed), **by person** (you first; what two people share is under both) or **by target** (Late, Next 7 days, Later, No set date). On a phone and in the side pane they're one list, with what's closed folded up.
+        - **A card** has the item's number, words, next action, who and when, and how many notes and files. *From #13* is one still open from an earlier meeting; a late date is red. **The circle closes it** (with Undo).
+        - **Tap a card** to open it with everything on it: history, status, notes, attachments and the next action.
+        - **Drag a card to another column** to change its status or who has it, or up and down its own to put it in your order. With a finger, hold it first. Dates are changed on the card.
+        - **＋ Add** at the foot of a column: write it, Enter, and the next. Under a person, it's theirs. Files dropped on a card are attached to it. **Filter ▾** has the same filters as the list.
       - **⇥ Side pane:** the action items open in a pane beside the page (from the bottom on a phone), to add to as the meeting goes, with **＋ Next meeting in this series** at the bottom to start the next meeting and carry them over. *Done* puts them back on the page.
       - The card shows how many are still open. Search, copy and the export include them.
   - **Meeting agendas** start with numbered items: **Safety, Schedule, RFIs, Submittals, Change orders, Open items** and **New business** (rename, add, move or remove them like any section, and ⋯ › *Start new “Meeting agenda” with these sections* makes your own list the usual one).
@@ -315,6 +321,7 @@ node tests/list.test.js                 # the list of documents, in detail and a
 node tests/mine.test.js                 # the notebook's owner, and their action items on today's page
 node tests/waiting.test.js              # what others owe, and the follow-up email
 node tests/project.test.js              # a page for each project, and lines filed under one
+node tests/cards.test.js                # a meeting's action items as cards
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting
 node tests/sync.test.js                 # a computer and an iPad syncing, through a stand-in for Microsoft (tests/msmock.js)
 ```
