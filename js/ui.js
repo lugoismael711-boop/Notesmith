@@ -36,6 +36,11 @@ export function dialog({ title, body = '', buttons = [{ label: 'OK', value: 'ok'
       setTimeout(() => { if (d.open && d.contains(e.target) && e.target.scrollIntoView) e.target.scrollIntoView({ block: 'nearest' }); }, 350);
     });
     if (onOpen) onOpen(d);
+    // Return in a one-line box is the main button, not the first one (Cancel)
+    d.addEventListener('keydown', (e) => {
+      const ok = d.querySelector('.dlg-buttons .primary');
+      if (e.key === 'Enter' && !e.defaultPrevented && !e.isComposing && ok && e.target.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="file"])')) { e.preventDefault(); ok.click(); }
+    });
   });
 }
 

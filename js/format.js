@@ -13,7 +13,9 @@ import { esc } from './ui.js';
 
 const NAMES = ['b', 'i', 'u', 's', 'h', 'c', 'z', 'v', 'a'];
 const HEX = /^#[0-9a-f]{6}$/i;
-const okLink = (u) => typeof u === 'string' && /^(https?:|mailto:|file:)[^\n\r]*$/i.test(u);
+const okLink = (u) => typeof u === 'string' && /^(https?:|mailto:|file:|page:)[^\n\r]*$/i.test(u);
+/** A link to one of your pages ('' : it isn't one). It's only a link here: in what's sent or printed it's plain words. */
+export const pageOf = (u) => (/^page:/i.test(u || '') ? u.slice(5) : '');
 
 // ---------- styles, as short strings (the same style is the same string) ----------
 
@@ -165,8 +167,8 @@ const css = (st, page) => [
 ].filter(Boolean).join(';');
 /** The CSS of a style in the writing box. */
 export function boxCSS(st) {
-  const line = [st.u || st.a ? 'underline' : '', st.s ? 'line-through' : ''].filter(Boolean).join(' ');
-  return [css(st, true), st.b ? 'font-weight:700' : '', st.i ? 'font-style:italic' : '', line ? 'text-decoration:' + line : '',
+  const line = [st.u || (st.a && !pageOf(st.a)) ? 'underline' : '', st.s ? 'line-through' : ''].filter(Boolean).join(' ');
+  return [css(st, true), st.b ? 'font-weight:700' : '', st.i ? 'font-style:italic' : '', line ? 'text-decoration:' + line : '', pageOf(st.a) ? 'border-bottom:1px dashed currentColor' : '',
     st.v ? `vertical-align:${st.v === 'sup' ? 'super' : 'sub'};font-size:70%;line-height:0` : '', st.a && !st.c ? 'color:#1a56db' : ''].filter(Boolean).join(';');
 }
 /** One stretch of text in a style, as HTML. `pt`: sizes in points, of this size (Word knows those). */
@@ -180,7 +182,7 @@ function dress(t, k, pt, txt) {
   if (st.i) h = `<i>${h}</i>`;
   if (st.b) h = `<b>${h}</b>`;
   if (c) h = `<span style="${c}">${h}</span>`;
-  if (st.a) h = `<a href="${esc(st.a)}">${h}</a>`;
+  if (st.a && !pageOf(st.a)) h = `<a href="${esc(st.a)}">${h}</a>`;
   return h;
 }
 function inlineKs(text, ks, pt = 0, txt = esc) {
@@ -519,7 +521,8 @@ export function toMarkdown(lines) {
       const x = l.text.slice(i, j), m = /^(\s*)([\s\S]*?)(\s*)$/.exec(x), s = styleOf(k);
       let v = m[2];
       if (v) {
-        if (s.a) v = `[${v.replace(/[[\]]/g, '')}](${s.a.replace(/[\s()]/g, (c) => '%' + c.charCodeAt(0).toString(16))})`;
+        if (pageOf(s.a)) v = `[[${pageOf(s.a)}]]`;
+        else if (s.a) v = `[${v.replace(/[[\]]/g, '')}](${s.a.replace(/[\s()]/g, (c) => '%' + c.charCodeAt(0).toString(16))})`;
         if (s.h) v = `==${v}==`;
         if (s.s) v = `~~${v}~~`;
         if (s.u) v = `<u>${v}</u>`;

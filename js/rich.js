@@ -5,7 +5,7 @@
 // answers to the same names (value, selectionStart, setSelectionRange, setRangeText…), so what works on the one
 // works on the other. The text and the style of each of its letters are kept here; the page only shows them.
 
-import { follow, gather, spread, keyOf, styleOf, boxCSS, clipHTML, readHTML, plainLines, buildText, noLink } from './format.js';
+import { follow, gather, spread, keyOf, styleOf, boxCSS, clipHTML, readHTML, plainLines, buildText, noLink, pageOf } from './format.js';
 import { listLine, listNormalize } from './lists.js';
 
 export const OWN = 'application/x-notesmith';       // our own text and formatting on the clipboard
@@ -69,7 +69,7 @@ function setUp(box, text0, fmt0, ro) {
       if (st.ks[i]) {
         const sp = document.createElement('span'), a = styleOf(st.ks[i]).a;
         sp.style.cssText = boxCSS(styleOf(st.ks[i]));
-        if (a) sp.title = a + '\n(Ctrl and click to open)';
+        if (a) sp.title = (pageOf(a) ? 'Page: ' + pageOf(a) : a) + '\n(Ctrl and click to open)';
         sp.k = st.ks[i];
         sp.append(t);
         f.append(sp);
@@ -291,7 +291,7 @@ function setUp(box, text0, fmt0, ro) {
   box.addEventListener('dragstart', (e) => { if (e.dataTransfer && st.s !== st.e) copyTo(box, e.dataTransfer); });
   box.addEventListener('click', (e) => {
     const sp = (e.ctrlKey || e.metaKey) && e.target.closest('span'), a = sp && sp.k && styleOf(sp.k).a;
-    if (a) { e.preventDefault(); window.open(a, '_blank', 'noopener'); }
+    if (a) { e.preventDefault(); if (pageOf(a)) box.dispatchEvent(new CustomEvent('openpage', { bubbles: true, detail: pageOf(a) })); else window.open(a, '_blank', 'noopener'); }
   });
   box.readOnly = st.ro;
   tidyKs(st.text, st.ks);

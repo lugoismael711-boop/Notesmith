@@ -128,7 +128,7 @@ const parts = {
     console.log('On the iPhone');
     const { c, p, errs } = await start(browser, devices['iPhone 13']);
     const top = await p.evaluate(() => [...document.querySelectorAll('.new-btn')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), r.height, b.scrollWidth <= b.clientWidth]; }));
-    ok(top.length === 4 && top[0][1] === top[1][1] && top[2][1] === top[3][1] && top.every((x) => x[2] >= 44 && x[3]), 'Today and Meetings side by side', top); await shot(p, 'phone-list');
+    ok(top.length === 5 && top[0][1] === top[2][1] && top[3][1] === top[4][1] && top.every((x) => x[2] >= 44 && x[3]), 'Today, Meetings and Pages side by side', top); await shot(p, 'phone-list');
     await p.tap('#new-meets'); await p.waitForSelector('.mt-r');
     const fit = await p.evaluate(() => ({ wide: document.documentElement.scrollWidth <= innerWidth, out: [...document.querySelectorAll('#note-meets *')].filter((x) => x.getBoundingClientRect().right > innerWidth + 0.5).length, rows: [...document.querySelectorAll('.mt-r')].map((r) => Math.round(r.getBoundingClientRect().height)) }));
     ok(fit.wide && !fit.out && fit.rows.every((h) => h > 60 && h < 150), 'it fits the width', fit); await shot(p, 'phone');

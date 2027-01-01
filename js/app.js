@@ -9,7 +9,7 @@ const noteStore = {
 };
 import * as L from './lists.js';
 import * as R from './rich.js';
-import { getFmt, setFmt, cutFmt, joinTexts, trimText, inlineHTML, linesOf, stepLevels, clipHTML, sameFmt } from './format.js';
+import { getFmt, setFmt, cutFmt, joinTexts, trimText, inlineHTML, linesOf, stepLevels, clipHTML, sameFmt, pageOf, keyOf } from './format.js';
 import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode } from './ink.js';
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import * as F from './files.js';
@@ -21,6 +21,7 @@ import * as RL from './records.js';
 import * as RN from './run.js';
 import * as CO from './company.js';
 import * as F_ from './find.js';
+import * as PG from './pages.js';
 import * as CAL from './calendar.js';
 import * as PR from './project.js';
 import * as MT from './meetings.js';
@@ -29,7 +30,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.64.0';
+export const VERSION = '1.65.0';
 
 // ---------- state ----------
 
@@ -1002,6 +1003,7 @@ function renderList() {
   count.textContent = words.length ? `${shown.length} found` : k ? `${k} document${k === 1 ? '' : 's'}` : '';
   if (curProject) drawProject();
   if (atMeetings) drawMeetings();
+  if (atPages) drawPages();
   if (curCompany !== null) drawCompany();
   const fb = $('#folder-bar');                    // with folders, the count goes on their row (the tools row is full)
   if (!fb.hidden) fb.insertAdjacentHTML('beforeend', `<span class="fb-count">${esc(count.textContent)}</span>`);
@@ -1355,7 +1357,7 @@ const journalCtx = () => ({
   pageNames, findLines, openLine, renamePage, openFile: openLinkedFile, soundMenu,
   showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch(),
   // a big area to write in with the Pencil, on the iPad; elsewhere you type on the lines
-  writePad: () => PENCIL, phone: IS_PHONE, inputMode: () => (kbdOn() ? 'text' : 'none'),
+  writePad: () => PENCIL, brain: () => drawBrain(), addAlias: () => otherNames(), star: () => starPage(cur), writing: (on) => lineBar(on), phone: IS_PHONE, inputMode: () => (kbdOn() ? 'text' : 'none'),
 });
 const journalUI = J.wireJournal(journalBox, journalCtx);
 const soundURLs = new Map();
@@ -1404,10 +1406,10 @@ J.setLineFinder((id) => { const r = lineById(id); return r ? r.item.text : null;
 /** [[ suggestions: pages, documents and tags whose names have what's typed. */
 function pageNames(q) {
   const t = q.trim().toLowerCase(), seen = new Set(), out = [];
-  const add = (name, note) => { const k = name.toLowerCase(); if (!name || seen.has(k) || (t && !k.includes(t))) return; seen.add(k); out.push({ value: name, label: name, note }); };
+  const add = (name, note, also = '') => { const k = name.toLowerCase(); if (!name || seen.has(k) || J.isDayName(name) || (t && !k.includes(t) && !also)) return; seen.add(k); out.push({ value: name, label: name, note }); };
   for (const p of allProjects()) if (PR.canTag(p)) add(p, 'Project');
-  for (const n of [...all].sort((a, b) => (b.updated > a.updated ? 1 : -1))) {
-    if (J.isPage(n)) add(n.title.trim(), 'Page');
+  for (const n of [...all].sort((a, b) => J.isPage(b) - J.isPage(a) || (b.updated > a.updated ? 1 : -1))) {          // (pages first: a submittal can have the same name)
+    if (J.isPage(n)) { add(n.title.trim(), 'Page'); for (const a of J.aliasesOf(n)) if (t && a.toLowerCase().includes(t) && !n.title.toLowerCase().includes(t)) add(n.title.trim(), 'Also called ' + a, a); }
     else if (!J.isJournal(n) && (n.title || '').trim()) add(n.title.trim(), typeOf(n).label);
   }
   for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) for (const m of it.text.matchAll(/\[\[([^\]]+)\]\]|(?:^|\s)#([\p{L}\p{N}_\-/]+)/gu)) add((m[1] || m[2]).trim(), 'Linked to');
@@ -1457,6 +1459,11 @@ function renamePage(title) {
         if (v !== it.text) { it.text = v; changed = true; k++; }
       }
       if (changed && n !== cur) { n.updated = now(); noteStore.put(JSON.parse(JSON.stringify(n))); }
+    }
+    for (const n of all) if (!J.isOutline(n)) {
+      let changed = false;
+      for (const b of n.blocks || []) if (b.type === 'text' && Array.isArray(b.fmt)) for (const r of b.fmt) if (r[2] && pageOf(r[2].a).toLowerCase() === old.toLowerCase()) { r[2] = { ...r[2], a: 'page:' + t }; changed = true; k++; }
+      if (changed) { n.updated = now(); noteStore.put(JSON.parse(JSON.stringify(n))); }
     }
   }
   save();
@@ -1773,7 +1780,7 @@ async function setSynced() {
 
 // ---------- search everything (Ctrl+K), like Logseq: pages, lines, documents ----------
 
-const lineText = (t) => t.replace(J.REF_RE, (_, id) => { const r = lineById(id); return r ? '“' + r.item.text + '”' : '…'; })
+const lineText = (t) => t.replace(/\[\[(\d{4}-\d\d-\d\d)\]\]/g, (m, d) => (J.isDayName(d) ? J.dayWords(d) : m)).replace(J.REF_RE, (_, id) => { const r = lineById(id); return r ? '“' + r.item.text + '”' : '…'; })
   .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|__|~~|==/g, '');
 /** What a document says, a line at a time, for searching (js/find.js): `only`, on a day or page, the lines filed under a project. */
 function passagesOf(n, only = null, project = '') {
@@ -1783,7 +1790,7 @@ function passagesOf(n, only = null, project = '') {
     for (const it of J.itemsOf(n)) {
       const tk = J.taskOf(it.text), raw = J.noSounds(only ? PR.untag(it.text, project) : it.text), tk2 = J.taskOf(raw), t = lineText(tk2 ? tk2.rest : raw).replace(/^(#{1,3}|>)\s+/, '').replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/`|<\/?u>/g, '').trim();
       up.length = Math.min(up.length, it.indent);
-      if (!only || only.has(it.id)) put(t, { at: { item: it.id }, label: clip(up[up.length - 1] || '', 40), ctx: up.join(' '), pre: tk ? (tk.done ? '☑' : '☐') : '', done: !!tk && tk.done });
+      if (!only || only.has(it.id)) put(t, { lvl: it.indent, at: { item: it.id }, label: clip(up[up.length - 1] || '', 40), ctx: up.join(' '), pre: tk ? (tk.done ? '☑' : '☐') : '', done: !!tk && tk.done });
       for (const s of J.soundsIn(it.text)) if (!only || only.has(it.id)) put(s.name, { kind: 'file', at: { item: it.id }, label: 'Recording' });
       up[it.indent] = t; for (let i = 0; i < it.indent; i++) up[i] = up[i] || '';
     }
@@ -1793,7 +1800,7 @@ function passagesOf(n, only = null, project = '') {
   for (const a of m.actions) {
     const num = `${numTag(n)}${itemNum(a, no)}`, late = a.status === 'open' && isISODay(a.due) && a.due < todayISO(), at = { ai: a.id }, done = a.status === 'closed';
     const label = [a.owner, done ? 'Closed' : a.status === 'hold' ? 'On hold' : a.due && `${late ? 'overdue, ' : 'due '}${fmtDue(a.due)}`].filter(Boolean).join(' · ');
-    put(a.text, { kind: 'item', key: a.id, pre: num, label, at, done, ctx: `${num} ${a.owner}` });
+    put(a.text, { kind: 'item', owner: a.owner, key: a.id, pre: num, label, at, done, ctx: `${num} ${a.owner}` });
     if (a.owner) out.push({ text: a.owner, kind: 'item', key: a.id + 'o', pre: num, label: clip(a.text, 60), ctx: a.text, at, weak: true });
     for (const t of a.note.split('\n')) put(t.replace(BULLET_RE, ''), { kind: 'item', key: a.id + 'n', label: `Note on ${num}`, at, ctx: `${a.text} ${a.owner}` });
     put(a.nextAct, { kind: 'item', key: a.id + 'x', label: ['Next action', nextOwnerOf(a)].filter(Boolean).join(' · '), at, ctx: a.text });
@@ -1804,7 +1811,12 @@ function passagesOf(n, only = null, project = '') {
     if (b.type === 'text') {
       if (b.head) { head = b.head; put(b.head, { label: 'Topic', at: { blk: b.id, k: -1 }, topic: true }); }
       let k = 0;
-      for (const t of String(b.text || '').split('\n')) { put(t.replace(BULLET_RE, ''), { at: { blk: b.id, k }, label: head }); k += t.length + 1; }
+      const to = getFmt(b).filter((r) => pageOf(r[2].a));
+      for (const t of String(b.text || '').split('\n')) {
+        const its = to.filter((r) => r[0] < k + t.length && r[1] > k).map((r) => pageOf(r[2].a).toLowerCase());
+        put(t.replace(BULLET_RE, ''), { at: { blk: b.id, k }, label: head, lvl: Math.floor(/^[\s\u00a0]*/.exec(t)[0].replace(/\t/g, '    ').length / 4), ...(its.length ? { to: its } : {}) });
+        k += t.length + 1;
+      }
     } else if (b.type === 'ink') put(b.recognized, { at: { blk: b.id }, label: 'Handwriting' });
     else if (b.type === 'photo') put(b.desc, { kind: 'file', at: { blk: b.id }, label: 'Photo', ctx: head });
     else put(b.name, { kind: 'file', at: { blk: b.id }, label: 'File', ctx: head });
@@ -1889,6 +1901,8 @@ function quickSearch(initial = '', project = '') {
       ks.hidden = !chips;
       say.textContent = r.groups.length ? [r.lines && many(r.lines, 'line'), `${r.lines ? 'in ' : ''}${many(r.groups.length, 'document')}`, r.groups.length > 1 && !r.part && '· the latest first'].filter(Boolean).join(' ') : '';
       [ul.innerHTML, rows] = F_.listHTML(r.groups, words, { open, max });
+      const name = tidy(q.replace(/["“”[\]]/g, ''));
+      if (r.groups.length && name.length > 2 && !J.pageNamed(all, name) && !projectNamed(name)) { ul.insertAdjacentHTML('beforeend', `<li class="qs-i qs-make" role="option" data-i="${rows.push({ make: name }) - 1}"><span class="qs-ic" aria-hidden="true">📄</span><span class="qs-t">Make a page called “${esc(name)}”</span><span class="qs-w">It gathers these lines, and new ones</span></li>`); }
       if (!r.groups.length) ul.innerHTML = `<li class="qs-none">Nothing${project ? ` in ${esc(project)}` : ''} has ${words.length > 1 ? `all of these: ${esc(words.join(', '))}` : `“${esc(words[0])}”`}${kind ? ' of this kind' : ''}.${project ? ' <button type="button" class="pp-l qs-all">Search everything</button>' : ''}</li>`;
     }
     if (keep) ul.scrollTop = top; else ul.scrollTop = 0;
@@ -1900,6 +1914,7 @@ function quickSearch(initial = '', project = '') {
     if (!r) return;
     if (r.more !== undefined) { if (r.more) open.add(r.more); else max += 40; draw(true); return; }
     d.close();
+    if (r.make) return makePage(r.make, project);
     openAt(r.id, r.at);
   };
   const move = (k) => { ul.classList.add('keys'); if (rows.length) { sel = (sel + k + rows.length) % rows.length; light(true); } };
@@ -1971,8 +1986,9 @@ async function openDay(day = J.dayKey()) {
 /** [[A page]] or #a-page: the page (or document) with that title, or a new page (kept once it's written on). */
 async function openPage(title) {
   const name = String(title).trim(), t = name.toLowerCase(), pr = projectNamed(name);
+  if (J.isDayName(name)) return openDay(name);
   if (pr) return goProject(pr);
-  const n = all.find((x) => J.isPage(x) && x.title.trim().toLowerCase() === t) || all.find((x) => !J.isOutline(x) && noteTitle(x).trim().toLowerCase() === t);
+  const n = J.pageNamed(all, name) || all.find((x) => !J.isOutline(x) && noteTitle(x).trim().toLowerCase() === t);
   if (n) { location.hash = '#/n/' + n.id; return; }
   const p = newNote('page');
   p.title = name;
@@ -1980,16 +1996,291 @@ async function openPage(title) {
   all.unshift(p);
   location.hash = '#/n/' + p.id;
 }
+// ---------- pages: all of them, what each gathers, and the buttons for writing on one ----------
+
+/** A page or day as a Markdown file, as Logseq and others keep them: a bullet a line, a tab for each step in. */
+const saveMarkdown = (n) => shareFile(new File([J.itemsOf(n).filter((it) => it.text.trim()).map((it) => `${'\t'.repeat(it.indent)}- ${it.text.replace(/\n/g, '\n' + '\t'.repeat(it.indent) + '  ')}`).join('\n') + '\n'], `${noteTitle(n).replace(/[\\/:*?"<>|]/g, '-')}.md`, { type: 'text/markdown' }));
+/** A page made on purpose: kept though nothing's written on it yet (it gathers lines all the same). */
+async function makePage(raw, project = '') {
+  const name = tidy(String(raw).replace(/[[\]]/g, ' ')), pr = projectNamed(name);
+  if (!name) return;
+  if (pr) return goProject(pr);
+  const was = J.pageNamed(all, name);
+  if (was) { location.hash = '#/n/' + was.id; return; }
+  const p = Object.assign(newNote('page'), { title: name === name.toLowerCase() ? name[0].toUpperCase() + name.slice(1) : name, project, kept: 1 });
+  delete p.folder;
+  all.unshift(p);
+  openNote(p.id);
+  location.hash = '#/n/' + p.id;
+  await flush(p);
+  renderList();
+}
+async function newPageIn(project) {
+  const r = await dialog({ title: 'New page', body: '<input id="page-name" class="info-input" placeholder="What it’s about: Boilers, Façade mockup…" aria-label="The page’s name" autocomplete="off"><p class="dlg-hint">It starts with every line your meetings and notes already have about it.</p>',
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Make it', value: 'ok', primary: true }], onOpen: (d) => d.querySelector('#page-name').focus() });
+  if (r.value === 'ok') makePage(r.form.querySelector('#page-name').value, project);
+}
+function starPage(n) {
+  if (!n) return;
+  if (n.star) delete n.star; else n.star = 1;
+  if (n === cur) { save(); renderDay(); } else { n.updated = now(); noteStore.put(JSON.parse(JSON.stringify(n))).catch((e) => toast('Could not save: ' + e.message)); renderList(); syncSoon(); }
+}
+async function otherNames() {
+  const n = cur;
+  if (!n || !J.isPage(n)) return;
+  const r = await dialog({ title: `Other names for “${noteTitle(n)}”`, body: `<input id="page-aka" class="info-input" value="${esc(J.aliasesOf(n).join(', '))}" placeholder="DFB, heating plant" aria-label="Other names" autocomplete="off"><p class="dlg-hint">With a comma between them. Lines with any of them show on this page, and a link to one of them opens it.</p>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }], onOpen: (d) => d.querySelector('#page-aka').focus() });
+  if (r.value !== 'ok' || cur !== n) return;
+  const names = [...new Set(r.form.querySelector('#page-aka').value.split(',').map((x) => tidy(x.replace(/[[\]]/g, ''))).filter(Boolean))], its = J.itemsOf(n), at = its.findIndex((x) => /^alias::/i.test(x.text));
+  pushUndo();
+  if (at >= 0 && !names.length) its.splice(at, 1); else if (at >= 0) its[at].text = 'alias:: ' + names.join(', '); else if (names.length) its.unshift(J.newItem('alias:: ' + names.join(', ')));
+  save();
+  renderDay();
+  drawBrain(true);
+}
+
+/** Under a page: every line that says its name, from every meeting, note, page and day. It's looked up a moment after the page is drawn. */
+const brainBox = el('<section class="jn-refs jn-brain" aria-label="Mentioned in"></section>');
+let brain = { id: '', kind: '', open: new Set(), max: 8, rows: [], html: '', t: 0, at: 0 };
+function drawBrain(again = false) {
+  const slot = $('.jn-brain', journalBox);
+  if (!slot || !cur) return;
+  const fresh = brain.id !== cur.id;
+  if (fresh) { clearTimeout(brain.t); brain = { id: cur.id, kind: '', open: new Set(), max: 8, rows: [], html: '', t: 0, at: 0 }; brainBox.innerHTML = ''; }
+  if (slot !== brainBox) slot.replaceWith(brainBox);
+  if (fresh || again) { clearTimeout(brain.t); brain.t = setTimeout(fillBrain, 20); }
+  else if (Date.now() - brain.at > 4000) { clearTimeout(brain.t); brain.t = setTimeout(() => { if (journalUI.editing) drawBrain(); else fillBrain(); }, 1500); }
+}
+function fillBrain() {
+  if (!cur || cur.id !== brain.id || !J.isPage(cur)) return;
+  brain.at = Date.now();
+  const names = [tidy(cur.title), ...J.aliasesOf(cur)].filter((x) => x.length > 1);
+  if (!names.length) { brainBox.innerHTML = brain.html = ''; return; }
+  const linked = new Set(J.linkedRefs(all, names, cur).flatMap((g) => g.lines.flatMap((l) => [l.item, ...l.sub]).map((x) => x.id)));
+  const r = F_.mentions(findDocs().filter((d) => d.id !== cur.id), names, { kind: brain.kind, skip: (id, p) => !!(p.at && p.at.item && linked.has(p.at.item)) });
+  const [list, rows] = F_.listHTML(r.groups, r.words, { open: brain.open, max: brain.max, lines: 6 });
+  const html = PG.mentionsHTML({ count: r.lines, docs: r.groups.length, kind: brain.kind, html: list, names }, F_.chipsHTML(r.sum, brain.kind));
+  brain.rows = rows;
+  if (html !== brain.html) brainBox.innerHTML = brain.html = html;
+}
+brainBox.addEventListener('click', (e) => {
+  const k = e.target.closest('[data-kind]'), li = e.target.closest('.qs-i'), r = li && brain.rows[+li.dataset.i];
+  if (k) { brain.kind = k.dataset.kind; brain.open = new Set(); brain.max = 8; fillBrain(); } else if (e.target.closest('[data-aka]')) otherNames();
+  else if (r && r.more !== undefined) { if (r.more) brain.open.add(r.more); else brain.max += 20; fillBrain(); } else if (r) openAt(r.id, r.at);
+});
+
+/** The buttons over the keyboard while a line of a page or day is written, on a phone or iPad. */
+const jnBar = $('#jn-bar');
+function lineBar(on) {
+  const show = on && !IS_DESKTOP && !!cur && J.isOutline(cur);
+  if (jnBar.hidden !== show) return;
+  jnBar.hidden = !show;
+  if (show) jnBar.querySelector('[data-jn="kbd"]').setAttribute('aria-pressed', String(kbdOn()));
+  const e = show && journalUI.editing;
+  if (e) requestAnimationFrame(() => { if (e.ta.isConnected) e.ta.closest('.jn-item').scrollIntoView({ block: 'nearest' }); });
+}
+jnBar.addEventListener('touchstart', (e) => { if (e.target.closest('button')) e.preventDefault(); }, { passive: false });       // (the line keeps the cursor, and the keyboard stays)
+jnBar.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('[data-jn]');
+  if (!b) return;
+  e.preventDefault();
+  const k = b.dataset.jn, ed = journalUI.editing;
+  if (k === 'kbd') {          // (iOS reads inputmode only when a field gets the focus: the line loses it and gets it back)
+    const at = ed && ed.ta.selectionStart;
+    setKeyboard(!kbdOn());
+    jnBar.querySelector('[data-jn="kbd"]').setAttribute('aria-pressed', String(kbdOn()));
+    if (ed) { setInputMode(ed.ta); ed.ta.blur(); ed.ta.focus({ preventScroll: true }); ed.ta.setSelectionRange(at, at); }
+    return;
+  }
+  if (!ed) return;
+  if (k === 'proj') return void setTimeout(() => tagLine(b, ed.id), 0);
+  if (k === 'slash') { const ta = ed.ta, s = ta.selectionStart; ta.setRangeText((s && !/\s$/.test(ta.value.slice(0, s)) ? ' ' : '') + '/', s, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); return; }
+  if (k === 'bksp' || k === 'enter') { const ta = ed.ta; if (!ta.dispatchEvent(new KeyboardEvent('keydown', { key: k === 'enter' ? 'Enter' : 'Backspace', bubbles: true, cancelable: true })) || k === 'enter') return; const s = ta.selectionStart, z = ta.selectionEnd; if (s === z && !s) return; ta.setRangeText('', s === z ? s - 1 : s, z, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); return; }
+  journalUI.act(k);
+});
+jnBar.addEventListener('click', (e) => { const b = e.target.closest('[data-jn]'); if (b && e.detail === 0 && journalUI.editing) journalUI.act(b.dataset.jn); });       // (VoiceOver)
+
+// every page, on one screen: #/pages
+const pagesBox = $('#note-pages');
+let atPages = false, pagesShown = '', pagesTop = 0, pagesAll = false;
+/** How many lines link to each name: Map(name, in small letters → { name, count }). */
+function linkCounts() {
+  const m = new Map(), add = (raw) => { const name = tidy(raw), k = name.toLowerCase(), x = m.get(k); if (x) x.count++; else if (name) m.set(k, { name, count: 1 }); };
+  for (const n of all) {
+    if (J.isOutline(n)) { for (const it of J.itemsOf(n)) if (/\[\[|#/.test(it.text)) for (const x of it.text.matchAll(/\[\[([^\]]+)\]\]|(?:^|\s)#([\p{L}\p{N}_\-/]+)/gu)) add(x[1] || x[2]); }
+    else for (const b of n.blocks || []) if (b.type === 'text' && Array.isArray(b.fmt)) for (const r of b.fmt) if (r[2] && pageOf(r[2].a)) add(pageOf(r[2].a));
+  }
+  return m;
+}
+function pagesData() {
+  const q = tidy($('.pg-in', pagesBox).value), low = q.toLowerCase(), sort = pref('pageSort', 'new'), links = linkCounts(), of = (x) => (links.get(x.toLowerCase()) || { count: 0 }).count;
+  const pages = all.filter(J.isPage).map((n) => { const also = J.aliasesOf(n), title = noteTitle(n); return { id: n.id, title, project: n.project || '', also: also.join(', '), say: clip(J.journalLines(n).map((l) => l.trim().replace(/^- /, '')).filter((l) => !/^[\w-]+::/.test(l)).map((l) => lineText(l).replace(/^#+\s+|\[\[|\]\]/g, '')).join(' · '), 110), links: [title, ...also].reduce((k, x) => k + of(x), 0), star: !!n.star, at: n.updated || n.created, date: numDate(n.updated || n.created) }; });
+  const by = { new: (a, b) => (a.at < b.at ? 1 : -1), az: (a, b) => a.title.localeCompare(b.title), links: (a, b) => b.links - a.links || a.title.localeCompare(b.title) };
+  const words = low.split(/\s+/).filter(Boolean), found = pages.filter((p) => words.every((w) => `${p.title} ${p.also} ${p.project}`.toLowerCase().includes(w))).sort(low ? (a, b) => (b.title.toLowerCase() === low) - (a.title.toLowerCase() === low) || a.title.length - b.title.length : by[sort] || by.new);
+  const wanted = [...links.values()].filter((x) => !/^[\d/-]+$/.test(x.name) && !projectNamed(x.name) && !J.pageNamed(all, x.name) && !all.some((n) => !J.isOutline(n) && noteTitle(n).trim().toLowerCase() === x.name.toLowerCase())).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 24);
+  return { q, exact: !!q && !!(J.pageNamed(all, q) || projectNamed(q)), stars: pages.filter((p) => p.star).sort(by.az), pages: found, total: pages.length, wanted, sort, all: pagesAll };
+}
+function drawPages() {
+  if (!atPages) return;
+  const html = PG.pagesHTML(pagesData());
+  if (html !== pagesShown) $('.pg-list', pagesBox).innerHTML = pagesShown = html;
+}
+function openPages() {
+  if (atPages) return drawPages();
+  openNote(null);                        // what was open is saved and closed
+  atPages = true; pagesShown = '';
+  document.body.classList.add('show-note');
+  document.body.classList.remove('no-note', 'frozen');
+  $('#note-pane').dataset.type = 'pages';
+  $('#new-pages').setAttribute('aria-current', 'page');
+  applyStyle();
+  pagesBox.innerHTML = PG.pagesHead;
+  pagesBox.hidden = false;
+  drawPages();
+  $('#note-scroll').scrollTop = pagesTop;
+  if (IS_DESKTOP) $('.pg-in', pagesBox).focus({ preventScroll: true });
+}
+function leavePages() {
+  if (!atPages) return;
+  pagesTop = $('#note-scroll').scrollTop;
+  atPages = false;
+  pagesBox.hidden = true; pagesBox.innerHTML = '';
+  $('#new-pages').removeAttribute('aria-current');
+  delete $('#note-pane').dataset.type;
+}
+pagesBox.addEventListener('input', () => { pagesAll = false; drawPages(); });
+pagesBox.addEventListener('submit', (e) => { e.preventDefault(); const q = tidy($('.pg-in', pagesBox).value); if (q) makePage(q); });
+pagesBox.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-do]');
+  if (!b) return;
+  const [what, arg] = b.dataset.do.split(':'), q = tidy($('.pg-in', pagesBox).value);
+  if (what === 'open') location.hash = '#/n/' + b.dataset.note;
+  else if (what === 'star') starPage(all.find((x) => x.id === b.dataset.note));
+  else if (what === 'sort') { setPref('pageSort', arg); drawPages(); }
+  else if (what === 'all') { pagesAll = true; drawPages(); }
+  else if (what === 'make') makePage(q);
+  else if (what === 'want') openPage(b.dataset.name);
+  else if (what === 'find') quickSearch(q);
+});
+$('#new-pages').addEventListener('click', () => { if (atPages) $('#note-scroll').scrollTop = 0; location.hash = '#/pages'; });
+
+// ---------- links and Markdown in notes and minutes ----------
+// What's typed the way it's written on a page becomes what it means: **bold**, *italic*, ~~struck~~, ==highlighted==, # a heading,
+// [[Page]], [words](web address). A link to a page shows as plain words in what's printed or sent.
+
+const TYPED = [[/(^|[\s(])\*\*(?=\S)([^*\n]*[^*\s])\*\*$/, { b: 1 }, 2], [/(^|[\s(])~~(?=\S)([^~\n]*[^~\s])~~$/, { s: 1 }, 2], [/(^|[\s(])==(?=\S)([^=\n]*[^=\s])==$/, { h: '#fff2a8' }, 2],
+  [/(^|[\s(])\*(?=[^\s*])([^*\n]*[^*\s])\*$/, { i: 1 }, 1], [/(^|[\s(])_(?=[^\s_])([^_\n]*[^_\s])_$/, { i: 1 }, 1]];
+function mdTyped(ta) {
+  const s = ta.selectionStart, v = ta.value;
+  if (s !== ta.selectionEnd || ta.readOnly) return false;
+  const line = v.slice(v.lastIndexOf('\n', s - 1) + 1, s), dress = (from, to, text, st) => { boxStep(ta, (x) => { const b = R.enrich(x), at = from + text.length; b.setRangeText(text, from, to, 'end'); b.restyle(from, at, (k) => ({ ...k, ...st })); b.setSelectionRange(at, at); b.put = keyOf({}); b.dispatchEvent(new Event('input', { bubbles: true })); b.put = keyOf({}); return b; }); return true; };
+  for (const [re, st, k] of TYPED) { const m = re.exec(line); if (m) return dress(s - m[2].length - 2 * k, s, m[2], st); }
+  let m = /\[\[([^[\]\n]+)\]\]$/.exec(line);
+  if (m && m[1].trim()) return dress(s - m[0].length, s, m[1].trim(), { a: 'page:' + m[1].trim() });
+  m = /\[([^[\]\n]+)\]\(((?:https?:|mailto:)[^\s)]+)\)$/.exec(line);
+  if (m) return dress(s - m[0].length, s, m[1], { a: m[2] });
+  m = /^(?:[\s\u00a0]*[•◦▪][\s\u00a0])?(#{1,3})[ \u00a0]$/.exec(line);
+  if (m) { const st = { b: 1, z: [150, 130, 115][m[1].length - 1] }, from = s - m[1].length - 1; boxStep(ta, (x) => { const b = R.enrich(x); b.setRangeText('', from, s, 'end'); const nl = b.value.indexOf('\n', from); b.restyle(from, nl < 0 ? b.value.length : nl, (k) => ({ ...k, ...st })); b.dispatchEvent(new Event('input', { bubbles: true })); b.put = keyOf(st); return b; }); return true; }
+  return false;
+}
+/** [[ in a note: the pages with what's typed after it, and a new one. */
+let lk = null;
+function lkClose() { if (lk) { lk.el.remove(); lk = null; } }
+function lkUpdate(ta) {
+  const s = ta.selectionStart, m = s === ta.selectionEnd && !ta.readOnly && /\[\[([^[\]\n]{0,60})$/.exec(ta.value.slice(0, s));
+  if (!m) return lkClose();
+  const q = m[1], list = pageNames(q);
+  if (q.trim() && !list.some((x) => x.value.toLowerCase() === q.trim().toLowerCase())) list.push({ value: q.trim(), label: q.trim(), note: 'New page' });
+  if (!lk) {
+    lk = { el: el('<div class="jn-ac" role="listbox"></div>') };
+    document.body.append(lk.el);
+    lk.el.addEventListener('mousedown', (e) => e.preventDefault());
+    lk.el.addEventListener('click', (e) => { const o = e.target.closest('.jn-ac-i'); if (o) lkPick(+o.dataset.i); });
+  }
+  Object.assign(lk, { ta, q, list, sel: 0 });
+  lk.el.innerHTML = '<div class="jn-ac-head">Link to a page</div>' + (list.map((x, i) => `<div class="jn-ac-i ${i ? '' : 'jn-ac-on'}" role="option" data-i="${i}"><span class="jn-ac-t">${esc(x.label)}</span><span class="jn-ac-n">${esc(x.note || '')}</span></div>`).join('') || '<div class="jn-ac-none">Type a page’s name</div>');
+  const p = caretPos(ta, ta.value.slice(0, s - q.length - 2)), r = ta.getBoundingClientRect(), w = Math.min(420, innerWidth - 16), vv = window.visualViewport, base = r.top + p.y, top = (vv ? vv.offsetTop : 0) + 8, end = Math.min((vv ? vv.offsetTop + vv.height : innerHeight), $('#bottombar').getBoundingClientRect().top || Infinity) - 8;
+  lk.el.style.width = w + 'px'; lk.el.style.maxHeight = '';
+  lk.el.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + p.x)) + 'px';
+  const h = lk.el.offsetHeight, lt = lineHeight(), below = end - base - lt * 0.3, above = base - lt - top, up = h > below && above > below;
+  lk.el.style.maxHeight = Math.min(h, Math.max(90, up ? above : below)) + 'px';
+  lk.el.style.top = (up ? base - lt - lk.el.offsetHeight : base + lt * 0.3) + 'px';
+}
+function lkPick(i) {
+  const x = lk && lk.list[i], ta = lk && lk.ta;
+  if (!x) return lkClose();
+  const s = ta.selectionStart, from = s - lk.q.length - 2, to = ta.value.startsWith(']]', s) ? s + 2 : s;
+  lkClose();
+  linkTo(ta, from, to, x.value, x.value);
+}
+/** Words from `from` to `to` become `text`, linked to a page. */
+function linkTo(ta, from, to, text, page) {
+  return boxStep(ta, (x) => { const b = R.enrich(x), at = from + text.length; b.setRangeText(text, from, to, 'end'); b.restyle(from, at, (k) => ({ ...k, a: page ? 'page:' + page : 0 })); b.setSelectionRange(at, at); b.put = keyOf({}); b.dispatchEvent(new Event('input', { bubbles: true })); b.put = keyOf({}); return b; });
+}
+/** The [[ ]] key: the words picked (or the word the cursor is in) link to the page with that name; again, and they don't. With none, it starts a link. */
+function linkKey(ta) {
+  if (ta.readOnly) return;
+  let s = ta.selectionStart, e = ta.selectionEnd;
+  const v = ta.value, isW = (c) => !!c && /[\p{L}\p{N}'’_-]/u.test(c);
+  if (s === e) { while (isW(v[s - 1])) s--; while (isW(v[e])) e++; }
+  while (s < e && /[\s\u00a0]/.test(v[s])) s++;
+  while (e > s && /[\s\u00a0]/.test(v[e - 1])) e--;
+  const t = v.slice(s, e);
+  if (!t || t.includes('\n') || t.length > 80) { ta.setRangeText('[[', ta.selectionEnd, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); return; }
+  const has = R.fmtOf(ta).some((r) => r[0] < e && r[1] > s && pageOf(r[2].a));
+  if (has) { linkTo(ta, s, e, t, ''); return; }
+  const was = J.pageNamed(all, t) || J.pageNamed(all, t.replace(/s$/i, '')) || J.pageNamed(all, t + 's'), page = was ? was.title.trim() : t.replace(/[[\]]/g, '');
+  linkTo(ta, s, e, t, page);
+  toast(was ? `Linked to the page “${page}”` : `Linked to “${page}”, a new page`, 'Open', () => openPage(page));
+}
+/** Where the cursor is in a link: a button under it that opens it (a tap in the words only puts the cursor there). */
+const linkGo = el('<button type="button" class="ln-go" hidden></button>');
+document.body.append(linkGo);
+function linkAt(ta) {
+  const s = ta && ta.rich && ta.selectionStart === ta.selectionEnd ? ta.selectionStart : -1, r = s >= 0 && R.fmtOf(ta).find((x) => x[2].a && x[0] <= s && x[1] >= s);
+  if (!r || lk) { linkGo.hidden = true; return; }
+  const page = pageOf(r[2].a), p = caretPos(ta, ta.value.slice(0, r[0])), b = ta.getBoundingClientRect(), y = b.top + p.y + lineHeight() * 0.3;
+  linkGo.textContent = page ? `📄 ${clip(page, 36)} ›` : `🔗 ${clip(r[2].a.replace(/^(https?:\/\/(www\.)?|mailto:|file:\/+)/i, ''), 36)} ›`;
+  linkGo.to = r[2].a;
+  linkGo.hidden = false;
+  linkGo.style.left = Math.max(8, Math.min(innerWidth - linkGo.offsetWidth - 8, b.left + p.x)) + 'px';
+  linkGo.style.top = y + 'px';
+  if (y + 40 > $('#bottombar').getBoundingClientRect().top && $('#bottombar').offsetParent) linkGo.style.top = y - lineHeight() - 42 + 'px';
+}
+linkGo.addEventListener('pointerdown', (e) => e.preventDefault());
+linkGo.addEventListener('click', () => { const a = linkGo.to, page = pageOf(a); linkGo.hidden = true; if (page) openPage(page); else window.open(a, '_blank', 'noopener'); });
+for (const t of ['click', 'keyup', 'focusin']) document.addEventListener(t, (e) => { const ta = formattedAt(e.target); if (ta) linkAt(ta.isConnected ? ta : document.activeElement); });
+document.addEventListener('focusout', (e) => { if (formattedAt(e.target)) setTimeout(() => { const a = document.activeElement; if (!formattedAt(a)) { linkGo.hidden = true; lkClose(); } }, 0); });
+$('#note-scroll').addEventListener('scroll', () => { linkGo.hidden = true; lkClose(); }, { passive: true });
+document.addEventListener('openpage', (e) => openPage(e.detail));
+document.addEventListener('input', (e) => {
+  const ta = formattedAt(e.target);
+  if (!ta || ta.readOnly || e.isComposing) return;
+  linkGo.hidden = true;
+  if (/^insert(Text|CompositionText|ReplacementText)$/.test(e.inputType || '') && mdTyped(ta)) return lkClose();
+  lkUpdate(ta.isConnected ? ta : document.activeElement);
+});
+document.addEventListener('keydown', (e) => {
+  if (!lk || e.isComposing || formattedAt(e.target) !== lk.ta) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (!lk.list.length) return; lk.sel = (lk.sel + (e.key === 'ArrowDown' ? 1 : -1) + lk.list.length) % lk.list.length; for (const x of $$('.jn-ac-i', lk.el)) x.classList.toggle('jn-ac-on', +x.dataset.i === lk.sel); $('.jn-ac-on', lk.el).scrollIntoView({ block: 'nearest' }); }
+  else if ((e.key === 'Enter' || e.key === 'Tab') && lk.list.length && !e.shiftKey) lkPick(lk.sel);
+  else if (e.key === 'Escape') lkClose(); else return;
+  e.preventDefault(); e.stopPropagation();
+}, true);
+document.addEventListener('pointerdown', (e) => {
+  if (!lk) return;
+  if (!lk.el.contains(e.target) && !(e.target.closest && e.target.closest('#keybar'))) lkClose();
+}, true);
 function searchFor(q) {
   $('#search').value = q;
   renderList();
   if (document.body.classList.contains('list-hidden')) { setPref('listHidden', 'false'); applyListHidden(); }
   if (IS_PHONE || innerWidth < 600) location.hash = '';
 }
-/** Days with nothing written (but today) aren't kept, nor pages with nothing on them. */
+/** Days with nothing written (but today) aren't kept, nor pages with nothing on them (but those you made yourself, or that are favorites). */
 function dropEmptyDays() {
   const today = J.dayKey();
-  for (const n of all.filter((x) => J.isOutline(x) && (J.isPage(x) || x.day !== today) && (!cur || cur.id !== x.id) && !J.journalLines(x).length)) {
+  for (const n of all.filter((x) => J.isOutline(x) && (J.isPage(x) || x.day !== today) && (!cur || cur.id !== x.id) && !(x.kept || x.star) && !J.journalLines(x).length)) {
     all = all.filter((x) => x !== n);
     noteStore.delete(n.id).catch(() => {});
   }
@@ -4424,6 +4715,7 @@ $('#note-project').addEventListener('click', () => { if (cur && cur.project) goP
 function openNote(id) {
   leaveProject();
   leaveMeetings();
+  leavePages();
   leaveCompany();
   closeBig();
   sideCommit();
@@ -4464,6 +4756,7 @@ function route() {
   const p = /^#\/p\/(.+)$/.exec(location.hash);
   if (p) { let name = ''; try { name = decodeURIComponent(p[1]); } catch { /* not one of ours */ } return name.trim() ? openProject(name) : openNote(null); }
   if (location.hash === '#/meetings') return openMeetings();
+  if (location.hash === '#/pages') return openPages();
   const c = /^#\/c(?:\/(.+))?$/.exec(location.hash);
   if (c) { let name = ''; try { name = decodeURIComponent(c[1] || ''); } catch { /* not one of ours */ } return openCompany(name); }
   const m = /^#\/n\/(.+)$/.exec(location.hash);
@@ -5156,6 +5449,7 @@ const KEYS = {
   bold: (ta) => formatText(ta, 'b'),
   italic: (ta) => formatText(ta, 'i'),
   underline: (ta) => formatText(ta, 'u'),
+  link: (ta) => linkKey(ta),
 };
 
 function keyTarget() {
@@ -5277,6 +5571,7 @@ function runKey(k) {
   const ta = keyTarget();
   if (!ta) return;
   lastKeyT = performance.now();
+  if (lk && k === 'enter' && lk.list.length) return lkPick(lk.sel);
   keyStep = true;
   KEYS[k](ta);
   keyStep = false;
@@ -7310,7 +7605,7 @@ function projectData(name) {
   }
   projPhotos = newest(photos); projFiles = newest(files);
   const pics = (n) => n.blocks.filter((b) => b.type === 'photo').length, dated = (l) => newest(l).map((x) => ({ ...x, date: numDate(x.at) }));
-  const notes = [...docs.filter((n) => !isMeeting(n) && !RL.isRecord(n)).map((n) => ({ note: n.id, title: noteTitle(n), small: [J.isPage(n) ? 'Page' : typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: J.isPage(n) ? n.updated || n.created : n.created })),
+  const notes = [...docs.filter((n) => !isMeeting(n) && !RL.isRecord(n) && !J.isPage(n)).map((n) => ({ note: n.id, title: noteTitle(n), small: [typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: n.created })),
     ...filed.lines.map((l) => ({ note: l.note.id, line: l.item.id, title: lineText(l.text), done: l.done, small: fromWhere(l.note), at: dayIn(l.note) }))];
   const came = (n) => { const p = meetingOf(n).attendees, m = p.filter((a) => a.at); return m.length ? `${m.filter((a) => a.at !== 'absent').length} attended` : p.length ? many(p.length, 'person').replace('persons', 'people') : ''; };
   const held = (n) => { const c = openActions(n); return { note: n.id, title: noteTitle(n), small: [typeOf(n).id === 'agenda' ? 'Agenda' : 'Minutes', came(n), typeOf(n).id === 'agenda' && c && `${c} open`, sentOn(n) && `sent ${fmtDue(sentOn(n))}`].filter(Boolean).join(' · '), at: meetingDate(n), copy: (agendaCopyOf(n) || {}).id || '' }; };
@@ -7332,7 +7627,7 @@ function projectData(name) {
     items: items.map((x) => { const names = partiesOf(noBrackets(x.a.owner)); return { note: x.n.id, ai: x.a.id, num: x.num, text: x.a.text.trim(), owner: tidy(x.a.owner) || 'Nobody yet', you: names.length > 0 && names.every((p) => me.has(nameKey(p))), hold: x.a.status === 'hold',
       where: several ? tidy(meetingOf(x.n).series) || noteTitle(x.n) : '', next: pendingNext(x.n, x.a), due: fmtDue(x.due), late: isLate(x) }; }),
     photoCount: photos.length, photos: projPhotos.slice(0, projAll.has('photos') ? photoMax : 4).map((p, i) => ({ i, media: p.b.media, desc: p.b.desc || '' })),
-    notes: dated(notes), recordings: dated(recs), kinds, people, companies: [...new Map(people.filter((p) => !p.you && p.company).sort((a, b) => b.company.length - a.company.length).map((p) => [CO.coKey(p.company), p.company])).values()].sort((a, b) => a.localeCompare(b)),
+    pages: count && dated(docs.filter(J.isPage).map((n) => ({ note: n.id, title: noteTitle(n), small: clip(J.journalLines(n).map((l) => lineText(l.trim().replace(/^- /, ''))).filter((l) => !/^[\w-]+::/.test(l)).join(' · ').replace(/\[\[|\]\]/g, ''), 90) || 'Nothing written yet', at: n.updated || n.created }))), notes: dated(notes), recordings: dated(recs), kinds, people, companies: [...new Map(people.filter((p) => !p.you && p.company).sort((a, b) => b.company.length - a.company.length).map((p) => [CO.coKey(p.company), p.company])).values()].sort((a, b) => a.localeCompare(b)),
     files: projFiles.map((x, i) => ({ i, name: x.f.name || 'File', small: x.small, date: numDate(x.at) })),
   };
 }
@@ -7425,6 +7720,7 @@ projBox.addEventListener('click', async (e) => {
   if (!b || !curProject) return;
   const [what, arg] = b.dataset.do.split(':'), name = curProject, n = b.dataset.note && all.find((x) => x.id === b.dataset.note);
   if (what === 'note') newDocument('note', { project: name });
+  else if (what === 'page') newPageIn(name);
   else if (what === 'photos-add') projectAddPhotos(name);
   else if (what === 'rec') { if (recording()) stopRecording(); else startRec(); }
   else if (what === 'find') quickSearch('', name);
@@ -8518,9 +8814,9 @@ $('#note-menu').addEventListener('click', async (e) => {
     ...(isMeeting(cur) ? [{ label: aiSideOn() ? '⇤ Action items back on the page' : '⇥ Action items in a side pane', value: 'ai-side' },
       { label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
     '-',
-    { label: '📎 Add a file…', value: 'file-add' },
+    ...(J.isOutline(cur) ? [] : [{ label: '📎 Add a file…', value: 'file-add' }]),
     ...(!cur.agendaOf ? [{ label: recording() ? '■ Stop recording' : '🎙 Record sound', value: 'rec' }] : []),
-    { label: typeOf(cur).id === 'agenda' ? '＋ Add an agenda item…' : '＋ Add a section…', value: 'sec-add' },
+    ...(J.isOutline(cur) ? [] : [{ label: typeOf(cur).id === 'agenda' ? '＋ Add an agenda item…' : '＋ Add a section…', value: 'sec-add' }]),
     ...(tpl && tpl.length && !secs.length ? [{ label: `＋ Add the ${tl} sections`, value: 'sec-tpl' }] : []),
     ...(secs.length ? [{ label: `Start new “${tl}” with these sections`, value: 'sec-save' }] : []),
     ...(own ? [{ label: TEMPLATES[cur.type] ? `Start new “${tl}” with the usual sections` : `Start new “${tl}” with no sections`, value: 'sec-reset' }] : []),
@@ -8529,12 +8825,14 @@ $('#note-menu').addEventListener('click', async (e) => {
     ...(F.IN_PROGRAM ? [{ label: '⇩ Save as a PDF…', value: 'pdf' }] : []),
     ...(isMinutes(cur) ? [{ label: sentOn(cur) ? `Sent ${fmtDue(sentOn(cur))}: mark as not sent` : '✓ Mark the minutes as sent', value: 'sent' }] : []),
     { label: '⇪ Export as a web page', value: 'html' },
+    ...(J.isOutline(cur) ? [{ label: '⇩ Save as Markdown (.md)', value: 'md' }] : []),
     { label: J.isOutline(cur) ? '⧉ Copy as text' : '⧉ Copy the whole note', value: 'copy' },
     ...(isMeeting(cur) && recipients(cur).to.length ? [{ label: `⧉ Copy the addresses it goes to (${recipients(cur).to.length})`, value: 'copy-to' }] : []),
     '-',
     { label: '🗑 Delete note', value: 'delete', danger: true },
   ]);
   if (v === 'info') editInfo();
+  else if (v === 'md') saveMarkdown(cur);
   else if (v === 'move') moveToFolder($('#note-menu'), cur);
   else if (v === 'project') moveToProject($('#note-menu'), cur);
   else if (v === 'record') logLine();

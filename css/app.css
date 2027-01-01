@@ -111,12 +111,17 @@ body.show-note #note-pane { display: flex; }
 #owner-name { display: block; max-width: 220px; margin: 1px 0 0; font: 500 12px/1.3 var(--font); letter-spacing: 0; color: inherit; opacity: 0.85; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #owner-name[hidden] { display: none; }
 /* new documents: a quick scratch pad, or any type */
-.new-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); }
+.new-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; padding: 0 max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); }
 .new-btn { height: 44px; border-radius: 10px; font-size: 16px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
+/* where you go, three in a row; what you make, two */
+#new-day, #new-meets, #new-pages { grid-column: span 2; height: 52px; padding: 0 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 14px; line-height: 1.15; }
+#new-day span, #new-meets span, #new-pages span { font-size: 17px; line-height: 1; }
+#new-scratch, #new-note { grid-column: span 3; padding: 0 4px; }
 #new-scratch { background: #fff1b8; color: #5c4500; }
 #new-note { background: #f7f1df; color: #2b2b2b; }
 #new-day { background: #d4eef0; color: #0d4a50; }
 #new-meets { background: #e4ecd2; color: #36401c; }
+#new-pages { background: #e6def0; color: #3d2a5c; }
 .new-btn:active { filter: brightness(0.94); }
 
 /* document types */
@@ -497,7 +502,7 @@ body.pad-open #bottombar { display: none; }
   html:not(.desktop) #bottombar .fmt-key:not(.enter-key) { min-width: 34px; padding: 0 4px; }
   html:not(.desktop) #bottombar .enter-key { min-width: 122px; padding: 0 14px; }
 }
-@container (min-width: 641px) and (max-width: 779px) { html:not(.desktop) #bottombar .space-key { min-width: 130px; } }
+@container (min-width: 641px) and (max-width: 779px) { html:not(.desktop) #bottombar .space-key { min-width: 130px; } html:not(.desktop) #keybar [data-key="link"] { display: none; } }      /* (the space bar stays long: [[ starts a link there) */
 @container (max-width: 640px) {
   #bottombar .space-key { min-width: 130px; }
   #bottombar .enter-key { min-width: 110px; }
@@ -677,6 +682,7 @@ html.aged #new-scratch { background-color: #e5cf8c; color: #4a3108; background-i
 html.aged #new-note { background-color: #e9dcb8; color: #3a2616; background-image: var(--paper-grain, none); }
 html.aged #new-day { background-color: #c9e0d9; color: #173f3c; background-image: var(--paper-grain, none); }
 html.aged #new-meets { background-color: #d6dcb9; color: #333c19; background-image: var(--paper-grain, none); }
+html.aged #new-pages { background-color: #d9cdd8; color: #3c2747; background-image: var(--paper-grain, none); }
 html.aged .new-btn { box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), inset 0 0 12px rgba(120, 80, 30, 0.22); }
 html.aged #search { background: rgba(0, 0, 0, 0.28); color: var(--cover-ink); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4); }
 html.aged #search::placeholder { color: rgba(240, 226, 192, 0.55); }
@@ -1561,8 +1567,8 @@ html.desktop #bottombar button:hover { background: rgba(0, 0, 0, 0.06); }
 #note-pane[data-type="journal"] .note-head, #note-pane[data-type="journal"] #blocks,
 #note-pane[data-type="journal"] #bottombar, #note-pane[data-type="journal"] #note-folder,
 #note-pane[data-type="page"] .note-head, #note-pane[data-type="page"] #blocks, #note-pane[data-type="page"] #bottombar { display: none; }
-#note-pane[data-type="project"] #note-page > :not(#note-proj), #note-pane[data-type="meetings"] #note-page > :not(#note-meets), #note-pane[data-type="company"] #note-page > :not(#note-co), #note-pane:is([data-type="project"], [data-type="meetings"], [data-type="company"]) #bottombar,
-#note-pane:is([data-type="project"], [data-type="meetings"], [data-type="company"]) :is(#undo, #redo, #note-menu) { display: none; }
+#note-pane[data-type="project"] #note-page > :not(#note-proj), #note-pane[data-type="meetings"] #note-page > :not(#note-meets), #note-pane[data-type="company"] #note-page > :not(#note-co), #note-pane[data-type="pages"] #note-page > :not(#note-pages), #note-pane:is([data-type="project"], [data-type="meetings"], [data-type="company"], [data-type="pages"]) #bottombar,
+#note-pane:is([data-type="project"], [data-type="meetings"], [data-type="company"], [data-type="pages"]) :is(#undo, #redo, #note-menu) { display: none; }
 #note-journal { margin: 4px 0 40px; color: var(--note-ink); font: calc(var(--fs) * 1)/1.55 var(--note-font); }
 .jn-nav { display: flex; align-items: center; gap: 6px; margin: 0 0 14px; }
 .jn-day { margin: 0; font: 700 min(calc(var(--fs) * 1.35), 40px)/1.25 var(--note-font); color: var(--note-ink); }
@@ -1805,7 +1811,7 @@ button.wt-who:hover { color: var(--accent); }
 .jn-rl .jn-md { cursor: pointer; }
 .jn-rbox { display: inline-block; }
 .jn-rbox[data-done="true"] { background: currentColor; }
-.jn-ac { position: fixed; z-index: 75; max-height: 300px; overflow-y: auto; padding: 4px; border-radius: 10px; background: #fffdf6; color: #222;
+.jn-ac { position: fixed; z-index: 75; max-height: 300px; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border-radius: 10px; background: #fffdf6; color: #222;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25); font: 15px/1.35 var(--font); }
 .jn-ac-head { padding: 4px 10px 6px; font-size: 12px; color: #6b6b70; }
 .jn-ac-i { display: flex; gap: 10px; align-items: baseline; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
@@ -2227,7 +2233,43 @@ body.running #toast { top: calc(58px + env(safe-area-inset-top)); bottom: auto; 
 .co-g { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 8px 0 2px; } .co-g:not(:first-of-type) { margin-top: 6px; border-top: 1px solid rgba(0, 0, 0, 0.14); } .co-g > span { flex: none; font-size: 13px; color: #5f5f64; }
 .co-p { min-width: 0; text-align: left; font: 700 14px/1.4 var(--font); color: #2b2b2e; overflow-wrap: anywhere; } button.co-p { min-height: 32px; color: var(--accent); }
 #note-co .pp-p { flex-wrap: wrap; } #note-co .pp-p .pp-mail { order: 1; } .co-n { margin-left: 4px; font-weight: 600; color: #6b6b70; }
-#note-pane[data-type="company"] #rec-top { display: none; }
+#note-pane:is([data-type="company"], [data-type="pages"]) #rec-top { display: none; }
 .co-tel { flex: 1 0 100%; order: 2; margin-top: -4px; padding: 8px 0 12px; font: 600 14px/1.3 var(--font); color: var(--accent); text-decoration: none; white-space: nowrap; }
 .co-on { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 2px; padding-top: 10px; border-top: 1px solid rgba(0, 0, 0, 0.08); } .co-on > span { font: 600 13px/1.3 var(--font); color: #5f5f64; margin-right: 2px; }
 #note-co .pp-d b.late { margin-right: 8px; color: var(--danger); }
+
+/* ---------- pages like Logseq's ---------- */
+/* folding: an arrow by a line with others under it; folded, its bullet has a ring */
+.jn-item[hidden] { display: none; }
+.jn-fold { display: none; position: absolute; left: calc(var(--ind, 0) * 28px - 21px); top: 1px; width: 26px; height: calc(var(--fs) * 1.55); padding: 0; font: 15px/1 var(--font); color: inherit; opacity: 0.45; z-index: 1; }
+.jn-has > .jn-fold { display: block; } .jn-fold::before { content: '▾'; } .jn-folded > .jn-fold::before { content: '▸'; } .jn-folded > .jn-fold { opacity: 0.85; }
+html.desktop .jn-has:not(.jn-folded) > .jn-fold { opacity: 0; } html.desktop .jn-item:hover > .jn-fold, .jn-fold:focus-visible { opacity: 0.7 !important; }
+.jn-has > .jn-dot { cursor: pointer; position: relative; } .jn-has > .jn-dot::after { content: ''; position: absolute; inset: -12px -6px; }
+.jn-folded > .jn-dot { box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 28%, transparent); opacity: 0.8; }
+.jn-prop { font-size: 0.86em; opacity: 0.8; } .jn-prop b { font: 600 0.86em var(--font); margin-right: 4px; }
+.jn-dayl { white-space: nowrap; } .jn-dayl::before { content: '📅 '; opacity: 1; } .jn-dayl::after { content: none; }
+.jn-star { flex: none; width: 40px; height: 40px; border-radius: 8px; font-size: 22px; line-height: 1; color: #a8842c; } .jn-star[aria-pressed="true"] { color: #d08a00; }
+html.phone .jn-pageicon { display: none; } html.phone .jn-pagehead { gap: 2px; }
+/* the buttons over the keyboard */
+#jn-bar { flex: none; display: flex; gap: 4px; padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); background: #f7f5f0; border-top: 1px solid var(--line); }
+html.kbd-up #jn-bar { padding-bottom: 6px; } #jn-bar[hidden] { display: none; }
+#jn-bar button { flex: 1 1 0; min-width: 0; height: 44px; border-radius: 9px; background: #fffdf6; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); color: #3a3a3c; font: 600 17px/1 var(--font); white-space: nowrap; } #jn-bar button:active { background: #e8efff; }
+#jn-bar [data-jn="page"] { font-size: 15px; letter-spacing: -1px; } html.phone .jb-pad { display: none; } #jn-bar button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); } #jn-bar .jb-enter { flex-grow: 2; color: var(--accent); }
+html.aged #jn-bar { background: #dccfae; } html.aged #jn-bar button { background: #f3e8cb; color: #4a2f16; }
+html:not(.desktop) .jn-projb { display: none; }                     /* (it's one of the buttons there) */
+/* under a page: what says its name */
+.bn-say { margin: 10px 0 0; font: 13px/1.5 var(--font); color: #5f5f64; } .bn-say .pp-l { padding-left: 4px; }
+.jn-brain .qs-ks { padding: 0 0 8px; } .jn-brain .qs-list { padding: 4px 6px; border-radius: 10px; background: rgba(255, 255, 255, 0.5); border: 1px solid rgba(0, 0, 0, 0.08); overflow: visible; }
+.jn-brain .qs-list:empty { display: none; } .jn-brain .qs-i.qs-on { background: none; } .jn-brain .qs-i:hover { background: #e8efff; }
+.qs-sub { flex: none; margin-left: calc(var(--sub) * 18px - 8px); margin-right: -4px; color: #8a8a8f; }
+.qs-make { margin-top: 8px; border-top: 1px solid #e6e1d3; border-radius: 0 0 8px 8px; color: #1746a2; font-weight: 600; }
+/* every page */
+#note-pages { padding: 4px 0 34px; font: 15px/1.45 var(--font); color: #2b2b2e; } #note-pages[hidden] { display: none; } .pg-list > * + * { margin-top: 14px; }
+.pg-new { display: flex; gap: 8px; margin: 0 0 16px; } .pg-in { flex: 1; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid rgba(0, 0, 0, 0.18); border-radius: 11px; background: #fffdf6; color: #222; font: 17px var(--font); } .pg-in:focus { outline: 2px solid var(--accent); outline-offset: 1px; } .pg-new button { flex: none; min-height: 46px; padding: 0 18px; border-radius: 11px; background: var(--accent); color: var(--accent-ink); font: 600 15px var(--font); }
+.pg-r { display: flex; align-items: center; } .pg-r .pp-r { flex: 1; min-width: 0; align-items: center; } .pg-star { flex: none; width: 44px; height: 44px; font-size: 20px; color: #a8842c; } .pg-star[aria-pressed="true"] { color: #d08a00; }
+.pp-d em { display: inline-block; margin-right: 10px; font-style: normal; font-weight: 500; color: #6b6b70; } .pg-list .mt-seg { margin: 4px 0 8px; } .pg-list .co-on { border: 0; margin-top: 0; padding-top: 4px; } .pg-list .co-chip { min-height: 38px; padding: 6px 14px; border: 1px solid rgba(0, 0, 0, 0.16); border-radius: 999px; background: #fffdf6; font: 500 14px/1.3 var(--font); color: #2b2b2e; } .pg-list .co-chip i { font-style: normal; color: #6b6b70; margin-left: 3px; }
+.pg-make { display: block; width: 100%; min-height: 50px; padding: 10px 16px; border-radius: 12px; background: #e8efff; color: #1746a2; font: 500 16px/1.35 var(--font); text-align: left; overflow-wrap: anywhere; } .pg-find { padding-left: 2px; white-space: normal; text-align: left; }
+@media (max-width: 599px) { .pg-r .pp-d { max-width: 30%; } .pg-r .pp-d em { display: block; margin: 0; } }
+html:not(.desktop) .jn-ac-i { padding: 11px 10px; }
+/* a link in a note: opened by the button under it */
+.ln-go { position: fixed; z-index: 60; max-width: 80vw; min-height: 38px; padding: 0 14px; border-radius: 999px; background: #2c2c2e; color: #fff; font: 600 14px var(--font); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ln-go[hidden] { display: none; }

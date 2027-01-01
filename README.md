@@ -81,12 +81,22 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **People:** who's on the job, which meetings they're in, and what each one owes. **✉** follows up on this project only. **Edit** adds people and takes them off.
   - **＋ New note, 📷 Photo** and **🎙 Record** make things that are the project's already. Photos go on one note for the day; a recording gets a note of its own. **🔍** searches just this project (see *Search*, below).
   - **File a line under a project:** writing on a day or page, tap **＋ Project** by the line (or type `[[Maple St]]`). It shows in the project's notes, and a recording on it in the project's recordings. With only the project's name on a line, the lines under it are what's filed.
-- **A knowledge base, like Logseq.** Pages link to each other, and each shows what links to it.
+- **A knowledge base, like Logseq.** A page for each thing worth remembering (a system, a trade, a product, a lesson). Pages link to each other, and each gathers everything said about it.
+  - **📄 Pages**, beside Meetings, has them all: type a name to find one or make it (Enter). In order of the latest, A to Z or the most linked, with your **favorites** (☆, at a page's top) first, and the names you've linked to that have no page yet: tap one to make it.
+  - **Mentioned in**, under a page, has every line that says its name, from every meeting, action item, note, day, photo and log, the latest first, with the lines under it. What was said under a topic with the page's name is there too. So a new page starts with what your notes already know. Tap a line to open it where it is, or show only meetings, action items, and so on.
+  - **Other names:** ＋ Other names (under the page), or a line `alias:: DFB, heating plant`. Lines with one of them show too, and a link to one of them opens the page.
   - **`[[`** starts a link to a page: pick one as you type, or Enter makes a new one. Click a link to open the page. A **`#tag`** is a page too.
+  - **Links work in notes, agendas and minutes too:** type `[[`, or press **[[ ]]** over the keyboard to link the word you're on (or the words picked); again takes the link off. With the cursor in a link, a button under it opens it. What you print, send or export has the plain words.
+  - **Markdown works there too, as you type:** `**bold**`, `*italic*`, `~~struck~~`, `==highlighted==`, `# ` a heading, `[words](web address)`. Undo gives back what was typed.
+  - **`/`** on a day or page lists what can go in: a to-do, a link, a date, a heading, a quote, a project… **A date** (`[[2027-01-05]]`) opens that day, and the day shows the lines that point to it.
+  - **Fold** what's under a line with its ▾ (or **Ctrl+↑**; **Ctrl+↓** opens it). Each device keeps its own.
+  - **On iPhone and iPad**, a row of buttons comes up while you write a line: in and out, to-do, [[ ]], a project, up and down, and ＋ for the rest (on the iPad, ⌫, Enter and ⌨ too: a line is for writing with the Pencil, and ⌨ brings the keyboard, as in a note).
+  - **A project's pages** have a card of their own on its page, with **＋ New page**. A search with no page by that name offers to make one.
+  - **⋯ › Save as Markdown (.md)** saves a page or a day the way Logseq keeps them.
   - **A page** is written like a day: lines, tasks, Markdown. Under it, **Linked references** lists every line, on any day or page, that links to it (with the lines under each). Click one to go there. Rename a page (its title at the top) and every link to it changes too.
   - **`((`** shows a line from another day or page, where you're writing: type a few of its words and pick it. Click it to go to the line. A line shown elsewhere has a count at its right: click it to see where.
   - **🔍 or Ctrl+K searches everything** (see *Search*, below).
-  - ＋ New › **Page** makes one too. Pages are in the list of documents, and can be filed in folders.
+  - ＋ New › **Page** makes a page too. Pages are in the list of documents, and can be filed in folders.
 - **Links to files and folders on the computer** (the Windows program), on any day or page:
   - **Drag files or folders onto a line** (from File Explorer or Outlook's saved files) and it gets a link to each, by name. Or **paste a path**: in File Explorer, Shift+right-click › *Copy as path*, then Ctrl+V.
   - **Click a link** and the file opens in its own program (Word, Excel, Bluebeam…), or the folder in File Explorer. **Shift+click** shows it in its folder. A file that was moved or deleted says so.
@@ -338,7 +348,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `about.html`, `privacy.html` | What Google wants an app to have: a page about it, and its privacy policy |
 | `js/merge.js` | Two devices' versions of a document put together |
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
-| `js/find.js` | Search: which lines have the words, and how they're shown |
+| `js/find.js` | Search: which lines have the words, and how they're shown; and every line that says a page's name |
+| `js/pages.js` | 📄 Pages: all of them on one screen, and what a page shows under it |
 | `js/files.js` | Files on the page: linking or copying them, keeping up with changes, and the previews (PDF, Excel, Word, CSV, text, pictures, video, sound) |
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
 | `js/ui.js` | Dialogs, menus, the Undo note |
@@ -353,7 +364,7 @@ Each note can have a `folder`: `'Projects/NHSQ'` (`/` between a folder and the o
 
 Each note also has a `type`: `scratch`, `agenda`, `meeting`, `standup`, `site`, `note`, or `custom:<name>` for a type you added; a `project` (optional, `''` for none); `created` / `updated` dates; and, for agendas and meeting minutes, `meeting`: `{ series, number, attendees: [{ name, company, at }], purpose, location, when, next, actions: [{ id, text, owner, created, due, status, done, seq, note, carried, from }], dropped, actionsAt }`. `owner` holds the responsible parties (“Paul, Dana Ruiz”), `created` a day, and `due` the target: a day (`YYYY-MM-DD`) or words (“TBD”); `actionsAt` is the heading the action items sit under. An action item keeps its `id` in every meeting of the series it's carried to; `at` is attendance (`present`, `absent`, `remote`) and `status` is `open`, `hold` or `closed`.
 
-- **Journal days** are notes with `type: 'journal'`, `day: 'YYYY-MM-DD'` and `items: [{ id, text, indent }]`, a line each, the text as typed (Markdown). **Pages** are `type: 'page'` with a `title` and `items`. A line's `id` is what `((id))` refers to. A link to a file is Markdown: `[RFI 104.pdf](file:///C:/Jobs/RFI%20104.pdf)` (a folder's ends in `/`).
+- **Journal days** are notes with `type: 'journal'`, `day: 'YYYY-MM-DD'` and `items: [{ id, text, indent }]`, a line each, the text as typed (Markdown). **Pages** are `type: 'page'` with a `title` and `items` (`star`: a favorite; `kept`: made on purpose, so it stays though it's empty). In a note, a link to a page is a piece of its formatting: `a: 'page:Boilers'`. A line's `id` is what `((id))` refers to. A link to a file is Markdown: `[RFI 104.pdf](file:///C:/Jobs/RFI%20104.pdf)` (a folder's ends in `/`).
 - **Sync:** each day, page and document is a file in Notesmith's folder in Google Drive or OneDrive (`notes/day-2026-12-09.json`, `notes/page-<id>.json`, `documents/doc-<id>.json`), photos and files are in `files/`. The `sync` store keeps each file's version and what it held when last synced, for merging. Drive has no “only if it hasn't changed”, and allows two files of one name: `js/cloud.js` looks at what each version went on top of, and a second file is put into the first.
 - **Ink** keeps every point as `[x, y, ms, pressure]`, plus the pad's line height, so handwriting recognition can be added later without collecting the ink again.
 - **Photos** live in their own store, and notes refer to them by id. A photo that no note uses any more is deleted after 3 days, which is what lets Undo bring photos back.
@@ -377,6 +388,7 @@ node tests/project.test.js              # a page for each project, lines filed u
 node tests/meetings.test.js             # every meeting on one page
 node tests/run.test.js                  # running a meeting, and the companies
 node tests/find.test.js                 # searching
+node tests/pages.test.js                # pages, links and Markdown in notes
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
 node tests/cards.test.js                # a meeting's action items as cards

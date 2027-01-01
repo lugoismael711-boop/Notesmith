@@ -43,6 +43,36 @@ export function find(docs, words, kind = '') {
   return { groups: [...first, ...full, ...part], part: part.length, sum, lines: shown.reduce((k, x) => k + x.hits.length, 0) };
 }
 
+const stem = (t) => { const b = String(t).replace(/\s+/g, ' ').trim(); return /[^s]s$/i.test(b) && b.length > 4 ? b.slice(0, -1) : b; };      // Boilers: boiler, boilers
+/** Finds a name, or any of several for the same thing, as whole words: one of them or many. */
+export const nameRE = (names) => new RegExp(`(^|[^\\p{L}\\p{N}])(?:${names.map((n) => stem(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})(?:s|es|['’]s)?(?![\\p{L}\\p{N}])`, 'iu');
+/**
+ * Every line that says one of `names`, or links to it, with the lines under it; and what was said under a topic with that name.
+ * `skip(doc id, passage)`: what's shown elsewhere. → as find() gives, and `words` to mark.
+ */
+export function mentions(docs, names, { kind = '', skip = () => false } = {}) {
+  const re = nameRE(names), links = new Set(names.map((n) => n.toLowerCase())), seen = new Set(), out = [], only = (KINDS.find((k) => k[0] === kind) || [])[2];
+  for (const d of [...docs].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))) {
+    const all = [], topics = new Set();
+    let under = null;
+    for (const p of d.passages) {
+      if (p.weak) continue;
+      if (p.topic) { under = null; if (re.test(p.text)) topics.add(p.at.blk); continue; }
+      const same = under && p.lvl !== undefined && p.lvl > under.lvl && (p.at && p.at.blk) === under.blk;
+      const yes = re.test(p.text) || (p.owner && re.test(p.owner)) || (p.to && p.to.some((x) => links.has(x))) || (p.at && p.at.blk && p.lvl !== undefined && topics.has(p.at.blk));
+      if (!same) under = yes && p.lvl !== undefined ? { lvl: p.lvl, blk: p.at && p.at.blk } : null;
+      if ((!yes && !same) || skip(d.id, p)) continue;
+      if (p.key) { const k = p.key + '|' + p.text.toLowerCase(); if (seen.has(k)) continue; seen.add(k); }
+      all.push(same ? { ...p, sub: p.lvl - under.lvl, label: '' } : p);
+    }
+    const named = re.test(d.title), count = Object.fromEntries(KINDS.map(([id, , is]) => [id, all.filter((p) => is(p, d)).length || (named && !all.length && is({ kind: 'name' }, d) ? 1 : 0)]));
+    const hits = only ? all.filter((p) => only(p, d)) : all;
+    if (hits.length || (named && !all.length && (!only || only({ kind: 'name' }, d)))) out.push({ d, hits, count }); else if (Object.values(count).some(Boolean)) out.push({ d, hits: [], count, skip: true });
+  }
+  const groups = out.filter((x) => !x.skip);
+  return { groups, sum: Object.fromEntries(KINDS.map(([id]) => [id, out.reduce((k, x) => k + x.count[id], 0)])), lines: groups.reduce((k, x) => k + (x.hits.length || 1), 0), words: names.map((n) => stem(n).toLowerCase()) };
+}
+
 /** Text with the words marked (escaped). */
 export function mark(text, words) {
   const s = String(text), l = s.toLowerCase(), spans = [];
@@ -70,7 +100,7 @@ export function listHTML(groups, words, { open = new Set(), max = 40, lines = 4 
     const say = part && !first && !apart && i ? '<li class="qs-sep">The words are in these too, on different lines</li>' : '';
     apart = apart || (part && !first);
     return say + row({ id: d.id, at: null }, 'qs-doc', `<span class="qs-ic" aria-hidden="true">${d.icon}</span><span class="qs-t">${mark(d.title, words)}</span><span class="qs-w">${esc(d.small)}</span>`) +
-      l.map((p) => row({ id: d.id, at: p.at }, `qs-line${p.done ? ' qs-done' : ''}`, `<span class="qs-t">${p.pre ? `<b class="qs-no">${esc(p.pre)}</b> ` : ''}${mark(around(p.text, words), words)}</span>${p.label ? `<span class="qs-w">${part ? '' : mark(p.label, words)}</span>` : ''}`)).join('') +
+      l.map((p) => row({ id: d.id, at: p.at }, `qs-line${p.done ? ' qs-done' : ''}`, `${p.sub ? `<span class="qs-sub" style="--sub:${p.sub}" aria-hidden="true">•</span>` : ''}<span class="qs-t">${p.pre ? `<b class="qs-no">${esc(p.pre)}</b> ` : ''}${mark(around(p.text, words), words)}</span>${p.label ? `<span class="qs-w">${part ? '' : mark(p.label, words)}</span>` : ''}`)).join('') +
       (rest > 0 ? row({ more: d.id }, 'qs-more', `<span class="qs-t">${rest} more in this one</span>`) : '');
   }).join('');
   return [html + (groups.length > max ? row({ more: '' }, 'qs-more', `<span class="qs-t">Show ${Math.min(groups.length - max, 40)} more documents</span>`) : ''), rows];
