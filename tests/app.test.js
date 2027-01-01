@@ -16,11 +16,13 @@ async function newDoc(p, type = 'note', title = 'Test document') {
 const URL_ = process.env.URL || 'http://localhost:8765/';
 const OUT = process.env.OUT || null;
 
+/** These look at the list with every document in it (Sort › Projects’ documents here too). tests/project.test.js has a project's documents on its page only. */
+const launch = async (o) => { const b = await chromium.launch(o), make = b.newContext.bind(b); b.newContext = async (x) => { const c = await make(x); await c.addInitScript(() => { try { if (localStorage.getItem('projDocs') === null) localStorage.setItem('projDocs', 'list'); } catch { /* about:blank */ } }); return c; }; return b; };
 let failed = 0;
 const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if (!cond) failed++; };
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await launch();
   const ctx = await browser.newContext({ ...devices['iPad (gen 7) landscape'], serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const errs = [];
@@ -1980,7 +1982,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
 
   console.log('Recording sound');
   {
-    const rb = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+    const rb = await launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
     const rctx = await rb.newContext({ viewport: { width: 1280, height: 860 }, permissions: ['microphone'] });
     const rp = await rctx.newPage();
     rp.on('pageerror', (e) => errs.push(e.message));

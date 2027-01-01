@@ -29,6 +29,8 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - The days stay out of the list of documents, but search finds them.
 - **A page for each project.** The **Projects** list, above your documents, has every project in use, the one last worked on first, with how many items are open and late. Tap one to open its page. So does the project's name on a document, a line, or in *Waiting on others › By project*.
   - **Nothing to set up:** it's put together from the documents that have the project, as they are now. A document gets its project in Document info.
+  - **A project's documents are only in the project.** The list below Projects has what's in no project. Searching finds everything. To have them all in the list as well: the sort button › **Projects' documents here too**.
+  - **Put a note in a project:** its ⋯ › **Move to a project…** (or take it out again). On a computer, drag it onto the project. If a note seems to belong to a project (its name is in the title, or it was in the same folder), the project's page offers it.
   - **＋ Add**, in the Projects header (or ＋ New › New project), adds a project before it has anything. While it's empty, its page can rename it or remove it.
   - **＋ Add documents**, at the bottom of the page, puts documents you already have in the project. It lists deleted ones that are still in Google Drive's trash too, and brings them back with their photos.
   - **Next meeting:** the agenda for it, or the day the last meeting set, with **＋ Start agenda**.
@@ -67,7 +69,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **＋ Folder** makes one in the folder you're in (type `Projects / NHSQ` for a folder inside a folder). Folders show at the top of the list; tap one to open it, and **📁 All › Projects › NHSQ** above the list takes you back up.
   - File a document: **drag it onto a folder** (on a computer, or onto 📁 All to take it out), or tap **📁** under its date at the top of the page (or ⋯ › *Move to folder*). Undo puts it back.
   - A new document starts in the folder you're in. Notesmith opens on the folder you were in last.
-  - A folder's **⋯**: a new folder inside it, rename, or delete (its documents move up a level, nothing else is deleted; Undo brings it back). A folder with a project's name leaves its documents in that project. If some that were in a deleted folder aren't in the project the others have, the project's page offers to put them back.
+  - A folder's **⋯**: a new folder inside it, rename, or delete (its documents move up a level, nothing else is deleted; Undo brings it back). A folder with a project's name leaves its documents in that project.
   - **Search looks in every folder**, and each card says where it's filed. Sort › *Every folder’s documents together* shows them all in one list.
  has a type: Scratch pad, Meeting agenda, Meeting minutes, Daily stand-up, Site visit notes, Note, or one you add (Punch list, say).
   - The list of notes shows each document's type, title and date created.
