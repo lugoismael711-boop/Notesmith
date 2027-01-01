@@ -294,9 +294,11 @@ $s = Get-Content -Raw -Encoding UTF8 -LiteralPath $Spec | ConvertFrom-Json
 $o = New-Object -ComObject Outlook.Application
 $m = $o.CreateItem(0)
 $m.Subject = $s.subject
+if ($s.to) { $m.To = [string]$s.to }
 foreach ($a in $s.attachments) { [void]$m.Attachments.Add([string]$a) }
 $m.Display()
 $m.HTMLBody = $s.html + $m.HTMLBody
+if ($s.draft) { try { $m.Save() } catch {} }
 `;
 function outlookEmail(spec) {
   if (process.platform !== 'win32' || process.env.NOTESMITH_NO_OUTLOOK) return Promise.resolve(false);
@@ -316,7 +318,8 @@ async function emlEmail(spec) {
   const b64 = (buf) => Buffer.from(buf).toString('base64').replace(/.{76}/g, '$&\r\n');
   const word = (s) => `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`;
   const B = 'notesmith-' + Date.now().toString(36);
-  const parts = ['X-Unsent: 1', `Subject: ${word(spec.subject)}`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${B}"`, '',
+  const to = String(spec.to || '').replace(/[\r\n]+/g, ' ').replace(/;/g, ',').trim();
+  const parts = ['X-Unsent: 1', ...(to ? [`To: ${to}`] : []), `Subject: ${word(spec.subject)}`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${B}"`, '',
     `--${B}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(spec.html)];
   for (const a of spec.attachments) {
     const n = word(path.basename(a));
@@ -342,6 +345,19 @@ ipcMain.handle('email', async (_e, { subject, html, body, name, files, print }) 
   } catch {}
   shell.showItemInFolder(pdf);
   return { how: 'folder', pdf, missing, size };
+});
+
+// An email without files (a follow-up): a draft in Outlook, kept in its Drafts folder and open to look over and send.
+// Where the classic Outlook isn't there: a new email in the program Windows uses for email, or a draft email file.
+ipcMain.handle('draft', async (_e, { to, subject, html, text }) => {
+  const spec = { to: String(to || ''), subject: String(subject || ''), html: String(html || ''), attachments: [], draft: true };
+  if (await outlookEmail(spec)) return { how: 'outlook' };
+  const e = encodeURIComponent, url = `mailto:${spec.to.split(/[;,\s]+/).filter(Boolean).map((x) => e(x).replace(/%40/g, '@')).join(',')}?subject=${e(spec.subject)}&body=${e(String(text || '').replace(/\r?\n/g, '\r\n'))}`;
+  if (url.length < 2000) try { await shell.openExternal(url); return { how: 'mail' }; } catch {}      // (Windows cuts longer links off)
+  const eml = await emlEmail(spec);
+  if (!process.env.NOTESMITH_NO_OPEN && !(await shell.openPath(eml))) return { how: 'eml', eml };
+  shell.showItemInFolder(eml);
+  return { how: 'folder', eml };
 });
 
 // ---------- updates ----------

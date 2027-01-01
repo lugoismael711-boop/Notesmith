@@ -18,6 +18,13 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
     - A next action given to you shows under its item, or with an → when the item is someone else's. At the next meeting it's an item of its own, with a box to tick.
     - It lists the meetings that are on the device you're using (meetings don't sync). The name is in the backup.
   - Markdown: `#` headings, `**bold**`, `*italic*`, `~~struck~~`, `` `code` ``, links, `[[Page]]` (opens, or makes, the note with that title) and `#tag` (searches for it).
+  - **Waiting on others:** under your own, the open action items everyone else is responsible for, from every meeting, the latest first. It shows once the notebook has its owner's name.
+    - **By person** or **By project**, or **Overdue only**. Tap an item to open it in its meeting. Closed there, it's off the list.
+    - **✉ Follow up** writes an email with everything that person owes you, by project, with the dates. Look it over, change it, then **✉ Draft in Outlook**. Nothing is sent until you press Send there. What's on hold is left out, and a meeting's notes are never in it.
+      - **The Windows program** makes a draft in the classic Outlook, addressed, with your signature, kept in *Drafts* and open to send. Without it, the email opens in the program Windows uses for email.
+      - **On iPhone and iPad** it opens in the Outlook app. **Other email app** uses the one your device is set to.
+    - **Each item says when it was last followed up.** That's the day a draft was made; the message that says so has Undo.
+    - **Tap a name** to keep their email address, and to put two spellings of one name together (*M. Lopez* is *Maria Lopez*). Addresses and follow-ups sync to your other devices, in your own Drive or OneDrive, and are in backups.
   - **‹ ›** go to the day before or after (or **Alt+←/→**), and the date opens a calendar. A day you didn't write on isn't kept.
   - The days stay out of the list of documents, but search finds them.
 - **A knowledge base, like Logseq.** Pages link to each other, and each shows what links to it.
@@ -298,6 +305,7 @@ node tests/devices.test.js ms           # the same through OneDrive (tests/msmoc
 node tests/google.test.js               # signing in with Google's code, and what only Google Drive does
 node tests/list.test.js                 # the list of documents, in detail and as cards
 node tests/mine.test.js                 # the notebook's owner, and their action items on today's page
+node tests/waiting.test.js              # what others owe, and the follow-up email
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting
 node tests/sync.test.js                 # a computer and an iPad syncing, through a stand-in for Microsoft (tests/msmock.js)
 ```

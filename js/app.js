@@ -15,11 +15,12 @@ import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photo
 import * as F from './files.js';
 import * as J from './journal.js';
 import * as S from './sync.js';
+import * as FU from './follow.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.54.0';
+export const VERSION = '1.55.0';
 
 // ---------- state ----------
 
@@ -1466,7 +1467,7 @@ function tidyDoc(doc, theirs) {
 }
 const abc = (l) => [...l].sort((a, b) => a.localeCompare(b));
 /** What's kept beside the documents, the same on each device: whose notebook it is, projects and their people, folders, types, sections. */
-const sharedSettings = () => JSON.parse(JSON.stringify({ owner: { name: ownerName(), also: pref('ownerAlso', '') }, projects: abc(savedProjects()), folders: savedFolders(), types: abc(savedTypes()), people: loadRosters() || {}, templates: savedTemplates() }));
+const sharedSettings = () => JSON.parse(JSON.stringify({ owner: { name: ownerName(), also: pref('ownerAlso', '') }, projects: abc(savedProjects()), folders: savedFolders(), types: abc(savedTypes()), people: loadRosters() || {}, templates: savedTemplates(), contacts: contacts(), chased: chased() }));
 function takeSettings(s) {
   const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()) : []), mix = (have, l) => [...have.filter((x) => l.includes(x)), ...l.filter((x) => !have.includes(x))];
   if (s.owner && typeof s.owner.name === 'string' && (s.owner.name !== ownerName() || (s.owner.also || '') !== pref('ownerAlso', ''))) setOwner(s.owner.name, String(s.owner.also || ''));
@@ -1475,6 +1476,8 @@ function takeSettings(s) {
   setSavedTypes(mix(savedTypes(), list(s.types)));
   if (s.people && typeof s.people === 'object') saveRosters(Object.fromEntries(Object.entries(s.people).filter(([, e]) => e && Array.isArray(e.people))));
   if (s.templates && typeof s.templates === 'object') setPref('templates', JSON.stringify(s.templates));
+  // (a device with an older Notesmith sends settings without these: what's here stays)
+  for (const k of ['contacts', 'chased']) if (s[k] && typeof s[k] === 'object' && !Array.isArray(s[k])) setPref(k, JSON.stringify(s[k]));
   listSoon();
 }
 S.initSync({
@@ -5485,7 +5488,7 @@ const nameKey = (s) => tidy(String(s || '').normalize('NFD').replace(/[\u0300-\u
 const ownerName = () => tidy(pref('ownerName', ''));
 const ownerKeys = (name = ownerName(), also = pref('ownerAlso', '')) => new Set([name, ...String(also).split(/[,;]/)].map(nameKey).filter(Boolean));
 /** Is one of `keys` a responsible party (“Paul & Jane Doe (ACME)”)? */
-const isNamed = (owner, keys) => [owner, ...String(owner || '').replace(/\([^)]*\)/g, ' ').split(/[,;&/+\n]|\s+and\s+/i)].some((x) => keys.has(nameKey(x)));
+const isNamed = (owner, keys) => [owner, ...partiesOf(String(owner || '').replace(/\([^)]*\)/g, ' ')), ...String(owner || '').replace(/\([^)]*\)/g, ' ').split(/[,;&/+\n]|\s+and\s+/i)].some((x) => keys.has(nameKey(x)));
 
 /** Every action item as it stands now: { a, n (the last meeting of its series it's in), num }, but those taken off since. */
 function standingItems() {
@@ -5511,20 +5514,20 @@ function pendingNext(n, a) {
   return a.status !== 'closed' && t && !n.meeting.actions.some((x) => x.parent === (a.parent || a.id) && !x.carried && tidy(x.text) === t) ? t : '';
 }
 /** What `keys` is responsible for: { a, n, num, due, next } (`only`: just the next action of someone else's item), the most pressing first. */
-function itemsFor(keys) {
+function itemsFor(keys, standing = null) {
   if (!keys.size) return [];
   const out = [];
-  for (const { a, n, num } of standingItems()) {
+  for (const { a, n, num } of standing || standingItems()) {
     if (a.status === 'closed' && !mineTicked.has(mineKey(n, a))) continue;
     const next = pendingNext(n, a);
     if (isNamed(a.owner, keys)) out.push({ a, n, num, due: a.due, next });
     else if (next && isNamed(nextOwnerOf(a), keys)) out.push({ a, n, num, due: a.nextDue, next, only: true });
   }
-  // by target: days, the oldest first (ASAP: as if today), then the rest; on hold at the end
-  const rank = (x) => ((mineTicked.get(mineKey(x.n, x.a)) || x.a.status) === 'hold' ? '2' : isISODay(x.due) ? '0' + x.due : /^asap\b/i.test(x.due) ? '0' + todayISO() : '1');
-  const nk = (x) => x.num.split('.').map((y) => y.padStart(6, '0')).join('.');
-  return out.map((x) => [rank(x) + ' ' + nk(x), x]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map((x) => x[1]);
+  return out.map((x) => [pressing(x), x]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map((x) => x[1]);
 }
+/** To sort by target: days, the oldest first (ASAP: as if today), then the rest; on hold at the end. */
+const pressing = (x) => ((mineTicked.get(mineKey(x.n, x.a)) || x.a.status) === 'hold' ? '2' : isISODay(x.due) ? '0' + x.due : /^asap\b/i.test(x.due) ? '0' + todayISO() : '1') +
+  ' ' + x.num.split('.').map((y) => y.padStart(6, '0')).join('.');
 /** The names on the open action items, those on the most first: [[name, how many]]. */
 function partyNames() {
   const by = new Map();
@@ -5536,8 +5539,9 @@ function meetingName(n) {
   const s = meetingOf(n).series ? seriesLabel(n) : noteTitle(n);
   return n.project && !s.toLowerCase().includes(n.project.toLowerCase()) ? `${n.project} · ${s}` : s;
 }
-/** The card on today's page. */
-function drawMine() {
+/** The cards on today's page: one's own action items, and other people's. */
+function drawMine() { drawMyItems(); drawWaiting(); }
+function drawMyItems() {
   const box = $('.jn-mine', journalBox);
   if (!box) return;
   const name = ownerName();
@@ -5628,6 +5632,193 @@ journalBox.addEventListener('click', (e) => {
   else if (li && e.target.closest('.my-t, .my-arrow')) openAction(li.dataset.note, li.dataset.ai);
 });
 journalBox.addEventListener('toggle', (e) => { if (e.target.closest('.jn-mine')) setPref('mineOpen', e.target.open ? 'on' : 'off'); }, true);
+
+// ---------- waiting on others ----------
+// The open action items other people are responsible for, at any meeting, by person or by project, on today's page under
+// one's own. ✉ Follow up writes an email with what someone owes. Kept beside the notes (and synced): people's addresses
+// and the other ways their names are written, and the day each item was last followed up.
+
+const readMap = (k) => { try { const r = JSON.parse(localStorage.getItem(k) || 'null'); return r && typeof r === 'object' && !Array.isArray(r) ? r : {}; } catch { return {}; } };
+/** name key → { name, email, also (other ways it's written, with commas) } */
+const contacts = () => readMap('contacts');
+function saveContacts(c) { setPref('contacts', JSON.stringify(c)); syncSoon(); }
+/** action item's id → the day it was last followed up */
+const chased = () => readMap('chased');
+function saveChased(c) {
+  const old = plusDays(todayISO(), -400);
+  setPref('chased', JSON.stringify(Object.fromEntries(Object.entries(c).filter(([, d]) => isISODay(d) && d > old)))); syncSoon();
+}
+const alsoKeys = (c) => String((c && c.also) || '').split(/[,;]/).map(nameKey).filter(Boolean);
+const noBrackets = (s) => String(s || '').replace(/\([^)]*\)/g, ' ');
+const NOBODY = /^(tbd|tba|n\/?a|none|\?+|-+)$/i;
+/** The names in a responsible party. “Paul and Ana” is two when one of them is a `known` name; “Smith and Sons” isn't. */
+const namesIn = (owner, known) => partiesOf(noBrackets(owner)).flatMap((p) => {
+  const parts = p.split(/\s*[/+]\s*|\s+and\s+/i).map(tidy).filter(Boolean);
+  return parts.length > 1 && parts.some((x) => known.has(nameKey(x))) ? parts : [p];
+}).filter((p) => !NOBODY.test(p));
+/** Everyone else with open action items: { key, name, email, company, person (they come to meetings), keys, items (as itemsFor gives them) }, the latest first. */
+function waitingOn() {
+  const me = ownerKeys();
+  if (!me.size) return [];
+  const who = contacts(), root = new Map(), known = new Set([...me, ...Object.keys(who)]), people = new Map(), attend = new Map();
+  for (const [k, c] of Object.entries(who)) for (const x of alsoKeys(c)) { root.set(x, k); known.add(x); }
+  const meet = (a) => { const k = nameKey(a && a.name); if (k) { known.add(k); if (!attend.get(k)) attend.set(k, tidy(a.company || '')); } };
+  const list = standingItems().filter((x) => x.a.status !== 'closed');
+  for (const x of list) { for (const a of x.n.meeting.attendees) meet(a); for (const p of partiesOf(noBrackets(x.a.owner))) if (!/[/+]|\sand\s/i.test(p)) known.add(nameKey(p)); }
+  for (const e of Object.values(loadRosters() || {})) if (e && Array.isArray(e.people)) e.people.forEach(meet);
+  for (const { a, n } of list) for (const p of [...namesIn(a.owner, known), ...(pendingNext(n, a) ? namesIn(nextOwnerOf(a), known) : [])]) {
+    const k = nameKey(p), r = root.get(k) || k;
+    if (!k || me.has(k) || me.has(r)) continue;
+    const e = people.get(r) || people.set(r, { key: r, name: (who[r] && who[r].name) || p, email: (who[r] && who[r].email) || '', keys: new Set([r, ...alsoKeys(who[r])]) }).get(r);
+    e.keys.add(k);
+  }
+  return [...people.values()].map((p) => ({ ...p, items: itemsFor(p.keys, list), person: [...p.keys].some((k) => attend.has(k)), company: [...p.keys].map((k) => attend.get(k)).find(Boolean) || '' }))
+    .filter((p) => p.items.length).sort((x, y) => (pressing(x.items[0]) < pressing(y.items[0]) ? -1 : pressing(x.items[0]) > pressing(y.items[0]) ? 1 : y.items.length - x.items.length));
+}
+let waitLate = false, waitAll = false;
+const WAIT_MAX = 6;            // this many people (or projects) at first
+const isLate = (x) => isOverdue({ done: false, due: x.due });
+function drawWaiting() {
+  const box = $('.jn-wait', journalBox);
+  if (!box) return;
+  const everyone = waitingOn(), ids = (f) => new Set(everyone.flatMap((p) => p.items.filter(f).map((x) => mineKey(x.n, x.a)))).size;
+  if (!everyone.length) { box.innerHTML = ''; return; }
+  const k = ids(() => true), lk = ids(isLate), today = todayISO(), done = chased(), by = pref('waitBy', 'person');
+  if (!lk) waitLate = false;
+  const people = everyone.map((p) => ({ ...p, items: waitLate ? p.items.filter(isLate) : p.items })).filter((p) => p.items.length);
+  const row = (x, names = '') => {
+    const late = FU.daysLate(x.due, today), own = x.next && !x.only && nameKey(nextOwnerOf(x.a)) !== nameKey(x.a.owner) ? nextOwnerOf(x.a) : '';
+    return `<li class="wt-i${late ? ' my-over' : ''}" data-note="${esc(x.n.id)}" data-ai="${esc(x.a.id)}"><div class="my-w"><button type="button" class="my-t" title="Open it in its meeting">${esc(x.only ? x.next : x.a.text.trim())}</button>
+      <div class="my-m">${x.only ? `Next action on ${esc(x.num)} ${esc(tidy(x.a.text))}` : esc(x.num)} · ${esc(meetingName(x.n))}${x.a.status === 'hold' ? ' · <b>On hold</b>' : late ? ` · <b class="wt-late">${late} day${late > 1 ? 's' : ''} late</b>` : x.due === today ? ' · <b>Due today</b>' : ''}</div>
+      ${x.next && !x.only ? `<div class="my-m my-n">Next: ${esc(x.next)}${nextWhoWhen(own, x.a.nextDue)}</div>` : ''}${done[x.a.id] ? `<div class="my-m wt-done">✓ Followed up ${esc(FU.shortDay(done[x.a.id], today))}</div>` : ''}${names}</div>
+      <span class="my-d"${late ? ' title="Overdue"' : ''}>${esc(fmtDue(x.due))}</span></li>`;
+  };
+  const counts = (l) => { const o = l.filter(isLate).length; return `${l.length} open${o && !waitLate ? ` · <b class="wt-late">${o} overdue</b>` : ''}`; };
+  let groups;
+  if (by === 'project') {
+    const g = new Map();
+    for (const p of people) for (const x of p.items) {
+      const name = tidy(x.n.project) || 'No project', e = g.get(name) || g.set(name, new Map()).get(name), id = mineKey(x.n, x.a) + (x.only ? '>' : '');
+      (e.get(id) || e.set(id, { x, who: [] }).get(id)).who.push(p);
+    }
+    groups = [...g].map(([name, e]) => [name, [...e.values()].sort((a, b) => (pressing(a.x) < pressing(b.x) ? -1 : 1))]).sort((a, b) => (pressing(a[1][0].x) < pressing(b[1][0].x) ? -1 : 1))
+      .map(([name, l]) => `<section class="wt-p"><div class="wt-h"><div class="wt-who">${esc(name)} <small>${counts(l.map((e) => e.x))}</small></div></div><ul role="list">${l.map((e) => row(e.x, `<div class="wt-names">${e.who.map((p) =>
+        `<button type="button" class="wt-chip" data-who="${esc(p.key)}" data-project="${esc(name)}" title="Follow up on this project">✉ ${esc(p.name)}</button>`).join('')}</div>`)).join('')}</ul></section>`);
+  } else groups = people.map((p) => `<section class="wt-p"><div class="wt-h"><button type="button" class="wt-who" data-who="${esc(p.key)}" title="Their email address, and other ways the name is written">${esc(p.name)} <small>${p.company && nameKey(p.company) !== nameKey(p.name) ? esc(p.company) + ' · ' : ''}${counts(p.items)}</small></button>
+      <button type="button" class="wt-mail" data-who="${esc(p.key)}" aria-label="Follow up with ${esc(p.name)}">✉ Follow up</button></div><ul role="list">${p.items.map((x) => row(x)).join('')}</ul></section>`);
+  const more = waitAll ? 0 : groups.length - WAIT_MAX, tab = (v, label, on) => `<button type="button" data-wt="${v}" aria-pressed="${on}">${label}</button>`;
+  box.innerHTML = `<details class="jn-carry" ${pref('waitOpen', 'on') === 'on' ? 'open' : ''}><summary>Waiting on others <span class="jn-count">${k}</span>${lk ? ` <span class="my-late">${lk} overdue</span>` : ''}</summary>
+    <div class="wt-tabs" role="group" aria-label="How they’re listed">${tab('person', 'By person', by !== 'project')}${tab('project', 'By project', by === 'project')}${lk ? tab('late', 'Overdue only', waitLate) : ''}</div>
+    ${(more > 0 ? groups.slice(0, WAIT_MAX) : groups).join('')}${more > 0 ? `<button type="button" class="wt-more">Show ${more} more</button>` : ''}</details>`;
+}
+/** Who someone is: their address, and the other ways their name is written (two names on the list can be one person). */
+async function personDialog(key) {
+  const list = waitingOn(), p = list.find((x) => x.key === key), c = contacts(), mine = c[key] || {};
+  if (!p) return;
+  const others = list.filter((x) => x.key !== key).map((x) => x.name);
+  const r = await dialog({
+    title: p.name, cls: 'owner-dlg',
+    body: `<label class="own-l" for="wp-email">Email address</label><input id="wp-email" name="email" class="info-input" value="${esc(mine.email || '')}" placeholder="name@company.com" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email">
+      <label class="own-l" for="wp-also">Also written as (optional)</label><input id="wp-also" name="also" class="info-input" value="${esc(mine.also || '')}" placeholder="Other ways it’s written, with commas" autocomplete="off" inputmode="text">
+      ${others.length ? `<p class="own-l">The same person as one of these? Tap it to put them together.</p><div class="rp-chips">${others.slice(0, 20).map((x) => `<button type="button" class="rp-chip" data-same="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}
+      <p class="own-n" role="status"></p>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const email = d.querySelector('#wp-email'), also = d.querySelector('#wp-also');
+      d.addEventListener('click', (e) => { const b = e.target.closest('[data-same]'); if (b) { e.preventDefault(); also.value = [...String(also.value).split(/[,;]/).map(tidy).filter((x) => x && x !== b.dataset.same), b.dataset.same].join(', '); b.hidden = true; } });
+      checkEmail(d, email);
+      for (const i of [email, also]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('button[value="ok"]').click(); } });
+    },
+  });
+  if (r.value !== 'ok') return;
+  const v = (k) => tidy(r.form.elements.namedItem(k).value), next = { name: p.name, email: v('email'), also: v('also') };
+  for (const k of alsoKeys(next)) if (k !== key && c[k]) {      // what was kept under the other name comes along
+    next.email = next.email || c[k].email || '';
+    next.also = [...new Set([...next.also.split(/[,;]/), ...String(c[k].also || '').split(/[,;]/)].map(tidy).filter(Boolean))].join(', ');
+    delete c[k];
+  }
+  if (next.email || next.also) c[key] = next; else delete c[key];
+  saveContacts(c);
+  drawWaiting();
+}
+/** An address that isn't one: said in the dialog, before anything is saved or opened. */
+function checkEmail(d, input) {
+  d.querySelector('form').addEventListener('submit', (e) => {
+    if (!e.submitter || e.submitter.value === 'cancel' || !input.value.trim() || FU.isEmail(input.value)) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    d.querySelector('.own-n').textContent = 'That doesn’t look like an email address.'; input.focus();
+  });
+}
+/** An email to someone with what they owe, to look over and change; then a draft in Outlook. Nothing is sent from here. */
+async function followUp(key, project = null) {
+  const p = waitingOn().find((x) => x.key === key), today = todayISO();
+  if (!p) return;
+  const all_ = p.items.filter((x) => (project === null || (tidy(x.n.project) || 'No project') === project) && (!waitLate || isLate(x)));
+  const live = all_.filter((x) => x.a.status !== 'hold'), items = live.length ? live : all_, held = all_.length - items.length;
+  if (!items.length) return;
+  const list = items.map((x) => ({ num: x.num, text: x.only ? x.next : x.a.text, due: x.due, project: x.n.project }));
+  const program = F.IN_PROGRAM && !!window.notesmithDesktop.draft, touch = !IS_DESKTOP;
+  const read = (f) => ({ to: FU.addresses(f.elements.namedItem('to').value).join('; '), subject: tidy(f.elements.namedItem('subject').value) || 'Open items', text: f.elements.namedItem('text').value.trim() });
+  const mark = () => { const was = chased(), c = { ...was }; for (const x of items) c[x.a.id] = today; saveChased(c); drawWaiting(); return () => { const back = chased(); for (const x of items) if (was[x.a.id]) back[x.a.id] = was[x.a.id]; else delete back[x.a.id]; saveChased(back); drawWaiting(); }; };
+  const keep = (m) => { const c = contacts(), e = { name: p.name, also: '', ...c[key], email: m.to }; if (e.email || e.also) c[key] = e; else delete c[key]; if (JSON.stringify(c) !== JSON.stringify(contacts())) saveContacts(c); };
+  let sentTo = null;
+  const r = await dialog({
+    title: `Follow up with ${p.name}`, cls: 'dlg-wide owner-dlg fu-dlg',
+    body: `<label class="own-l" for="fu-to">To</label><input id="fu-to" name="to" class="info-input" value="${esc(p.email)}" placeholder="Their email address" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email">
+      <label class="own-l" for="fu-subject">Subject</label><input id="fu-subject" name="subject" class="info-input" value="${esc(FU.followSubject(list))}" autocomplete="off" inputmode="text">
+      <label class="own-l" for="fu-text">Message</label><textarea id="fu-text" name="text" class="info-input fu-text" rows="12" inputmode="text">${esc(FU.followText(p.person ? p.name.split(' ')[0] : p.name, list, today))}</textarea>
+      <p class="dlg-hint">${held ? `Left out: ${held} on hold. ` : ''}Nothing is sent until you press Send in ${program || touch ? 'Outlook' : 'your email'}.</p><p class="own-n" role="status"></p>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, ...(touch ? [{ label: 'Other email app', value: 'mail' }] : []), { label: program || touch ? '✉ Draft in Outlook' : '✉ Open in email', value: program ? 'draft' : touch ? 'outlook' : 'mail', primary: true }],
+    onOpen: (d) => {
+      const to = d.querySelector('#fu-to'), subject = d.querySelector('#fu-subject'), text = d.querySelector('#fu-text');
+      checkEmail(d, to);
+      to.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); subject.focus(); } });
+      subject.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); text.focus(); } });
+      // another app is only opened straight from the tap
+      d.querySelector('form').addEventListener('submit', (e) => { const v = e.submitter && e.submitter.value; if (v === 'outlook' || v === 'mail') { sentTo = leaving(); openLink(FU.mailLink(v, read(e.target))); } });
+      if (p.email) d.querySelector('button.primary').focus(); else to.focus();
+    },
+  });
+  if (!['draft', 'outlook', 'mail'].includes(r.value)) return;
+  const m = read(r.form);
+  keep(m);
+  const said = (words) => { const undoIt = mark(); toast(words, 'Undo', undoIt, 9000); };
+  if (r.value === 'draft') {
+    toast('Opening Outlook…', null, null, 60000);
+    try {
+      const o = await window.notesmithDesktop.draft({ to: m.to, subject: m.subject, html: FU.followHTML(m.text), text: m.text });
+      if (o.how === 'folder') toast('Your email program couldn’t be opened: the email is in the Notesmith folder in Documents.', null, null, 9000);
+      else said(o.how === 'outlook' ? 'The draft is open in Outlook. Marked as followed up today' : 'The draft is open in your email. Marked as followed up today');
+    } catch (e) { toast('The email couldn’t be made: ' + ((e && e.message) || e)); }
+    return;
+  }
+  const marked = 'Marked as followed up today';
+  if (!touch) return said(marked);
+  sentTo.slow.then((stuck) => { if (stuck) toast(r.value === 'outlook' ? 'Outlook didn’t open? It may not be on this device' : 'Your email app didn’t open?', r.value === 'outlook' ? 'Other email app' : null, () => openLink(FU.mailLink('mail', m)), 12000); });
+  sentTo.left.then((ok) => ok && said(marked));
+}
+/** Open another app. */
+function openLink(href) { const a = el(`<a hidden href="${esc(href)}">x</a>`); document.body.append(a); a.click(); a.remove(); }
+/** Did another app come up? `left`: within a minute or so (the phone may ask first); `slow`: not within 4 seconds. */
+function leaving() {
+  let off = () => {}, gone = false;
+  const left = new Promise((res) => {
+    const f = () => { if (document.hidden) { gone = true; off(); res(true); } }, t = setTimeout(() => { off(); res(false); }, 75000);
+    off = () => { clearTimeout(t); document.removeEventListener('visibilitychange', f); };
+    document.addEventListener('visibilitychange', f);
+  });
+  return { left, slow: new Promise((res) => { setTimeout(() => res(!gone), 4000); }) };
+}
+journalBox.addEventListener('click', (e) => {
+  if (!e.target.closest('.jn-wait')) return;
+  const tab = e.target.closest('[data-wt]'), mail = e.target.closest('.wt-mail, .wt-chip'), who = e.target.closest('button.wt-who'), li = e.target.closest('.wt-i');
+  if (tab) { if (tab.dataset.wt === 'late') waitLate = !waitLate; else setPref('waitBy', tab.dataset.wt); drawWaiting(); }
+  else if (mail) followUp(mail.dataset.who, mail.dataset.project ?? null);
+  else if (who) personDialog(who.dataset.who);
+  else if (e.target.closest('.wt-more')) { waitAll = true; drawWaiting(); }
+  else if (li && e.target.closest('.my-t')) openAction(li.dataset.note, li.dataset.ai);
+});
+journalBox.addEventListener('toggle', (e) => { if (e.target.closest('.jn-wait')) setPref('waitOpen', e.target.open ? 'on' : 'off'); }, true);
 
 /** A series at a glance: its meetings, and every action item with where it stands now and where it came from. */
 async function seriesLog(n) {
@@ -6313,7 +6504,7 @@ async function backupAll() {
       ...(r.kind === 'file' ? { kind: 'file', size: r.size, modified: r.modified, linked: !!(r.handle || r.linked || r.path), ...(r.path ? { path: r.path } : {}) } : {}),
       data: r.blob ? await blobToDataURL(r.blob) : null, thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
-  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), folders: savedFolders(), projectPeople: loadRosters() || {}, templates: savedTemplates(), owner: { name: ownerName(), also: pref('ownerAlso', '') }, media: list };
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), folders: savedFolders(), projectPeople: loadRosters() || {}, templates: savedTemplates(), owner: { name: ownerName(), also: pref('ownerAlso', '') }, contacts: contacts(), chased: chased(), media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
   const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
   $('#toast').hidden = true;
@@ -6370,6 +6561,7 @@ async function restoreFrom(file) {
   if (data.projectPeople && typeof data.projectPeople === 'object') {
     for (const [k, e] of Object.entries(data.projectPeople)) if (e && Array.isArray(e.people)) rememberProjectPeople(e.name || k, e.people.filter((a) => a && a.name));
   }
+  for (const k of ['contacts', 'chased']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) setPref(k, JSON.stringify({ ...data[k], ...readMap(k) }));
   if (data.owner && typeof data.owner.name === 'string' && !ownerName()) setOwner(data.owner.name, String(data.owner.also || ''));
   if (Array.isArray(data.projects)) setSavedProjects([...savedProjects(), ...data.projects.filter((x) => typeof x === 'string' && x.trim())]);
   if (Array.isArray(data.folders)) setSavedFolders([...savedFolders(), ...data.folders.map(cleanFolderPath).filter(Boolean)]);
