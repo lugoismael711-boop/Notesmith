@@ -79,7 +79,11 @@ async function computer(browser) {
   ok(it.rows[4][0] === 'Price the lobby lighting <option B>', 'words are words, never code');
   await p.click('[data-card="items"] .pp-l'); const all_ = await card(p, 'items'); ok(all_.rows.length === 6 && /On hold/.test(all_.rows[5][1]) && /^2\.03 · Nobody yet/.test(all_.rows[5][1]) && /Show less/.test(all_.head), 'See all shows the rest, those on hold last', all_);
   await p.click('[data-card="items"] .pp-l'); ok((await card(p, 'items')).rows.length === 5, 'and back');
-  ok(J((await card(p, 'meetings')).rows) === J([['OAC Meeting #2', 'Minutes · 2 attended', await md(p, -7)], ['↳ Its agenda, as it was', '', ''], ['Electrical coordination #4', 'Minutes · 2 people', await md(p, -9)], ['OAC Meeting #1', 'Minutes · 2 attended', await md(p, -14)]]), 'its meetings, newest first, with who came', await card(p, 'meetings'));
+  const kinds = () => p.$$eval('.pp-k > .pp-r', (e) => e.map((x) => [...x.querySelectorAll('.mt-code, .pp-t, small, .pp-d')].map((y) => y.textContent.replace(/\s+/g, ' ').trim())));
+  const k = await kinds(); ok(J(k.map((x) => x.slice(0, 2))) === J([['OAC', 'OAC Meeting'], ['CRD', 'Electrical coordination']]) && /^2 meetings · next is #3 · \w/.test(k[0][2]) && k[0][3] === '3 late6 open' && k[1][2] === '1 meeting · next date not set' && k[1][3] === '', 'its meetings by kind: how many, when the next is, what’s open', k);
+  ok(!(await p.$('.pp-km')), 'folded, as there are two kinds'); const top = await p.evaluate(() => document.querySelector('.pp-k').getBoundingClientRect().top);
+  await p.click('.pp-k:nth-child(1) > .pp-r'); ok(Math.abs(await p.evaluate(() => document.querySelector('.pp-k').getBoundingClientRect().top) - top) < 1, 'a kind opens in place, without moving the page');
+  const m1 = (await card(p, 'meetings')).rows; ok(J(m1.slice(1, 4)) === J([['OAC Meeting #2', 'Minutes · 2 attended', await md(p, -7)], ['↳ Its agenda, as it was', '', ''], ['OAC Meeting #1', 'Minutes · 2 attended', await md(p, -14)]]), 'its meetings, the newest first, with who came and the agenda as it was', m1);
   const nt = await card(p, 'notes');
   ok(J(nt.rows.map((r) => r[0])) === J(['Site visit, L2 deck', '“Crane comes off the lot Friday”', '☐ “Call the inspector”', '“Badge at gate B”', 'Lobby lighting options']) && /From /.test(nt.rows[1][1]) && nt.rows[0][1] === 'Site visit notes · 6 photos', 'its notes, with the lines filed under it, and the lines under its name', nt);
   const rc = await card(p, 'recs'); ok(J(rc.rows.map((r) => r[0])) === J(['Recording 2:15 PM', 'Walk with the super']) && /0:02 long$/.test(rc.rows[0][1]) && rc.rows[1][1] === 'On Lobby lighting options', 'its recordings, from days and from notes', rc);
@@ -101,7 +105,7 @@ async function computer(browser) {
   await at('[data-card="notes"] li:nth-child(4) .pp-r', '#/n/j1', 'a line opens on its day'); await p.waitForSelector('.jn-flash'); ok((await p.getAttribute('.jn-flash', 'data-id')) === 'l5', 'at that line'); await p.goBack(); await p.waitForSelector('.pp-top');
   ok((await p.evaluate(() => document.querySelector('#note-scroll').scrollTop)) > 60, 'coming back is where you were on the page');
   await p.click('[data-card="files"] .pp-r'); await p.waitForSelector('.file-viewer'); await p.waitForFunction(() => /2 inches short/.test(document.querySelector('.file-viewer').innerText)); ok((await hash(p)) === '#/p/Maple St', 'a file opens big, here'); await p.keyboard.press('Escape');
-  await p.click('[data-card="meetings"] .pp-l'); await p.click('.menu button:has-text("OAC Meeting")'); await p.waitForSelector('.series-dlg'); ok(/Meetings \(2\)/.test(await p.textContent('.series-dlg')), 'Series log asks which series, and opens it'); await p.click('.series-dlg button[value="cancel"]');
+  await p.click('.pp-km [data-do="series"]'); await p.waitForSelector('.series-dlg'); ok(/Meetings \(2\)/.test(await p.textContent('.series-dlg')), 'All its meetings, items and topics: the series log'); await p.click('.series-dlg button[value="cancel"]');
   // ---- recordings
   await p.click('.pp-rec:nth-child(1) .pp-play'); await p.waitForFunction(() => { const a = document.querySelector('.pp-rec audio'); return a && a.currentTime > 0.1; });
   ok((await p.textContent('.pp-rec:nth-child(1) .pp-play')) === '❚❚' && Math.abs((await p.$eval('.pp-rec audio', (a) => a.duration)) - 2) < 0.1, '▶ plays a recording there');
@@ -240,7 +244,7 @@ async function apart(browser) {
     await list(); ok((await ids()) === 'o1' && (await p.textContent('#note-count')) === '1 document', `${where}: the list has only what’s in no project`, [await ids(), await p.textContent('#note-count')]);
     if (OUT) await p.screenshot({ path: `${OUT}/apart-${where}-1.png` });
     await p.fill('#search', 'lobby'); ok(/n1/.test(await ids()), 'a search finds the projects’ documents too', await ids()); await p.fill('#search', '');
-    await open(p, 'Maple St'); ok(J((await names(p, 'meetings')).slice(0, 2)) === J(['OAC Meeting #2', '↳ Its agenda, as it was']), 'its page has the kept agenda too, under its minutes'); if (OUT) await p.screenshot({ path: `${OUT}/apart-${where}-2.png`, fullPage: false });
+    await open(p, 'Maple St'); await p.click('.pp-k:nth-child(1) > .pp-r'); ok(J((await names(p, 'meetings')).slice(1, 3)) === J(['OAC Meeting #2', '↳ Its agenda, as it was']), 'its page has the kept agenda too, under its minutes'); if (OUT) await p.screenshot({ path: `${OUT}/apart-${where}-2.png`, fullPage: false });
     await p.click('.pp-copy button'); await p.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.id === 'm2a'); ok(true, 'which opens');
     if (!phone) ok((await p.textContent('.pl-i.current b')) === 'Maple St', 'with a document open, its project is marked in the list');
     if (phone) { await p.tap('#back'); await p.waitForSelector('.pp-top'); ok(true, '‹ goes back to the project'); }

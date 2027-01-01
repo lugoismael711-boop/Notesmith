@@ -103,7 +103,7 @@ const parts = {
     await p.click('.sl-kind [value="setup"]'); await p.waitForSelector('#mk-code'); await p.click('.type-chip:has([value="in"])'); await p.fill('#mk-code', 'own'); await p.click('.dlg [value="ok"]'); await p.waitForSelector('.series-dlg');
     ok(/Internal/.test(await p.textContent('.sl-kind')), 'made internal'); await p.click('.series-dlg [value="cancel"]');
     ok(J((await page(p))['Maple St'].find((r) => r[1] === 'OAC meeting').slice(0, 3)) === J(['OWN', 'OAC meeting', 'Internal']), 'with its own short name', (await page(p))['Maple St']);
-    const kinds = await p.evaluate(() => JSON.parse(localStorage.getItem('meetKinds'))); ok(J(kinds['maple st|oac meeting']) === J({ ext: false, code: 'OWN' }), 'kept for the series', kinds);
+    const kinds = await p.evaluate(() => JSON.parse(localStorage.getItem('meetKinds'))); ok(J(kinds['|oac meeting']) === J({ ext: false, code: 'OWN' }), 'kept for the kind, on every project', kinds);
     // the next one
     await p.click(`${row('OAC meeting')} .mt-n`); await p.click('.series-dlg [value="next"]'); await p.waitForFunction(() => /^#\/n\//.test(location.hash));
     let n = await note(p, (await hash(p)).slice(4)); ok(n.type === 'agenda' && n.meeting.number === 15 && n.project === 'Maple St' && n.meeting.actions.length === 3 && !n.sent, 'its next agenda, with what’s open', n);

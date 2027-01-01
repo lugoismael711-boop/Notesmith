@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('notesmithDesktop', {
   pdf: (html, name, files, print) => ipcRenderer.invoke('pdf', { html, name, files, print }),
   email: (o) => ipcRenderer.invoke('email', o),
   draft: (o) => ipcRenderer.invoke('draft', o),
+  calendar: (name, ics) => ipcRenderer.invoke('calendar', name, ics),
   info: () => ipcRenderer.invoke('info'),
   onUpdate: (cb) => ipcRenderer.on('update-ready', (_e, v) => cb(v)),
   installUpdate: () => ipcRenderer.invoke('install-update'),

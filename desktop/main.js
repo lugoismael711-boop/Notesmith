@@ -331,13 +331,13 @@ async function emlEmail(spec) {
 }
 
 // The minutes (or agenda) as a PDF, and the files on its page as they are now, attached to a new email.
-ipcMain.handle('email', async (_e, { subject, html, body, name, files, print }) => {
+ipcMain.handle('email', async (_e, { to, subject, html, body, name, files, print }) => {
   const pdf = await writeOut(safeName(name) + '.pdf', await makePDF(html, print));
   const attachments = [pdf], missing = [];
   for (const f of [...new Set((files || []).map(String))]) ((await stat(f)).error ? missing : attachments).push(f);
   let size = 0;
   for (const a of attachments) size += (await stat(a)).size || 0;
-  const spec = { subject, html: body, attachments };
+  const spec = { to: String(to || ''), subject, html: body, attachments };
   if (await outlookEmail(spec)) return { how: 'outlook', pdf, missing, size };
   try {
     const eml = await emlEmail(spec);
@@ -358,6 +358,14 @@ ipcMain.handle('draft', async (_e, { to, subject, html, text }) => {
   if (!process.env.NOTESMITH_NO_OPEN && !(await shell.openPath(eml))) return { how: 'eml', eml };
   shell.showItemInFolder(eml);
   return { how: 'folder', eml };
+});
+
+// A meeting or a due date for your calendar: the file is opened in the program Windows uses for calendars (Outlook), to save there.
+ipcMain.handle('calendar', async (_e, name, ics) => {
+  const file = await writeOut(safeName(String(name)) + '.ics', String(ics));
+  if (!process.env.NOTESMITH_NO_OPEN && !(await shell.openPath(file))) return 'open';
+  shell.showItemInFolder(file);
+  return 'folder';
 });
 
 // ---------- updates ----------

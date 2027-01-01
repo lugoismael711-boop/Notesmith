@@ -3,6 +3,7 @@
 // What's shown is gathered in js/app.js; the lines and the page's HTML are made here.
 import { esc } from './ui.js';
 import * as J from './journal.js';
+import { badge, calIcon } from './meetings.js';
 
 /** A project's name as it's compared: in any case, however it's spaced. */
 export const projKey = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -53,7 +54,7 @@ const row = (...a) => `<li>${line(...a)}</li>`;
 const attr = (o) => Object.entries(o).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
 
 /**
- * The page's HTML, of what was gathered: { name, sub, next, items, late, photos, photoCount, notes, recordings, meetings, hasSeries, people, files,
+ * The page's HTML, of what was gathered: { name, sub, next, items, late, photos, photoCount, notes, recordings, kinds (of meetings), people, files,
  * and `all`: the cards that show everything }. Each list has all there is; here it's cut to the newest few.
  */
 export function projectHTML(d) {
@@ -62,7 +63,7 @@ export function projectHTML(d) {
   const foot = (id, list, k) => (list.length > k ? `<button type="button" class="pp-l pp-foot" data-do="all:${id}">${d.all.has(id) ? 'Show less' : `All ${list.length}`}</button>` : '');
   const x = d.next, when = x && x.at ? new Date(x.at) : null;
   const next = !x ? '' : `<div class="pp-next${x.none ? ' none' : ''}">${x.none ? '' : `<div class="pp-date">${when ? `<i>${esc(when.toLocaleDateString([], { month: 'short' }))}</i>${when.getDate()}` : '<i>Date</i>?'}</div>`}
-      <div class="pp-g"><b>${esc(x.title)}</b><small>${esc(x.info)}</small></div><button type="button" class="wt-mail" ${x.id ? attr({ do: 'open', note: x.id }) : attr({ do: 'agenda', note: x.from })}>${esc(x.label)}</button></div>`;
+      <div class="pp-g"><b>${esc(x.title)}</b><small>${esc(x.info)}</small></div>${x.cal ? calIcon(x.cal, x.title) : ''}<button type="button" class="wt-mail" ${x.id ? attr({ do: 'open', note: x.id }) : attr({ do: 'agenda', note: x.from })}>${esc(x.label)}</button></div>`;
   const items = d.hasMeetings ? card('items', 'Open items', { badge: d.items.length ? ` <span class="jn-count">${d.items.length}</span>${d.late ? ` <span class="my-late">${d.late} overdue</span>` : ''}` : '', ...more('items', d.items, 5) },
     d.items.length ? ul(cut('items', d.items, 5).map((i) => row(attr({ do: 'item', note: i.note, ai: i.ai }), esc(i.text), `${esc(i.num)}${i.num ? ' · ' : ''}${i.you ? '<b>You</b>' : esc(i.owner)}${i.hold ? ' · <b>On hold</b>' : ''}${i.where ? ' · ' + esc(i.where) : ''}${i.next ? `<span class="pp-nx">Next: ${esc(i.next)}</span>` : ''}`, i.due, i.late)))
       : '<p class="pp-none">Nothing open.</p>') : '';
@@ -73,10 +74,13 @@ export function projectHTML(d) {
     `${n.done === null || n.done === undefined ? '' : n.done ? '☑ ' : '☐ '}${n.line ? `“${esc(n.title)}”` : esc(n.title)}`, esc(n.small), n.date))) + foot('notes', d.notes, 5) : '<p class="pp-none">None yet.</p>');
   const recs = d.recordings.length ? card('recs', 'Recordings', more('recs', d.recordings, 4), ul(cut('recs', d.recordings, 4).map((r) => `<li class="pp-rec" data-sound="${esc(r.id)}"><button type="button" class="pp-play" data-do="play" aria-label="Play ${esc(r.title)}">▶</button>
     ${line(attr({ do: 'open', note: r.note, ...(r.line ? { line: r.line } : {}) }), esc(r.title), esc(r.small), r.date)}</li>`))) : '';
-  const meets = d.meetings.length ? card('meetings', 'Meetings', { link: 'Series log', act: 'log' }, ul(cut('meetings', d.meetings, 4).map((m) => row(attr({ do: 'open', note: m.note }), esc(m.title), esc(m.small), m.date) + (m.copy ? `<li class="pp-copy">${line(attr({ do: 'open', note: m.copy }), '↳ Its agenda, as it was', '', '')}</li>` : ''))) + foot('meetings', d.meetings, 4)) 
-    : d.hasMeetings ? '' : card('meetings', 'Meetings', { link: '＋ New agenda', act: 'first' }, '<p class="pp-none">None yet.</p>');
+  // its meetings by kind: a tap opens one's latest meetings in place (the only kind there is, is open)
+  const one = d.kinds.length === 1, ms = (x) => `<ul role="list" class="pp-km">${x.meets.slice(0, 3).map((m) => row(attr({ do: 'open', note: m.note }), esc(m.title), esc(m.small), m.date) + (m.copy ? `<li class="pp-copy">${line(attr({ do: 'open', note: m.copy }), '↳ Its agenda, as it was', '', '')}</li>` : '')).join('')}
+    ${x.key.startsWith('n:') ? '' : `<li><button type="button" class="pp-l pp-foot" ${attr({ do: 'series', key: x.key })}>${x.count > 1 ? `All ${x.count} meetings` : 'The series'}, items and topics ›</button></li>`}</ul>`;
+  const kind = (x) => { const on = one !== x.on; return `<li class="pp-k"><button type="button" class="pp-r" ${attr({ do: 'kind', key: x.key })} aria-expanded="${on}">${badge(x)}<span class="pp-g"><span class="pp-t">${esc(x.name)}</span><small>${x.count} meeting${x.count === 1 ? '' : 's'} · ${esc(x.next)}</small></span><span class="pp-d">${x.late ? `<b class="late">${x.late} late</b>` : ''}${x.open ? `${x.open} open` : ''}</span><i aria-hidden="true">${on ? '▾' : '▸'}</i></button>${on ? ms(x) : ''}</li>`; };
+  const meets = card('meetings', 'Meetings', { link: d.kinds.length ? '＋ New meeting' : '＋ New agenda', act: 'first' }, d.kinds.length ? ul(cut('meetings', d.kinds, 8).map(kind)) + foot('meetings', d.kinds, 8) : '<p class="pp-none">None yet.</p>');
   const people = card('people', 'People', { link: d.people.length ? 'Edit' : '＋ Add', act: 'people' }, d.people.length ? ul(cut('people', d.people, 6).map((p) => `<li class="pp-p">${p.owes ? `<button type="button" class="pp-r" ${attr({ do: 'who', who: p.key })} title="Their email address">` : '<div class="pp-r">'}
-    <span class="pp-g"><span class="pp-t">${esc(p.name)}</span><small>${[p.company && esc(p.company), p.you && '<b>You</b>', p.open && `${p.open} open`, p.late && `<b class="wt-late">${p.late} overdue</b>`].filter(Boolean).join(' · ') || 'Nothing open'}</small></span>${p.owes ? '</button>' : '</div>'}
+    <span class="pp-g"><span class="pp-t">${esc(p.name)}</span><small>${[p.company && esc(p.company), p.at && p.at.length && `in ${esc(p.at.length > 1 ? `${p.at.slice(0, -1).join(', ')} and ${p.at[p.at.length - 1]}` : p.at[0])}`, p.you && '<b>You</b>', p.open && `${p.open} open`, p.late && `<b class="wt-late">${p.late} overdue</b>`].filter(Boolean).join(' · ') || 'Nothing open'}</small></span>${p.owes ? '</button>' : '</div>'}
     ${p.owes ? `<button type="button" class="pp-mail" ${attr({ do: 'mail', who: p.key })} aria-label="Follow up with ${esc(p.name)}" title="Follow up">✉</button>` : ''}</li>`)) + foot('people', d.people, 6) : '<p class="pp-none">The people on this job: they’re kept from its meetings too.</p>');
   const files = d.files.length ? card('files', 'Files', more('files', d.files, 4), ul(cut('files', d.files, 4).map((f) => row(attr({ do: 'file', i: f.i }), esc(f.name), esc(f.small), f.date)))) : '';
   return `<div class="pp-top"><h1>${esc(d.name)}</h1><span class="pp-pill">Project</span></div><p class="pp-sub">${esc(d.sub)}</p>
