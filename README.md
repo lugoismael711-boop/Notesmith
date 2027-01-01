@@ -27,6 +27,13 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
     - **Tap a name** to keep their email address, and to put two spellings of one name together (*M. Lopez* is *Maria Lopez*). Addresses and follow-ups sync to your other devices, in your own Drive or OneDrive, and are in backups.
   - **‹ ›** go to the day before or after (or **Alt+←/→**), and the date opens a calendar. A day you didn't write on isn't kept.
   - The days stay out of the list of documents, but search finds them.
+- **Every meeting on one page.** **👥 Meetings**, beside Today, has each kind of meeting you hold, on every project.
+  - **Each row says** when the next one is, whether the last minutes were sent, and how many items are open and late. The next date comes from its agenda, or from *Next meeting* in the last minutes.
+  - **Internal or external.** Pick it when you name a new series, or tap the label on the row to change it. Until then Notesmith goes by the name (*OAC*, *Subcontractor coordination* and *Design* are external). The page can show just one of them, **by project** or **by date**.
+  - **Minutes sent:** external meetings show *Minutes not sent* until you mark them. Tap the label, or the minutes' ⋯ › **Mark the minutes as sent**. Notesmith can't tell by itself that an email went out. After sharing the minutes, or making the email in Outlook, it offers **Mark as sent**.
+  - **Tap a meeting** for its past minutes and open items, and **＋ Next meeting**. If the next agenda is started already, the button opens it. **Change**, at the top, sets its short name (OAC, SUB) too.
+  - **＋ New meeting** starts the next one of any series, or a new kind.
+  - One with no next date and nothing open, last held more than 60 days ago, is under **Show finished meetings**.
 - **A page for each project.** The **Projects** list, above your documents, has every project in use, the one last worked on first, with how many items are open and late. Tap one to open its page. So does the project's name on a document, a line, or in *Waiting on others › By project*.
   - **Nothing to set up:** it's put together from the documents that have the project, as they are now. A document gets its project in Document info.
   - **A project's documents are only in the project.** The list below Projects has what's in no project. Searching finds everything. To have them all in the list as well: the sort button › **Projects' documents here too**.
@@ -326,6 +333,7 @@ node tests/list.test.js                 # the list of documents, in detail and a
 node tests/mine.test.js                 # the notebook's owner, and their action items on today's page
 node tests/waiting.test.js              # what others owe, and the follow-up email
 node tests/project.test.js              # a page for each project, lines filed under one, projects added by hand
+node tests/meetings.test.js             # every meeting on one page
 node tests/cards.test.js                # a meeting's action items as cards
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting
 node tests/sync.test.js                 # a computer and an iPad syncing, through a stand-in for Microsoft (tests/msmock.js)

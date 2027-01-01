@@ -74,6 +74,16 @@ async function everywhere(browser) {
   const SK = 'documents/settings.json', so = JSON.parse(ms.drive.get(SK).text); delete so.settings.contacts; delete so.settings.chased; ms.drive.set(SK, { text: JSON.stringify(so), etag: '"{older},9"' });
   await pc.sync(); await pc.sync(); const sb = JSON.parse(ms.drive.get(SK).text).settings; ok((await kept(pc))[0]['maria lopez'].email === 'maria@example.com' && Object.keys(sb.contacts || {}).length === 2 && sb.chased.a1 === near, 'an older Notesmith doesn’t take them away', [await kept(pc), sb.contacts]);
   await ph.sync(); ok(Object.keys((await kept(ph))[0]).length === 2, 'on the phone too', await kept(ph));
+  // the Meetings page: minutes marked as sent, and a meeting made external, on the computer
+  const go = async (d, h) => { await d.p.evaluate((h) => { location.hash = h; }, h); await d.p.waitForTimeout(150); }, hadMeet = await pc.p.evaluate(() => location.hash);
+  const side = (d) => d.p.evaluate(() => { const r = [...document.querySelectorAll('.mt-r')].find((x) => x.querySelector('.mt-sent')); return r && [r.querySelector('.mt-n small').textContent, r.querySelector('.mt-sent').textContent]; });
+  await go(pc, '#/meetings'); await pc.p.waitForSelector('.mt-sent'); const s0 = await side(pc);
+  await pc.p.click('.mt-sent'); await pc.p.click('.menu [data-v="sent"]'); await pc.p.waitForFunction(() => /^Minutes sent/.test(document.querySelector('.mt-sent').textContent));
+  await pc.p.click('.mt-sent'); await pc.p.click('.menu [data-v="side"]'); await pc.p.waitForTimeout(100); const s1 = await side(pc);
+  const hadPh = await ph.p.evaluate(() => location.hash); await go(ph, '#/meetings'); await ph.p.waitForSelector('.mt-sent'); const p0 = await side(ph);      // (the page is open there, and draws itself again)
+  await pc.sync(); await ph.sync(); await ph.p.waitForFunction((t) => (document.querySelector('.mt-sent') || {}).textContent === t, s1[1], { timeout: 3000 }).catch(() => {});
+  ok(J(p0) === J(s0) && s0[0] !== s1[0] && s1[1] === 'Minutes sent' && J(await side(ph)) === J(s1), 'minutes marked as sent, and internal or external: the same on the phone', [s0, p0, s1, await side(ph)]);
+  await go(pc, hadMeet); await go(ph, hadPh);
 
   // a document from before a while (60 days): its photo comes when it's opened
   const has = (d, id) => d.p.evaluate(async (id) => { const db = await new Promise((res) => { const r = indexedDB.open('notesmith'); r.onsuccess = () => res(r.result); }); const g = await new Promise((res) => { const r = db.transaction('media').objectStore('media').get(id); r.onsuccess = () => res(r.result); }); db.close(); return !!g; }, id);

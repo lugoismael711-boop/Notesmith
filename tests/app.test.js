@@ -287,6 +287,8 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForTimeout(600);
   const fingerTop = await page.evaluate(() => document.querySelector('#note-scroll').scrollTop);
   ok(fingerTop > 200, 'a finger drag scrolls the page (' + Math.round(fingerTop) + ' px)');
+  // (the flick glides on for a moment, longer on a busy computer: the Pencil comes once the page is still)
+  await page.evaluate(() => new Promise((r) => { const s = document.querySelector('#note-scroll'); let was = -1, n = 0; const f = () => { n = s.scrollTop === was ? n + 1 : 0; was = s.scrollTop; if (n > 9) r(); else requestAnimationFrame(f); }; f(); }));
   await page.evaluate(() => { document.querySelector('#note-scroll').scrollTop = 0; });
   await pen([[sx, sb.y + 500], [sx, sb.y + 420], [sx, sb.y + 340], [sx, sb.y + 260], [sx, sb.y + 200]]);
   ok((await page.evaluate(() => document.querySelector('#note-scroll').scrollTop)) === 0, 'the Pencil never scrolls the page');
