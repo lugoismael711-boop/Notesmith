@@ -19,7 +19,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.51.0';
+export const VERSION = '1.52.0';
 
 // ---------- state ----------
 
@@ -1572,7 +1572,13 @@ async function syncDialog() {
 }
 const GOOGLE_CLIENTS = 'https://console.cloud.google.com/auth/clients';
 /** A client ID and a client secret, found in whatever was copied from Google's page. */
-const fromGoogle = (t) => ({ id: (/[\w-]+\.apps\.googleusercontent\.com/.exec(t) || [''])[0], secret: (/GOCSPX-[\w-]+/.exec(t) || [''])[0] });
+const fromGoogle = (t) => ({ id: (/[\w-]+\.apps\.googleusercontent\.com/.exec(t) || [''])[0], secret: googleSecret(t) });
+/** The secret is GOCSPX- and 28 more characters. Google's page wraps it, so it can be copied with a line break (or a space) in it. */
+function googleSecret(t) {
+  const s = String(t || '').replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '');      // characters that can't be seen
+  const m = /GOCSPX-[\w-]{28,}/.exec(s) || /GOCSPX\s*-(?:\s*[\w-]){28}/.exec(s) || /GOCSPX-[\w-]+/.exec(s);
+  return m ? m[0].replace(/\s/g, '') : '';
+}
 /** Sign in: with Google, or with Microsoft. `problem`: why it didn't work just now. */
 async function signInDialog(w = S.which(), problem = '') {
   const google = w === 'google', client = S.googleClient(), W = S.words(w);
@@ -1602,10 +1608,11 @@ async function signInDialog(w = S.which(), problem = '') {
   if (r.value !== 'ok') return;
   const val = (n) => { const i = r.form.elements.namedItem(n); return i ? i.value.trim() : ''; };
   if (google && (needId || needSecret)) {
-    const id = needId ? val('g-id') : client.id, secret = needSecret ? val('g-secret') : client.secret;
+    const id = needId ? val('g-id') : client.id, typed = needSecret ? val('g-secret') : client.secret;
+    const secret = /^[\w-]{28}$/.test(typed) && !typed.startsWith('GOCSPX') ? 'GOCSPX-' + typed : googleSecret(typed) || typed;      // only its second line was copied
     S.setGoogleClient(id, secret);
     if (!/^\S+\.apps\.googleusercontent\.com$/.test(id)) return signInDialog(w, 'That isn’t a client ID from Google: it ends in .apps.googleusercontent.com.');
-    if (!/^[\w-]{10,}$/.test(secret)) return signInDialog(w, !secret ? 'The client secret is missing.' : /googleusercontent/.test(secret) ? 'That’s the client ID. This box is for the client secret, which starts with GOCSPX-.' : 'That isn’t the whole client secret: it starts with GOCSPX-. Google shows all of it only when it’s made, so if you see dots or stars, use Add secret on Google’s Clients page and copy the new one.');
+    if (!/^[\w-]{10,}$/.test(secret)) return signInDialog(w, !secret ? 'The client secret is missing.' : /googleusercontent/.test(secret) ? 'That’s the client ID. This box is for the client secret, which starts with GOCSPX-.' : 'That isn’t the whole client secret: it’s GOCSPX- and 28 more characters. Google shows all of it only when it’s made, so if you see dots or stars, use Add secret on Google’s Clients page and copy the new one.');
   } else if (needId) {
     if (!/^[0-9a-f-]{36}$/i.test(val('ms-id'))) return toast('That isn’t an app ID (it looks like 1a2b3c4d-…, 36 characters)');
     localStorage.setItem('msClientId', val('ms-id'));
