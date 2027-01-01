@@ -69,11 +69,14 @@ async function signin(browser) {
 
 /** With the ID built in, as it's published. */
 async function builtin(browser) {
-  const g = await mock.start(), a = await open(browser, g, devices['iPhone 13'], { id: 'the-one-before.apps.googleusercontent.com', secret: 'GOCSPX-its-secret' }), p = a.p;
+  const g = await mock.start(), a = await open(browser, g, devices['iPhone 13'], { id: 'the-one-before.apps.googleusercontent.com', secret: 'GOCSPX-its-secret' }), p = a.p; await a.c.grantPermissions(['clipboard-read', 'clipboard-write']);
   await p.click('#sync-btn'); ok(mock.ID.length > 40 && !(await p.$('#g-id')) && (await p.inputValue('#g-secret')) === '', 'the ID is built in: only the secret is asked for (an earlier ID’s isn’t offered)');
   if (process.env.OUT) await p.screenshot({ path: process.env.OUT + '/g-4.png' });
   await p.fill('#g-secret', 'GOCSPX-a-wrong-one'); await p.click('.dlg button[value="ok"]'); await p.waitForSelector('.dlg-problem'); ok(/doesn’t accept that client secret/.test(await p.textContent('.dlg-problem')) && (await p.inputValue('#g-secret')) === '', 'a wrong secret: it says so, with the box empty for the right one');
-  await p.fill('#g-secret', `${g.client.id} ${g.client.secret}`); ok((await p.inputValue('#g-secret')) === g.client.secret, 'both pasted in: the secret is picked out');
+  const go = () => p.click('.dlg button[value="ok"]'), says = (re) => p.waitForFunction((r) => { const e = document.querySelector('.dlg-problem'); return e && new RegExp(r).test(e.textContent); }, re.source);
+  await p.fill('#g-secret', '****ab12'); await go(); await says(/isn’t the whole client secret.*Add secret/); await p.fill('#g-secret', g.client.id); await go(); await says(/That’s the client ID/); await p.fill('#g-secret', ''); await go(); await says(/secret is missing/); ok(true, 'the last four characters, the ID, or nothing: it says what’s wrong');
+  const got = []; for (const t of [`${g.client.id} ${g.client.secret}`, `Client secret\n${g.client.secret}`, `“${g.client.secret}”`, `Notesmith TV\nClient secret\n${g.client.secret}\nCreation date\nDecember 31`, `${g.client.secret}\n`]) { await p.evaluate((x) => navigator.clipboard.writeText(x), t); await p.fill('#g-secret', ''); await p.focus('#g-secret'); await p.keyboard.press('Control+V'); got.push(await p.inputValue('#g-secret')); await p.fill('#g-secret', t.replace(/\n/g, ' ')); got.push(await p.inputValue('#g-secret')); }
+  ok(got.every((x) => x.trim() === g.client.secret), 'pasted with its label, in quotes, or with the ID: just the secret goes in', got);
   await p.click('.dlg button[value="ok"]'); await a.in(); await p.reload(); await p.waitForFunction(() => window.__notesmith && document.querySelector('#sync-btn').textContent === '☁ ✓'); ok(true, 'signed in, and still after opening it again');
   // signed in with an ID of one's own from before: it goes on with that
   const b = await open(browser, g, devices['iPad (gen 7) landscape'], { id: 'own-1.apps.googleusercontent.com', secret: 'GOCSPX-its-own-one', ok: true }); ok((await b.p.evaluate(async () => { const m = await import('./js/cloud.js'); const c = m.googleClient(); return c.id + c.secret + c.ok; })) === 'own-1.apps.googleusercontent.comGOCSPX-its-own-onetrue', 'an ID entered before that works is kept');
