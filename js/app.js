@@ -17,12 +17,13 @@ import * as J from './journal.js';
 import * as S from './sync.js';
 import * as FU from './follow.js';
 import * as PR from './project.js';
+import * as MT from './meetings.js';
 import * as C from './cards.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.59.0';
+export const VERSION = '1.60.0';
 
 // ---------- state ----------
 
@@ -987,6 +988,7 @@ function renderList() {
   const count = $('#note-count'), k = inFolders && folders.length ? shown.length : docs - away.size;
   count.textContent = words.length ? `${shown.length} found` : k ? `${k} document${k === 1 ? '' : 's'}` : '';
   if (curProject) drawProject();
+  if (atMeetings) drawMeetings();
   const fb = $('#folder-bar');                    // with folders, the count goes on their row (the tools row is full)
   if (!fb.hidden) fb.insertAdjacentHTML('beforeend', `<span class="fb-count">${esc(count.textContent)}</span>`);
   count.hidden = !fb.hidden;
@@ -1508,7 +1510,7 @@ function tidyDoc(doc, theirs) {
 }
 const abc = (l) => [...l].sort((a, b) => a.localeCompare(b));
 /** What's kept beside the documents, the same on each device: whose notebook it is, projects and their people, folders, types, sections. */
-const sharedSettings = () => JSON.parse(JSON.stringify({ owner: { name: ownerName(), also: pref('ownerAlso', '') }, projects: abc(savedProjects()), folders: savedFolders(), types: abc(savedTypes()), people: loadRosters() || {}, templates: savedTemplates(), contacts: contacts(), chased: chased() }));
+const sharedSettings = () => JSON.parse(JSON.stringify({ owner: { name: ownerName(), also: pref('ownerAlso', '') }, projects: abc(savedProjects()), folders: savedFolders(), types: abc(savedTypes()), people: loadRosters() || {}, templates: savedTemplates(), contacts: contacts(), chased: chased(), meetKinds: readMap('meetKinds') }));
 function takeSettings(s) {
   const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()) : []), mix = (have, l) => [...have.filter((x) => l.includes(x)), ...l.filter((x) => !have.includes(x))];
   if (s.owner && typeof s.owner.name === 'string' && (s.owner.name !== ownerName() || (s.owner.also || '') !== pref('ownerAlso', ''))) setOwner(s.owner.name, String(s.owner.also || ''));
@@ -1518,7 +1520,7 @@ function takeSettings(s) {
   if (s.people && typeof s.people === 'object') saveRosters(Object.fromEntries(Object.entries(s.people).filter(([, e]) => e && Array.isArray(e.people))));
   if (s.templates && typeof s.templates === 'object') setPref('templates', JSON.stringify(s.templates));
   // (a device with an older Notesmith sends settings without these: what's here stays)
-  for (const k of ['contacts', 'chased']) if (s[k] && typeof s[k] === 'object' && !Array.isArray(s[k])) setPref(k, JSON.stringify(s[k]));
+  for (const k of ['contacts', 'chased', 'meetKinds']) if (s[k] && typeof s[k] === 'object' && !Array.isArray(s[k])) setPref(k, JSON.stringify(s[k]));
   listSoon();
 }
 S.initSync({
@@ -1894,6 +1896,7 @@ function dropEmptyDays() {
   }
 }
 $('#new-day').addEventListener('click', () => openDay());
+$('#new-meets').addEventListener('click', () => { if (atMeetings) $('#note-scroll').scrollTop = 0; location.hash = '#/meetings'; });
 document.addEventListener('keydown', (e) => {          // Alt+← / Alt+→: the day before, the day after
   if (!cur || !J.isJournal(cur) || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || /TEXTAREA|INPUT/.test(e.target.tagName)) return;
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); openDay(J.addDays(cur.day, e.key === 'ArrowLeft' ? -1 : 1)); }
@@ -3789,6 +3792,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
     return shown.map((x) => `<span class="proj-chip-wrap"><button type="button" class="proj-chip ${x.toLowerCase() === q ? 'on' : ''}" data-project="${esc(x)}">${esc(x)}</button>` +
       (projectInUse(x) ? '' : `<button type="button" class="chip-x" data-forget="${esc(x)}" aria-label="Forget the project ${esc(x)}">×</button>`) + '</span>').join('');
   };
+  let sideSaid = false;      // internal or external was picked here (it's the whole series')
   const r = await dialog({
     title: isNew ? 'New document' : 'Document info',
     cls: 'dlg-wide info-dlg',
@@ -3817,6 +3821,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
         </div>
         <div class="series-chips"></div>
         <p class="ser-hint" hidden></p>
+        <div class="ser-side" role="radiogroup" aria-label="Who it’s with" hidden>${sideChips(false)}</div>
         <label class="lbl" for="info-when">Meeting date and time <span class="opt">Optional</span></label>
         <input id="info-when" name="when" type="datetime-local" class="info-input" value="${mt.when ? localInput(mt.when) : ''}">
         <div class="lbl">Attendees <span class="opt">Optional</span></div>
@@ -3979,11 +3984,15 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
           autoTitle = `${tidy(serIn.value)}${numIn.value ? ' #' + numIn.value : ''}`;
           titleIn.value = autoTitle;
         }
+        const sd = d.querySelector('.ser-side');
+        sd.hidden = !tidy(serIn.value);
+        if (!sd.hidden && !sideSaid) sd.querySelector(`input[value="${setupOf(key, tidy(serIn.value)).ext ? 'ex' : 'in'}"]`).checked = true;
         const last = isNew && list.length ? list[list.length - 1] : null, cf = last ? carryFrom(last) : [], k = cf.length;
         const f = cf.filter((a) => a.from === meetingNo(last) && a.parent).length;
         hint.hidden = !last;
         if (last) hint.textContent = `Follows “${noteTitle(last)}”` + (k ? `: its ${k} open action item${k > 1 ? 's' : ''} will be carried over${f ? ` (${f} from next actions, numbered under their items)` : ''}, to review first.` : '. It has no open action items.');
       };
+      d.querySelector('.ser-side').addEventListener('change', () => { sideSaid = true; });
       serIn.addEventListener('input', () => { drawSeries(); suggestWhen(); });
       numIn.addEventListener('input', () => { numSet = !!numIn.value; drawSeries(); });
       titleIn.addEventListener('input', () => { if (autoTitle !== null && titleIn.value.trim() !== autoTitle) autoTitle = null; });
@@ -4025,6 +4034,7 @@ async function infoForm({ title = '', type = 'note', project = '', created = now
       };
     })(),
   };
+  if (sideSaid && (result.type === 'meeting' || result.type === 'agenda') && result.meeting.series) saveSetup(seriesKey(result), { ext: r.form.querySelector('input[name="mside"]:checked').value === 'ex' });
   // the attendees are saved to the project, for its next meetings
   if ((result.type === 'meeting' || result.type === 'agenda') && result.project) rememberProjectPeople(result.project, result.meeting.attendees);
   return result;
@@ -4069,6 +4079,7 @@ $('#note-project').addEventListener('click', () => { if (cur && cur.project) goP
 
 function openNote(id) {
   leaveProject();
+  leaveMeetings();
   closeBig();
   sideCommit();
   hideSide();
@@ -4105,6 +4116,7 @@ function openNote(id) {
 function route() {
   const p = /^#\/p\/(.+)$/.exec(location.hash);
   if (p) { let name = ''; try { name = decodeURIComponent(p[1]); } catch { /* not one of ours */ } return name.trim() ? openProject(name) : openNote(null); }
+  if (location.hash === '#/meetings') return openMeetings();
   const m = /^#\/n\/(.+)$/.exec(location.hash);
   const id = m ? decodeURIComponent(m[1]) : null;
   if (cur && id === cur.id) return;  // already open
@@ -5807,6 +5819,148 @@ async function nextInSeries(src) {
   toast(`Agenda for #${no}${carried.length ? `: ${carried.length} open item${carried.length > 1 ? 's' : ''} carried over, to review first` : ''}${ns.closed ? ` · ${ns.closed} closed topic${ns.closed > 1 ? 's' : ''} left off` : ''}`, 'Details', () => editInfo('meeting'), 7000);
 }
 
+// ---------- every meeting on one page ----------
+// 👥 Meetings (#/meetings): each series of each project, with its next meeting, whether its last minutes went out, and
+// what's open. A kind of meeting is internal or external, and has a short name (meetKinds: series key → { ext, code }).
+// Minutes are marked as sent on the document itself: sent, the day.
+
+const meetsBox = $('#note-meets');
+let atMeetings = false, meetsHTML = '', meetsTop = 0, meetsOld = false;
+const isMinutes = (n) => !!n && typeOf(n).id === 'meeting';
+/** The day minutes were sent ('' if they weren't). */
+const sentOn = (n) => (isMinutes(n) && isISODay(n.sent) ? n.sent : '');
+function markSent(n, on) {
+  if (on) n.sent = todayISO(); else delete n.sent;
+  n.updated = now();
+  if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n))).catch((e) => toast('Could not save: ' + e.message));
+  renderList();
+  toast(on ? 'Marked as sent' : 'Marked as not sent', 'Undo', () => markSent(n, !on));
+}
+/** What a series is called: its name, or its last meeting's title without the number and the day. */
+function seriesName(list) {
+  const last = list[list.length - 1], t = noteTitle(last);
+  return meetingOf(last).series || t.replace(/[\s,–—-]*\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?\s*$/, '').replace(/\s*#\s*\d+.*$/, '').trim() || t;
+}
+/** How a series is set up: as it was said, or said for one of the same name on another project, or as its name suggests. */
+function setupOf(key, name) {
+  const map = readMap('meetKinds'), s = key.slice(key.indexOf('|') + 1);
+  const e = map[key] || (key.includes('|') && s && (Object.entries(map).find(([k]) => k.endsWith('|' + s)) || [])[1]) || {};
+  return { ext: typeof e.ext === 'boolean' ? e.ext : MT.looksExternal(name), code: tidy(e.code).slice(0, 5).toUpperCase() || MT.shortName(name) };
+}
+function saveSetup(key, o) {
+  const map = readMap('meetKinds');
+  setPref('meetKinds', JSON.stringify({ ...map, [key]: { ...map[key], ...o } }));
+  syncSoon();
+  drawMeetings();
+}
+const sideChips = (ext) => `<div class="type-chips">${[['in', '🔒 Internal: your team', !ext], ['ex', 'External: others come too', ext]].map(([v, l, on]) => `<label class="type-chip"><input type="radio" name="mside" value="${v}" ${on ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>`;
+/** A series' setup: internal or external, and its short name. */
+async function seriesSetup(key, list) {
+  const name = seriesName(list), su = setupOf(key, name);
+  const r = await dialog({ title: name, body: `${sideChips(su.ext)}<p class="mt-say">External meetings show whether their minutes were sent.</p>
+    <label class="lbl" for="mk-code">Short name on the Meetings page</label><input id="mk-code" name="code" class="info-input mk-code" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(su.code)}">`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }] });
+  if (r.value !== 'ok') return;
+  const ext = r.form.elements.namedItem('mside').value === 'ex', code = tidy(r.form.elements.namedItem('code').value).toUpperCase();
+  if (ext !== su.ext || code !== su.code) saveSetup(key, { ext, code });
+}
+/** The next meeting of a series: { n (its agenda, if it's started), at ('' no day yet), no, ahead (every one that's still to come) }, or null. */
+function seriesNext(list) {
+  const today = todayISO(), last = list[list.length - 1], agenda = (n) => typeOf(n).id === 'agenda', one = !seriesKey(last);
+  const ahead = list.filter((n) => { const w = meetingOf(n).when; return w ? (agenda(n) ? dayOf(w) >= today : Date.parse(w) > Date.now()) : agenda(n) && n === last; })
+    .sort((a, b) => (Date.parse(meetingOf(a).when) || Infinity) - (Date.parse(meetingOf(b).when) || Infinity) || 0);
+  if (ahead.length) return { n: ahead[0], at: meetingOf(ahead[0]).when, no: one ? 0 : meetingNo(ahead[0], list), ahead };
+  const nx = meetingOf(last).next;
+  return nx && dayOf(nx) >= today && Date.parse(nx) > (Date.parse(meetingDate(last)) || 0) ? { n: null, at: nx, no: one ? 0 : Math.max(...list.map((n) => meetingNo(n, list))) + 1, ahead } : null;
+}
+/** Dec 22, Tue, Jan 5 (with its year, when it's far off). */
+const sayDay = (iso, o = {}) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', ...o, ...(Math.abs(new Date(iso) - Date.now()) > 300 * 864e5 ? { year: 'numeric' } : {}) });
+/** Every series (and a meeting on its own), for the page: the soonest first, then those with no day, the last held first. */
+function meetingRows() {
+  const today = todayISO(), long = dayOf(new Date(Date.now() - 60 * 864e5).toISOString()), by = allSeries(), count = new Map();
+  for (const n of all) if (isMeeting(n) && !n.agendaOf && !seriesKey(n)) by.set('n:' + n.id, [n]);
+  for (const { a, n } of standingItems()) {
+    if (a.status === 'closed') continue;
+    const k = seriesKey(n) || 'n:' + n.id, c = count.get(k) || count.set(k, { open: 0, late: 0 }).get(k);
+    c.open++; if (isOverdue(a)) c.late++;
+  }
+  return [...by].map(([key, list]) => {
+    const name = seriesName(list), nx = seriesNext(list), held = [...list].reverse().find((n) => !nx || !nx.ahead.includes(n)), no = held && seriesKey(held) ? meetingNo(held, list) : 0;
+    const su = setupOf(key, name), c = count.get(key) || { open: 0, late: 0 }, day = nx && nx.at ? dayOf(nx.at) : '', was = held ? meetingDate(held) : '';
+    const state = !held ? null : !isMinutes(held) ? { text: 'No minutes yet', cls: 'wait' } : sentOn(held) ? { text: 'Minutes sent', cls: 'ok', act: true } : su.ext ? { text: 'Minutes not sent', cls: 'wait', act: true } : { text: 'Internal only', cls: 'none', act: true };
+    return { key, name, project: tidy(list[list.length - 1].project), ...su, ...c, held, was, at: day && nx.at, nx, state, old: !nx && !c.open && dayOf(was) < long,
+      next: nx ? { day, text: `${nx.no ? `#${nx.no} · ` : ''}${day ? (day === today ? 'Today' : sayDay(nx.at, { weekday: 'short' })) : 'no date yet'}`, small: day ? new Date(nx.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '' } : { day: '', text: 'Next date not set', small: '' },
+      last: held ? `${no ? `#${no} on ` : ''}${sayDay(was)}` : 'First one' };
+  }).sort((a, b) => (Date.parse(a.at) || Infinity) - (Date.parse(b.at) || Infinity) || (a.was < b.was ? 1 : a.was > b.was ? -1 : a.name.localeCompare(b.name)));
+}
+function meetingsData() {
+  const rows = meetingRows(), side = pref('meetSide', 'all'), by = pref('meetBy', 'project'), old = rows.filter((x) => x.old && (side === 'all' || x.ext === (side === 'ex')));
+  const shown = rows.filter((x) => (side === 'all' || x.ext === (side === 'ex')) && (meetsOld || !x.old)), groups = [];
+  const put = (id, name, x, o = {}) => { let g = groups.find((y) => y.id === id); if (!g) groups.push(g = { id, name, rows: [], ...o }); g.rows.push(x); };
+  if (by === 'date') {
+    const d = new Date(), end = (k) => dayOf(new Date(d.getFullYear(), d.getMonth(), d.getDate() + k - d.getDay(), 12).toISOString()), one = end(6), two = end(13);      // a week ends on Saturday
+    for (const x of shown) { const k = x.next.day, w = !k ? 'No date yet' : k <= one ? 'This week' : k <= two ? 'Next week' : 'Later'; put(w, w, x); }
+  } else {
+    for (const x of shown) put(rosterKey(x.project), x.project || 'No project', x, { project: x.project });
+    groups.sort((a, b) => !a.project - !b.project || a.name.localeCompare(b.name));
+  }
+  return { groups, side, by, total: rows.length, old: old.length, showOld: meetsOld };
+}
+function openMeetings() {
+  if (atMeetings) return drawMeetings();
+  openNote(null);                        // what was open is saved and closed
+  atMeetings = true;
+  document.body.classList.add('show-note');
+  document.body.classList.remove('no-note', 'frozen');
+  $('#note-pane').dataset.type = 'meetings';
+  $('#new-meets').setAttribute('aria-current', 'page');
+  applyStyle();
+  meetsBox.hidden = false;
+  drawMeetings();
+  $('#note-scroll').scrollTop = meetsTop;
+}
+function leaveMeetings() {
+  if (!atMeetings) return;
+  meetsTop = $('#note-scroll').scrollTop;
+  atMeetings = false; meetsHTML = '';
+  meetsBox.hidden = true; meetsBox.innerHTML = '';
+  $('#new-meets').removeAttribute('aria-current');
+  delete $('#note-pane').dataset.type;
+}
+function drawMeetings() {
+  if (!atMeetings) return;
+  const html = MT.meetingsHTML(meetingsData());
+  if (html === meetsHTML) return;
+  const f = document.activeElement, was = f && meetsBox.contains(f) && f.dataset.do ? `[data-do="${CSS.escape(f.dataset.do)}"]${f.dataset.key ? `[data-key="${CSS.escape(f.dataset.key)}"]` : ''}` : '';
+  meetsHTML = html;
+  meetsBox.innerHTML = html;
+  const again = was && $(was, meetsBox);
+  if (again) again.focus({ preventScroll: true });
+}
+/** ＋ New meeting: the next one of a series (its agenda, with what's open), or a new one. */
+async function newMeeting(anchor) {
+  const rows = meetingRows().filter((x) => !x.old && seriesKey(x.held || x.nx.n) && !(x.nx && x.nx.n)).slice(0, 14);
+  const v = !rows.length ? 'new' : await menu(anchor, [{ note: 'The next meeting of' },
+    ...rows.map((x) => ({ label: `${x.name} #${nextNumber(x.key)}${x.project ? ' · ' + x.project : ''}`, value: 's:' + x.key })), '-', { label: '＋ A new kind of meeting…', value: 'new' }]);
+  if (v === 'new') return newDocument('agenda');
+  if (v) nextInSeries(seriesMeetings(v.slice(2)).pop());
+}
+meetsBox.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-do]'), r = e.target.closest('.mt-r');
+  if (!b && !r) return;
+  const [what, arg] = b ? b.dataset.do.split(':') : ['log'], row = r && meetingRows().find((x) => x.key === r.dataset.key);
+  if (what === 'side' || what === 'by') { setPref(what === 'side' ? 'meetSide' : 'meetBy', arg); drawMeetings(); }
+  else if (what === 'old') { meetsOld = !meetsOld; drawMeetings(); }
+  else if (what === 'project') goProject(b.dataset.project);
+  else if (what === 'new') newMeeting(b);
+  else if (!row) drawMeetings();
+  else if (what === 'sent') {
+    const n = row.held, on = sentOn(n), v = await menu(b, [{ note: on ? `Sent ${fmtDue(on)}` : noteTitle(n) }, { label: on ? 'Mark as not sent' : '✓ Mark as sent', value: 'sent' }, { label: 'Open the minutes', value: 'open' }, '-', { label: row.ext ? '🔒 It’s an internal meeting' : 'It’s an external meeting', value: 'side' }]);
+    if (v === 'sent') markSent(n, !on); else if (v === 'side') saveSetup(row.key, { ext: !row.ext }); else if (v === 'open') location.hash = '#/n/' + n.id;
+  }
+  else { const n = row.held || row.nx.n; if (seriesKey(n)) seriesLog(n); else location.hash = '#/n/' + n.id; }
+});
+
 // ---------- my action items ----------
 // The notebook's owner: a name (⋯ › Notebook owner), and other ways it's written. The open action items they're
 // responsible for, at any meeting, are on today's page as they stand now: nothing is copied, so an item given to
@@ -6625,19 +6779,21 @@ async function seriesLog(n) {
   const td = (e) => `<tr class="${e.a.status} ${isOverdue(e.a) ? 'overdue' : ''} ${e.a.parent ? 'sub' : ''}"><td>${esc(e.num)}</td><td>${esc(e.a.text)}${e.a.note ? `<div class="sl-note">#${e.last}: ${noteLines(e.a)}</div>` : ''}${e.a.nextAct.trim() ? `<div class="sl-note">Next action: ${esc(e.a.nextAct)}${nextWhoWhen(e.a.nextOwner.trim() ? nextOwnerOf(e.a) : '', e.a.nextDue)}</div>` : ''}</td><td>${esc(e.a.owner)}</td><td>${esc(fmtDue(e.a.created))}</td><td class="sl-due">${esc(fmtDue(e.a.due))}</td><td>${STATUSES[e.a.status]}</td>` +
     `<td><button value="open:${esc(e.lastId)}" class="sl-link">#${e.last}</button></td></tr>`;
   const table = (rows) => rows.length ? `<table class="sl-items"><tr><th>#</th><th>Action item</th><th>Responsible party</th><th>Created</th><th>Target</th><th>Status</th><th>Last at</th></tr>${rows.map(td).join('')}</table>` : '<p class="ai-none">None.</p>';
-  const topics = seriesTopics(list);
+  const topics = seriesTopics(list), su = setupOf(key, seriesName(list)), nx = seriesNext(list), ready = nx && nx.n && nx.n !== cur ? nx.n : null;      // the next one's agenda, started already
   const r = await dialog({
     title: `${name}${n.project && m.series ? ' · ' + n.project : ''}`,
     cls: 'dlg-wide series-dlg',
-    body: `<div class="sec-title">Meetings (${list.length})</div>
+    body: `<p class="sl-kind">${MT.sidePill(su.ext)}<button value="setup" class="linkish">Change</button></p>
+      <div class="sec-title">Meetings (${list.length})</div>
       <ul class="sl-meetings">${list.map((x) => { const xm = meetingOf(x), k = openActions(x); return `<li><button value="open:${esc(x.id)}" class="${x === n ? 'on' : ''}">
-        <b>#${meetingNo(x, list)}</b><span>${esc(noteTitle(x))}</span><i>${esc(typeOf(x).label)} · ${esc(fmtCreated(xm.when || x.created))}${k ? ` · ${k} open` : ''}</i></button>${agendaCopyOf(x) ? `<button value="open:${esc(agendaCopyOf(x).id)}" class="sl-agenda">📄 Agenda, as it was</button>` : ''}</li>`; }).join('')}</ul>
+        <b>#${meetingNo(x, list)}</b><span>${esc(noteTitle(x))}</span><i>${esc(typeOf(x).label)} · ${esc(fmtCreated(xm.when || x.created))}${k ? ` · ${k} open` : ''}${sentOn(x) ? ` · sent ${esc(fmtDue(sentOn(x)))}` : ''}</i></button>${agendaCopyOf(x) ? `<button value="open:${esc(agendaCopyOf(x).id)}" class="sl-agenda">📄 Agenda, as it was</button>` : ''}</li>`; }).join('')}</ul>
       <div class="sec-title">Open action items (${openOnes.length})</div>${table(openOnes)}
       <details class="sl-closed"><summary>Closed (${its.length - openOnes.length})</summary>${table(its.filter((e) => e.a.status === 'closed'))}</details>
       ${topics.length ? `<div class="sec-title">Topics: the notes of every meeting (${topics.length})</div><ul class="sl-topics">${topics.map((t, i) => { const w = t.entries.filter((e) => e.text).length, last = t.entries[t.entries.length - 1]; return `<li><button value="topic:${i}"><b>${esc(t.name)}</b><i>${w ? `notes at ${w} meeting${w > 1 ? 's' : ''}` : 'nothing written yet'}${last && last.closed ? ` · closed at #${last.no}` : ''}</i></button></li>`; }).join('')}</ul>` : ''}`,
-    buttons: [{ label: 'Close', value: 'cancel' }, { label: '＋ Next meeting', value: 'next', primary: true }],
+    buttons: [{ label: 'Close', value: 'cancel' }, ready ? { label: `Open ${typeOf(ready).id === 'agenda' ? 'agenda' : 'minutes'}${meetingNo(ready, list) ? ' #' + meetingNo(ready, list) : ''}`, value: 'open:' + ready.id, primary: true } : { label: '＋ Next meeting', value: 'next', primary: true }],
   });
-  if (r.value === 'next') nextInSeries(list[list.length - 1] || n);
+  if (r.value === 'setup') { await seriesSetup(key, list); seriesLog(n); }
+  else if (r.value === 'next') nextInSeries(list[list.length - 1] || n);
   else if (r.value && r.value.startsWith('topic:')) { const t = topics[+r.value.slice(6)]; if (t) topicLog(n, t.match, t.name); }
   else if (r.value && r.value.startsWith('open:')) location.hash = '#/n/' + r.value.slice(5);
 }
@@ -6950,7 +7106,7 @@ function noteText(n) {
 
 async function exportHTML(n) {
   const { html } = await noteHTML(n);
-  await shareFile(new File([html], safeName(exportName(n)) + '.html', { type: 'text/html' }));
+  if (await shareFile(new File([html], safeName(exportName(n)) + '.html', { type: 'text/html' })) && isMinutes(n) && !sentOn(n)) toast('Did that send the minutes?', 'Mark as sent', () => markSent(n, true), 9000);
 }
 // ---------- the minutes (and agenda) as a document: landscape Letter, your letterhead, a clear action items table ----------
 
@@ -7247,7 +7403,7 @@ ${!agenda && m.next ? `<p>Next meeting: ${esc(fmtCreated(m.next))}</p>` : ''}
     const extra = [r.missing.length ? `${r.missing.length} file${r.missing.length > 1 ? 's' : ''} couldn’t be found and ${r.missing.length > 1 ? 'aren’t' : 'isn’t'} attached` : '',
       copies ? `${copies} file${copies > 1 ? 's' : ''} kept in Notesmith (not linked) ${copies > 1 ? 'aren’t' : 'isn’t'} attached` : '',
       r.size > 20 * 1024 * 1024 ? `the attachments add up to ${F.fmtSize(r.size)}, more than most email allows` : ''].filter(Boolean).join('; ');
-    if (r.how === 'outlook') toast(`The email is ready in Outlook: add who it’s to and send.${extra ? ' Note: ' + extra + '.' : ''}`, null, null, 9000);
+    if (r.how === 'outlook') toast(`The email is ready in Outlook: add who it’s to and send.${extra ? ' Note: ' + extra + '.' : ''}`, isMinutes(n) && !sentOn(n) ? 'Mark as sent' : null, () => markSent(n, true), 12000);
     else if (r.how === 'eml') toast(`The email opened in your email program.${extra ? ' Note: ' + extra + '.' : ''}`, 'Show files', () => window.notesmithDesktop.reveal(r.pdf), 9000);
     else toast('Your email program couldn’t be opened: the PDF and the email are in the Notesmith folder in Documents.', 'Show', () => window.notesmithDesktop.reveal(r.pdf), 12000);
   } catch (e) { toast('The email couldn’t be made: ' + ((e && e.message) || e)); }
@@ -7286,7 +7442,7 @@ async function backupAll() {
       ...(r.kind === 'file' ? { kind: 'file', size: r.size, modified: r.modified, linked: !!(r.handle || r.linked || r.path), ...(r.path ? { path: r.path } : {}) } : {}),
       data: r.blob ? await blobToDataURL(r.blob) : null, thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
-  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), folders: savedFolders(), projectPeople: loadRosters() || {}, templates: savedTemplates(), owner: { name: ownerName(), also: pref('ownerAlso', '') }, contacts: contacts(), chased: chased(), media: list };
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), folders: savedFolders(), projectPeople: loadRosters() || {}, templates: savedTemplates(), owner: { name: ownerName(), also: pref('ownerAlso', '') }, contacts: contacts(), chased: chased(), meetKinds: readMap('meetKinds'), media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
   const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
   $('#toast').hidden = true;
@@ -7343,7 +7499,7 @@ async function restoreFrom(file) {
   if (data.projectPeople && typeof data.projectPeople === 'object') {
     for (const [k, e] of Object.entries(data.projectPeople)) if (e && Array.isArray(e.people)) rememberProjectPeople(e.name || k, e.people.filter((a) => a && a.name));
   }
-  for (const k of ['contacts', 'chased']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) setPref(k, JSON.stringify({ ...data[k], ...readMap(k) }));
+  for (const k of ['contacts', 'chased', 'meetKinds']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) setPref(k, JSON.stringify({ ...data[k], ...readMap(k) }));
   if (data.owner && typeof data.owner.name === 'string' && !ownerName()) setOwner(data.owner.name, String(data.owner.also || ''));
   if (Array.isArray(data.projects)) setSavedProjects([...savedProjects(), ...data.projects.filter((x) => typeof x === 'string' && x.trim())]);
   if (Array.isArray(data.folders)) setSavedFolders([...savedFolders(), ...data.folders.map(cleanFolderPath).filter(Boolean)]);
@@ -7455,6 +7611,7 @@ $('#note-menu').addEventListener('click', async (e) => {
     '-',
     ...(F.IN_PROGRAM && isMeeting(cur) ? [{ label: typeOf(cur).id === 'agenda' ? '✉ Email the agenda, with its files…' : '✉ Email the minutes, with their files…', value: 'email' }] : []),
     ...(F.IN_PROGRAM ? [{ label: '⇩ Save as a PDF…', value: 'pdf' }] : []),
+    ...(isMinutes(cur) ? [{ label: sentOn(cur) ? `Sent ${fmtDue(sentOn(cur))}: mark as not sent` : '✓ Mark the minutes as sent', value: 'sent' }] : []),
     { label: '⇪ Export as a web page', value: 'html' },
     { label: J.isOutline(cur) ? '⧉ Copy as text' : '⧉ Copy the whole note', value: 'copy' },
     '-',
@@ -7487,6 +7644,7 @@ $('#note-menu').addEventListener('click', async (e) => {
     setPref('templates', JSON.stringify(t));
     toast(TEMPLATES[cur.type] ? `New “${tl}” documents start with the usual sections` : `New “${tl}” documents start with no sections`);
   }
+  else if (v === 'sent') markSent(cur, !sentOn(cur));
   else if (v === 'html') exportHTML(cur);
   else if (v === 'email') emailNote(cur);
   else if (v === 'pdf') savePDF(cur);
@@ -7498,7 +7656,7 @@ $('#note-menu').addEventListener('click', async (e) => {
     clearTimeout(saveT); saveT = null;
     all = all.filter((x) => x !== n);
     await noteStore.delete(n.id);
-    if (its) backToProject(its); else location.hash = '';
+    if (cameFrom === '/meetings') history.back(); else if (its) backToProject(its); else location.hash = '';
     toast('Note deleted', 'Undo', async () => { all.push(n); await noteStore.put(n); location.hash = '#/n/' + n.id; });
   }
 });
