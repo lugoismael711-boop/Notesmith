@@ -2182,6 +2182,9 @@ body.running #note-page > * { max-width: 900px; margin-left: auto; margin-right:
   .rn-go { flex: 1 1 0; min-height: 46px; }
   #run-add { padding: 8px; }
 }
+/* on a phone, with the keyboard up: room to write */
+html.phone body.running:has(#blocks .tb-ta:focus) .rn-go, html.phone body.running:has(#run-add:not([hidden])) #run-nav { display: none; }
+html.phone .rn-text { min-height: 62px; } html.phone .rn-a { padding: 12px 14px; } html.phone .rn-af { position: sticky; bottom: -12px; margin: 10px 0 -12px; padding: 8px 0 12px; background: #fffdf6; }
 /* (its messages come up at the top: the buttons are at the bottom) */
 body.running #toast { top: calc(58px + env(safe-area-inset-top)); bottom: auto; }
 

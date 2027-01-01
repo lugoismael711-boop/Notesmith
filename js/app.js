@@ -3038,7 +3038,7 @@ runTop.addEventListener('change', (e) => {
   const d = new Date(e.target.value); pushUndo();
   cur.meeting = { ...meetingOf(cur), next: isNaN(d) ? '' : d.toISOString() }; save(); drawRun();
 });
-runNav.addEventListener('pointerdown', (e) => { if (e.target.closest('[data-run="note"]')) e.preventDefault(); });      // (the keyboard stays up)
+runNav.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });      // (the keyboard stays up, and the buttons stay where they were tapped)
 runNav.addEventListener('click', (e) => {
   const b = e.target.closest('[data-run]'), v = b && b.dataset.run;
   if (!v || !run) return;
@@ -3076,6 +3076,7 @@ function openRunAdd(kind) {
   const nx = m.next ? dayOf(m.next) : '';
   runAdd.innerHTML = RN.addHTML({ kind, head: t ? t.head : '', people: people.slice(0, 16), dues: [nx ? [`Next meeting, ${fmtDue(nx)}`, nx] : ['Next meeting', 'Prior to next meeting'], ['1 week', plusDays(todayISO(), 7)], ['2 weeks', plusDays(todayISO(), 14)], ['ASAP', 'ASAP']] });
   runAdd.dataset.kind = kind;
+  $('#toast').hidden = true;
   runAdd.hidden = false;
   const ta = $('.rn-text', runAdd);
   setInputMode(ta);
