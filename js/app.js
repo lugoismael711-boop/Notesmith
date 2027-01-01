@@ -6177,7 +6177,7 @@ function calState(uid, at) { const e = readMap('calPut')[uid]; return !e ? '' : 
 const meetUid = (key, no, n) => (key && !key.startsWith('n:') && no ? `${key.replace(/[^\p{L}\p{N}]+/gu, '-')}-${no}` : n ? n.id : key);
 const nextUid = (n) => meetUid(seriesKey(n), seriesKey(n) ? meetingNo(n) + 1 : 0, { id: n.id + '-next' });
 const itemUid = (a, next = false) => `item-${a.id}${next ? '-next' : ''}`;
-const calButton = (what, at, uid) => { if (!at || Date.parse(at) < Date.now()) return ''; const s = calState(uid, at); return `<button type="button" class="mt-all mt-mycal${s === 'moved' ? ' moved' : ''}" data-cal="${what}">📅 ${s === 'on' ? 'On my calendar' : s === 'moved' ? 'The date changed: update my calendar' : 'Put it on my calendar'}</button>`; };
+const calButton = (what, at, uid) => { if (!at || Date.parse(at) < Date.now()) return ''; const s = calState(uid, at), say = s === 'on' ? 'On my calendar' : s === 'moved' ? 'The date changed: update my calendar' : 'Put it on my calendar'; return `<button type="button" class="mt-all mt-mycal${s === 'on' ? ' on' : ''}${s === 'moved' ? ' moved' : ''}" data-cal="${what}" aria-label="${say}" title="${say}">📅<span> ${say}</span></button>`; };
 /** What's said on a meeting's event: how much there is to go over. */
 function openWords(n) { const l = n ? keptActions(n).filter((a) => a.text.trim() && a.status !== 'closed') : [], late = l.filter(isOverdue).length; return l.length ? `${l.length} open item${l.length === 1 ? '' : 's'}${late ? `, ${late} late` : ''}` : ''; }
 const withProject = (title, project) => (project && !title.toLowerCase().includes(project.toLowerCase()) ? `${title} · ${project}` : title);

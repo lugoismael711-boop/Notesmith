@@ -601,7 +601,8 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.fill('#search', 'architect');
   ok(await page.locator('.note-item').count() === 2, 'search finds meetings by attendee');
   await page.fill('#search', '');
-  await page.click('#note-meeting');
+  ok(/Site trailer/.test(await page.textContent('#note-meeting')), 'the next one starts with the last one’s place');
+  await page.click('#note-meeting .mt-k');
   await page.waitForSelector('.info-dlg');
   await page.click('.att-list li:has-text("Sam Lee") .chip-x');
   await page.click('.dlg button[value="ok"]');
