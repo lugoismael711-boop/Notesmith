@@ -1,6 +1,6 @@
 // Signing in with Google, and what only Google Drive does: a code entered on Google's page, two files of one name,
 // lists that lag, two devices saving at the same moment. Through a stand-in (tests/gmock.js).
-// Run: node tests/google.test.js [signin|builtin|drive]  (with the app served on URL)
+// Run: node tests/google.test.js [signin|builtin|drive|trash]  (with the app served on URL)
 const { chromium, devices } = require('playwright');
 const mock = require('./gmock');
 const URL_ = process.env.URL || 'http://localhost:8765/', J = JSON.stringify;
@@ -115,8 +115,39 @@ async function drive(browser) {
   const puts = g.stats.puts; for (const x of [a, b, a, b]) await x.sync(); ok(g.stats.puts === puts, 'then all is quiet', g.stats.puts - puts);
   ok(!a.errs.length && !b.errs.length, 'no errors', [a.errs, b.errs]); await a.c.close(); await b.c.close(); await g.close();
 }
+/** Notes deleted by mistake, brought back from Drive's bin: to a project, and by themselves. */
+async function trash(browser) {
+  const g = await mock.start(), signIn = async (d) => { await d.p.click('#sync-btn'); await d.p.click('.dlg button[value="ok"]'); await d.in(); await d.sync(); };
+  const a = await open(browser, g, devices['iPhone 13'], g.client), p = a.p, projects = (d) => d.p.evaluate(() => window.__notesmith.notes.map((n) => `${n.id}:${n.project || ''}`).sort().join());
+  await p.evaluate(async () => {
+    const at = (k) => new Date(Date.now() - k * 864e5).toISOString(), left = at(1), x = document.createElement('canvas'); x.width = x.height = 30; const blob = await new Promise((r) => x.toBlob(r, 'image/jpeg')), m = await import('./js/db.js'); await m.media.put({ id: 'pic', blob, size: blob.size, type: 'image/jpeg', name: 'a.jpg', w: 30, h: 30, added: at(3) });
+    const doc = (id, project, updated, more = []) => ({ id, type: 'note', title: 'Note ' + id, project, created: at(5), updated, style: {}, blocks: [{ id: id + 'b', type: 'text', text: 'Text of ' + id }, ...more] }), db = await new Promise((r) => { const q = indexedDB.open('notesmith'); q.onsuccess = () => r(q.result); }), tx = db.transaction('notes', 'readwrite');
+    for (const n of [doc('k1', '45 Malta', left), doc('k2', '45 Malta', left, [{ id: 'ph', type: 'photo', media: 'pic', desc: 'Lobby', added: at(3) }, { id: 'k2c', type: 'text', text: '' }]), doc('k3', '', left), doc('k4', '', at(9)), { id: 'pg', type: 'page', title: 'Crane plan', project: '', created: at(5), updated: at(4), blocks: [], items: [{ id: 'l1', text: 'Two picks', indent: 0 }] }]) tx.objectStore('notes').put(n);
+    await new Promise((r) => { tx.oncomplete = r; }); db.close();
+  });
+  await p.goto('about:blank'); await p.goto(URL_); await p.waitForFunction(() => window.__notesmith && window.__notesmith.notes.length === 5); await signIn(a); await a.sync();
+  const b = await open(browser, g, { viewport: { width: 1200, height: 800 } }, g.client); await signIn(b); await b.sync(); await a.sync();
+  for (const id of ['k2', 'k3', 'k4', 'pg']) { await p.evaluate((i) => { location.hash = '#/n/' + i; }, id); await p.waitForFunction((i) => window.__notesmith.current && window.__notesmith.current.id === i, id); await p.click('#note-menu'); await p.click('.menu [data-v="delete"]'); await p.click('.dlg button[value="ok"]'); await p.waitForFunction((i) => !window.__notesmith.notes.some((n) => n.id === i) && !location.hash.slice(1), id); }
+  await a.sync(); await b.sync(); ok((await projects(a)) === 'k1:45 Malta' && (await projects(b)) === 'k1:45 Malta' && !g.drive.has('documents/doc-k2.json'), 'deleted on the phone: gone on both', [await projects(a), await projects(b)]);
+  for (const f of g.files.values()) if (/^pic\./.test(f.name)) f.trashed = true;                     // the photo's file thrown out in Drive too
+  await b.p.evaluate(async () => { const m = await import('./js/db.js'); await m.media.delete('pic'); });
+  await b.p.click('.pl-i'); await b.p.click('[data-do="bring"]'); await b.p.waitForSelector('[data-part="bin"]');
+  ok(J(await b.p.$$eval('[data-part="bin"] input', (e) => e.map((x) => x.value).sort())) === J(['bin:doc-k2', 'bin:doc-k3', 'bin:doc-k4', 'bin:page-pg']) && J(await b.p.$$eval('.br-l input:checked', (e) => e.map((x) => x.value).sort())) === J(['bin:doc-k2', 'bin:doc-k3']), 'the project’s page finds them in Drive’s trash, with its own and the one that left a folder with them ticked', await b.p.$$eval('.br-l input', (e) => e.map((x) => [x.value, x.checked])));
+  if (process.env.OUT) await b.p.screenshot({ path: process.env.OUT + '/g-trash.png' });
+  await b.p.click('.br-dlg button[value="ok"]'); await b.p.waitForFunction(() => /are in 45 Malta/.test(document.querySelector('#toast').textContent)); ok((await projects(b)) === 'k1:45 Malta,k2:45 Malta,k3:45 Malta' && (await b.text('k2')) === 'Text of k2', 'brought back, in the project', await projects(b));
+  ok(await b.p.evaluate(async () => { const m = await import('./js/db.js'), r = await m.media.load('pic'); return !!(r && r.blob && r.blob.size); }), 'with its photo, which was in the trash too');
+  await b.sync(); await b.sync(); await a.sync(); await a.sync(); ok((await projects(a)) === await projects(b) && g.drive.count('documents/doc-k2.json') === 1 && [...g.drive.keys()].some((k) => /^files\/pic\./.test(k)), 'and on the phone again, and in Drive', [await projects(a), [...g.drive.keys()]]);
+  // from the menu, as they were
+  await p.evaluate(() => { location.hash = ''; }); await p.click('#app-menu'); await p.click('.menu [data-v="deleted"]'); await p.waitForSelector('[data-part="bin"]'); ok(J(await p.$$eval('.br-l input', (e) => e.map((x) => x.value).sort())) === J(['bin:doc-k4', 'bin:page-pg']) && !(await p.$('.br-l input:checked')), '⋯ › Recently deleted: what’s still in the trash', await p.$$eval('.br-l input', (e) => e.map((x) => x.value)));
+  await p.click('[data-all]'); await p.click('.br-dlg button[value="ok"]'); await p.waitForFunction(() => /2 notes restored/.test(document.querySelector('#toast').textContent)); await a.sync(); await b.sync(); ok((await projects(b)) === 'k1:45 Malta,k2:45 Malta,k3:45 Malta,k4:,pg:' && (await p.evaluate(() => window.__notesmith.notes.find((n) => n.id === 'pg').items[0].text)) === 'Two picks', 'restored as they were, a page too', await projects(b));
+  await p.click('#app-menu'); await p.click('.menu [data-v="deleted"]'); await p.waitForFunction(() => /None in Google Drive/.test(document.querySelector('.br-bin').textContent)); ok(true, 'then there’s nothing left to restore'); await p.click('.br-dlg button[value="cancel"]');
+  // a page's project goes to the other devices
+  await p.evaluate(() => { location.hash = '#/p/45 Malta'; }); await p.waitForSelector('.pp-top'); await p.click('[data-do="bring"]'); await p.click('.br-l label:has-text("Crane plan")'); await p.click('.br-dlg button[value="ok"]'); await p.waitForFunction(() => /is in 45 Malta/.test(document.querySelector('#toast').textContent)); await a.sync(); await b.sync(); ok(/pg:45 Malta/.test(await projects(b)), 'a page put in a project: on the other device too', await projects(b));
+  ok(!a.errs.length && !b.errs.length, 'no errors', [a.errs, b.errs]);
+}
+
 (async () => {
   const browser = await chromium.launch(), only = process.argv[2], run = (n, f) => (!only || only === n ? f(browser).catch((e) => ok(false, `${n} stopped`, e.stack)) : null);
-  await Promise.all([run('signin', signin), run('builtin', builtin), run('drive', drive)]);
+  await Promise.all([run('signin', signin), run('builtin', builtin), run('drive', drive), run('trash', trash)]);
   await browser.close(); console.log(failed ? `\n${failed} failed` : '\nAll passed'); process.exit(failed ? 1 : 0);
 })();

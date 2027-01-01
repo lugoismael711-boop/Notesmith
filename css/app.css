@@ -1699,12 +1699,21 @@ button.wt-who:hover { color: var(--accent); }
 /* the projects, above the documents */
 .pl { border-radius: 8px; overflow: hidden; background: #f3e6bf; color: #2b2b2e; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 3px 8px rgba(0, 0, 0, 0.12); }
 #note-list .pl, #note-list.details li.pl { margin-bottom: 10px; }
-.pl-h { display: flex; justify-content: space-between; width: 100%; padding: 7px 11px; background: #e6d5a0; color: #5e5028; font: 700 11px/1.5 var(--font); letter-spacing: 0.07em; text-transform: uppercase; } .pl-h i { font-style: normal; }
+.pl-top { display: flex; align-items: stretch; background: #e6d5a0; }
+.pl-add { flex: none; padding: 0 12px; border-left: 1px solid rgba(94, 80, 40, 0.22); color: #6a4a14; font: 700 12px/1.2 var(--font); } .pl-add:hover, .pl-h:not(:disabled):hover { background: rgba(255, 255, 255, 0.35); }
+.pl-h { display: flex; justify-content: space-between; flex: 1; min-width: 0; padding: 7px 11px; background: none; color: #5e5028; font: 700 11px/1.5 var(--font); letter-spacing: 0.07em; text-transform: uppercase; } .pl-h:disabled { opacity: 1; cursor: default; } .pl-h i { font-style: normal; }
 .pl-i { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 7px 11px; border-top: 1px solid #e0cf9c; text-align: left; font: 14px/1.35 var(--font); color: inherit; }
 .pl-i:hover { background: rgba(255, 255, 255, 0.35); } .pl-i.current { background: #fffaf0; box-shadow: inset 4px 0 0 var(--accent); }
 .pl-i b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pl-i i { font-style: normal; font-size: 12px; color: #5f5f64; } .pl-i em { font-style: normal; font-size: 12px; font-weight: 700; color: #b3261e; }
 .pl-more { justify-content: center; color: #6a4a14; font-weight: 600; }
-@media (pointer: coarse) { .pl-i { min-height: 44px; } .pl-h { padding: 11px; } }
+@media (pointer: coarse) { .pl-i { min-height: 44px; } .pl-h { padding: 11px; min-height: 44px; align-items: center; } .pl-add { padding: 0 16px; font-size: 13px; } }
+/* a project's documents put back, and deleted notes restored */
+.pp-bare { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 16px 0 4px; } .pp-bare button { min-height: 40px; padding: 6px 2px; color: #6a4a14; font: 600 13px/1.3 var(--font); text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+.pp-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 14px; padding: 12px 14px; border-radius: 10px; background: #fff3cf; box-shadow: inset 0 0 0 1px #dcb55a; color: #2b2b2e; font: 14px/1.4 var(--font); }
+.pp-left span { flex: 1 1 240px; } .pp-left button { min-height: 40px; padding: 8px 14px; border-radius: 999px; font: 600 13px/1.2 var(--font); } .pp-left button.p { background: var(--accent); color: var(--accent-ink); }
+.br-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 14px 0 2px; } .br-h:first-child { margin-top: 0; } .br-l + .br-bin .br-h { margin-top: 14px; } .br-h h3 { margin: 0; font: 700 13px/1.35 var(--font); color: #5e5028; } .br-h button { flex: none; min-height: 32px; padding: 4px 2px; color: #6a4a14; font: 600 13px/1.2 var(--font); text-decoration: underline; text-underline-offset: 3px; }
+.br-l { list-style: none; margin: 0; padding: 0; } .br-l li + li { border-top: 1px solid rgba(0, 0, 0, 0.09); } .br-l label { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 2px; cursor: pointer; }
+.br-l input { flex: none; width: 20px; height: 20px; margin: 0; } .br-l span { min-width: 0; } .br-l b { display: block; font: 600 15px/1.3 var(--font); overflow-wrap: anywhere; } .br-l small { color: #5f5f64; font-size: 12.5px; } .br-say { margin: 2px 0 0; color: #5f5f64; font: 14px/1.45 var(--font); }
 .fu-dlg textarea.fu-text { height: auto; min-height: clamp(190px, 44vh, 380px); resize: vertical; font: 15px/1.45 var(--font); }
 @media (max-width: 599px) { .wt-who small { display: block; margin: 0; } .fu-dlg textarea.fu-text { height: 27vh; min-height: 150px; } }
 .fu-dlg .own-n:empty { display: none; }
