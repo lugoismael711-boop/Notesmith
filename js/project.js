@@ -54,7 +54,7 @@ const row = (...a) => `<li>${line(...a)}</li>`;
 const attr = (o) => Object.entries(o).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
 
 /**
- * The page's HTML, of what was gathered: { name, sub, next, items, late, photos, photoCount, notes, recordings, kinds (of meetings), people, files,
+ * The page's HTML, of what was gathered: { name, sub, next, items, late, photos, photoCount, notes, recordings, kinds (of meetings), logs (js/records.js), people, files,
  * and `all`: the cards that show everything }. Each list has all there is; here it's cut to the newest few.
  */
 export function projectHTML(d) {
@@ -85,7 +85,7 @@ export function projectHTML(d) {
   const files = d.files.length ? card('files', 'Files', more('files', d.files, 4), ul(cut('files', d.files, 4).map((f) => row(attr({ do: 'file', i: f.i }), esc(f.name), esc(f.small), f.date)))) : '';
   return `<div class="pp-top"><h1>${esc(d.name)}</h1><span class="pp-pill">Project</span></div><p class="pp-sub">${esc(d.sub)}</p>
     <div class="pp-acts"><button type="button" class="p" data-do="note">＋ New note</button><button type="button" data-do="photos-add">📷 Photo</button><button type="button" data-do="rec">🎙 Record</button><button type="button" data-do="find" aria-label="Search this project">🔍<span> Search this project</span></button></div>
-    ${d.left ? `<div class="pp-left" role="status"><span><b>${d.left === 1 ? '1 document' : `${d.left} documents`} may belong here.</b> ${d.left === 1 ? 'It was in this project’s folder, or has' : 'They were in this project’s folder, or have'} its name.</span><button type="button" class="p" data-do="bring">Add ${d.left === 1 ? 'it' : 'them'}…</button><button type="button" data-do="skip">Not now</button></div>` : ''}${next}<div class="pp-grid"><div class="pp-col">${items}${photos}${notes}</div><div class="pp-col">${meets}${recs}${people}${files}</div></div>
+    ${d.left ? `<div class="pp-left" role="status"><span><b>${d.left === 1 ? '1 document' : `${d.left} documents`} may belong here.</b> ${d.left === 1 ? 'It was in this project’s folder, or has' : 'They were in this project’s folder, or have'} its name.</span><button type="button" class="p" data-do="bring">Add ${d.left === 1 ? 'it' : 'them'}…</button><button type="button" data-do="skip">Not now</button></div>` : ''}${next}<div class="pp-grid"><div class="pp-col">${items}${d.logs.length > 1 ? d.logs[0] : ''}${photos}${notes}</div><div class="pp-col">${meets}${d.logs.length > 1 ? d.logs[1] : ''}${recs}${people}${files}${d.logs.length === 1 ? d.logs[0] : ''}</div></div>
     <div class="pp-bare"><button type="button" data-do="bring">＋ Add documents, or restore deleted ones…</button>${d.bare ? '<button type="button" data-do="rename">Rename</button><button type="button" data-do="remove">Remove this project</button>' : ''}</div>`;
 }
 
