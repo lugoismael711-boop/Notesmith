@@ -27,7 +27,7 @@ const lines = (p) => p.evaluate(() => {
     if (li.matches('.group-head')) return '## ' + li.textContent;
     if (li.matches('.nd-series')) return '= ' + seen(li.querySelector('.nd-sname')) + ' (' + seen(li.querySelector('.nd-count')) + ')';
     if (li.matches('.nd-li')) return (li.matches('.nd-kept') ? '-> ' : '') + [seen(li.querySelector('.nd-no')), seen(li.querySelector('b')), seen(li.querySelector('.type-pill')), seen(li.querySelector('.ni-kept')), seen(li.querySelector('.ni-project')), seen(li.querySelector('.ni-folder')), seen(li.querySelector('.nd-open')), seen(li.querySelector('.nd-date'))].filter(Boolean).join(' | ');
-    return li.matches('.nd-head') ? '' : '? ' + li.className;
+    return li.matches('.nd-head, .pl') ? '' : '? ' + li.className;
   }).filter(Boolean);
 });
 async function start(browser, o, extra = 0) {

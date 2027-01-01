@@ -60,7 +60,8 @@ export async function photoFromFile(file) {
 
 /**
  * Full-screen viewer for a note's photos.
- * opts: { list(): photo blocks, index, onDescribe(block), onMarkup(block), onDelete(block), onAdd(), title(block) }
+ * opts: { list(): photo blocks, index, onDescribe(block), onMarkup(block), onDelete(block), onAdd(), onOpen(block): its note, for photos of several }
+ * (what isn't given isn't offered)
  */
 export function openViewer(opts) {
   const v = el(`<div class="viewer" role="dialog" aria-label="Photo">
@@ -76,12 +77,14 @@ export function openViewer(opts) {
       <div class="pv-actions">
         <button type="button" data-a="describe">✎ Description</button>
         <button type="button" data-a="markup">✏︎ Markup</button>
+        <button type="button" data-a="open">↗ Open its note</button>
         <button type="button" data-a="share">⇪ Save / Share</button>
         <button type="button" data-a="add">＋ Add photo</button>
         <button type="button" data-a="delete" class="danger">🗑 Delete</button>
       </div>
     </div>
   </div>`);
+  for (const a of ['describe', 'markup', 'open', 'share', 'add', 'delete']) if (!opts['on' + a[0].toUpperCase() + a.slice(1)]) $(`[data-a="${a}"]`, v).remove();
   document.body.append(v);
   document.body.classList.add('viewer-open');
   const stage = $('.pv-stage', v), img = $('.pv-img', v);
@@ -231,6 +234,7 @@ export function openViewer(opts) {
     const act = a.dataset.a;
     if (act === 'describe') { await opts.onDescribe(b); show(); }
     else if (act === 'markup') { await opts.onMarkup(b); show(); }
+    else if (act === 'open') { close(); opts.onOpen(b); }
     else if (act === 'share') {
       const rec = await media.load(b.media);
       if (rec) await opts.onShare(new File([rec.blob], b.name || rec.name || 'Photo.jpg', { type: rec.type || 'image/jpeg' }));

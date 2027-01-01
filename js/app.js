@@ -16,11 +16,12 @@ import * as F from './files.js';
 import * as J from './journal.js';
 import * as S from './sync.js';
 import * as FU from './follow.js';
+import * as PR from './project.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.55.0';
+export const VERSION = '1.56.0';
 
 // ---------- state ----------
 
@@ -155,7 +156,7 @@ function noteStyle(n) {
 
 /** Put the note's look on the page: the font, size, ink color, paper and lines. */
 function applyStyle() {
-  const pane = $('#note-pane'), st = noteStyle(cur), pp = PAPERS[st.paper];
+  const pane = $('#note-pane'), st = noteStyle(cur || { style: defaultStyle() }), pp = PAPERS[st.paper];
   pane.dataset.lines = st.lines;
   pane.style.setProperty('--fs', st.size + 'px');
   pane.style.setProperty('--lt', lineFor(st.size, st.spacing) + 'px');
@@ -951,7 +952,7 @@ function renderList() {
   const subs = inFolders ? folders.filter((f) => parentOf(f) === here) : [];
   const drag = IS_DESKTOP ? ' draggable="true"' : '';
   let lastGroup = null;
-  ul.innerHTML = subs.map((f) => `<li class="folder-row"><div class="folder-item" data-folder="${esc(f)}">
+  ul.innerHTML = projectList(words, inFolders) + subs.map((f) => `<li class="folder-row"><div class="folder-item" data-folder="${esc(f)}">
       <button type="button" class="fo-open" aria-label="Folder ${esc(leafOf(f))}"><span class="fo-icon" aria-hidden="true">📁</span><b>${esc(leafOf(f))}</b><span class="fo-count">${counts.get(f) || ''}</span></button>
       <button type="button" class="fo-more" aria-label="Folder ${esc(leafOf(f))}: more" aria-haspopup="menu">⋯</button></div></li>`).join('') +
     (details ? detailRows(shown, { mode, words, inFolders, drag }) : shown.map((n) => {
@@ -975,10 +976,11 @@ function renderList() {
   $('#list-empty').hidden = docs > 0 || !!words.length || !!here || subs.length > 0;
   const count = $('#note-count'), k = inFolders && folders.length ? shown.length : docs;
   count.textContent = words.length ? `${shown.length} found` : k ? `${k} document${k === 1 ? '' : 's'}` : '';
+  if (curProject) drawProject();
   const fb = $('#folder-bar');                    // with folders, the count goes on their row (the tools row is full)
   if (!fb.hidden) fb.insertAdjacentHTML('beforeend', `<span class="fb-count">${esc(count.textContent)}</span>`);
   count.hidden = !fb.hidden;
-  if (words.length && !shown.length) ul.innerHTML = `<li class="no-match">No notes match “${esc(q)}”.</li>`;
+  if (words.length && !shown.length) ul.innerHTML = projectList(words, inFolders) + `<li class="no-match">No notes match “${esc(q)}”.</li>`;
   else if (inFolders && here && !shown.length && !subs.length) {
     ul.innerHTML = `<li class="no-match">Nothing filed here yet. ${IS_DESKTOP ? 'Drag documents onto the folder, or use' : 'Use'} ⋯ › Move to folder on a document, or ＋ New to start one here.</li>`;
   }
@@ -1007,7 +1009,15 @@ function sortBy(id) {
 $('#note-list').addEventListener('click', (e) => {
   const fo = e.target.closest('.folder-item');
   if (fo) { if (e.target.closest('.fo-more')) folderMenu(e.target.closest('.fo-more'), fo.dataset.folder); else goFolder(fo.dataset.folder); return; }
-  const by = e.target.closest('[data-sort]'), se = e.target.closest('[data-series]');
+  const by = e.target.closest('[data-sort]'), se = e.target.closest('[data-series]'), pr = e.target.closest('[data-open-project]'), ps = e.target.closest('[data-projects]');
+  if (pr) return goProject(pr.dataset.openProject);
+  if (ps) {           // the projects: folded away, or all of them
+    if (ps.dataset.projects === 'all') allProjs = true; else setPref('projFold', pref('projFold', 'off') === 'on' ? 'off' : 'on');
+    renderList();
+    const h = $('#note-list [data-projects="fold"]');
+    if (h) h.focus({ preventScroll: true });
+    return;
+  }
   if (by) { sortBy(by.dataset.sort); return; }
   if (se) {           // a series: folded to its name, or not
     const f = foldedSeries(), k = se.dataset.series;
@@ -1257,6 +1267,7 @@ function renderInfo() {
   const pr = $('#note-project');
   pr.textContent = cur.project || '';
   pr.hidden = !cur.project;
+  pr.title = 'Open the project’s page';
   $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
   const fo = $('#note-folder');
   fo.hidden = !(cur.folder || allFolders().length);
@@ -1288,6 +1299,8 @@ const journalCtx = () => ({
   saveOther: (n) => { noteStore.put(JSON.parse(JSON.stringify(n))); renderList(); syncSoon(); },
   syncBadge, openSync: () => syncDialog(),
   mine: () => { mineTicked.clear(); drawMine(); },
+  // the project a line is filed under ('' none yet; null: there are no projects)
+  lineTag: (text) => { const names = allProjects().filter(PR.canTag); return names.length ? PR.lineProject(text, names) : null; }, tagLine,
   pageNames, findLines, openLine, renamePage, openFile: openLinkedFile, soundMenu,
   showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch(),
   // a big area to write in with the Pencil, on the iPad; elsewhere you type on the lines
@@ -1295,21 +1308,24 @@ const journalCtx = () => ({
 });
 const journalUI = J.wireJournal(journalBox, journalCtx);
 const soundURLs = new Map();
-J.setSoundFinder(async (id) => {
+J.setProjectTest((t) => !!projectNamed(t));
+const soundURL = async (id) => {
   if (!soundURLs.has(id)) {
     const rec = await media.load(id), { file } = rec ? await F.latest(rec) : {};
     if (!file) return null;
     soundURLs.set(id, URL.createObjectURL(new Blob([await file.arrayBuffer()], { type: (rec.type || file.type || 'audio/mp4').split(';')[0] })));      // (read into memory: an iPhone doesn't always play one straight from storage)
   }
   return soundURLs.get(id);
-});
+};
+J.setSoundFinder(soundURL);
 /** ⋯ by a recording on a day or page. */
 async function soundMenu(btn, itemId, id) {
   const n = cur, it = n && J.itemsOf(n).find((x) => x.id === itemId), rec = await media.load(id).catch(() => null);
   if (!it) return;
-  const v = await menu(btn, [{ label: 'Rename…', value: 'name' }, { label: 'Save or share a copy', value: 'copy', disabled: !rec }, ...(F.IN_PROGRAM && rec && rec.path ? [{ label: 'Show in its folder', value: 'show' }] : []), '-', { label: 'Delete', value: 'del', danger: true }]);
+  const v = await menu(btn, [{ label: 'Rename…', value: 'name' }, ...(allProjects().some(PR.canTag) ? [{ label: 'File under a project…', value: 'proj' }] : []), { label: 'Save or share a copy', value: 'copy', disabled: !rec }, ...(F.IN_PROGRAM && rec && rec.path ? [{ label: 'Show in its folder', value: 'show' }] : []), '-', { label: 'Delete', value: 'del', danger: true }]);
   if (!v || cur !== n || !n.items.includes(it)) return;
   if (v === 'show') return window.notesmithDesktop.reveal(rec.path);
+  if (v === 'proj') return tagLine(btn, itemId);
   if (v === 'copy') {
     const { file } = await F.latest(rec);
     if (!file) return toast('There’s no copy of this recording here to save.');
@@ -1338,6 +1354,7 @@ J.setLineFinder((id) => { const r = lineById(id); return r ? r.item.text : null;
 function pageNames(q) {
   const t = q.trim().toLowerCase(), seen = new Set(), out = [];
   const add = (name, note) => { const k = name.toLowerCase(); if (!name || seen.has(k) || (t && !k.includes(t))) return; seen.add(k); out.push({ value: name, label: name, note }); };
+  for (const p of allProjects()) if (PR.canTag(p)) add(p, 'Project');
   for (const n of [...all].sort((a, b) => (b.updated > a.updated ? 1 : -1))) {
     if (J.isPage(n)) add(n.title.trim(), 'Page');
     else if (!J.isJournal(n) && (n.title || '').trim()) add(n.title.trim(), typeOf(n).label);
@@ -1377,7 +1394,7 @@ function renamePage(title) {
   pushUndo();
   cur.title = t;
   let k = 0;
-  if (old) {
+  if (old && !projectNamed(old)) {
     const esc1 = old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const link = new RegExp(`\\[\\[${esc1}\\]\\]`, 'gi'), tag = new RegExp(`(^|\\s)#(?:\\[\\[${esc1}\\]\\]|${esc1})(?=$|[\\s,.;:!?)])`, 'giu');
     const tagTo = /^[\p{L}\p{N}_\-/]+$/u.test(t) ? '#' + t : `#[[${t}]]`;
@@ -1495,6 +1512,7 @@ S.initSync({
   /** A photo or file came: shown, if it's on the open page. */
   got(id) {
     if (cur && J.isOutline(cur)) journalUI.gotSound(id);
+    if (curProject) projectThumbs(id);
     if (cur && mediaOf(cur).includes(id)) for (const b of cur.blocks) {
       if (b.media !== id) continue;
       const e = $(`#blocks > .blk[data-id="${CSS.escape(b.id)}"]`);
@@ -1710,7 +1728,8 @@ const hiWords = (text, words) => {
 };
 const lineText = (t) => t.replace(J.REF_RE, (_, id) => { const r = lineById(id); return r ? '“' + r.item.text + '”' : '…'; })
   .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|__|~~|==/g, '');
-function searchResults(q) {
+function searchResults(q, project = '') {
+  if (project) return projectResults(q, project);
   const ref = /^\(\(([^()]+)\)\)$/.exec(q.trim()), out = [];
   if (ref) {                     // where a line is referred to
     for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) if (it.text.includes(`((${ref[1]}))`)) out.push({ kind: 'line', n, it, html: esc(lineText(it.text)), where: whereName(n) });
@@ -1735,19 +1754,19 @@ function searchResults(q) {
   return out;
 }
 let qsOpen = null;
-function quickSearch(initial = '') {
+function quickSearch(initial = '', project = '') {
   if (qsOpen) { qsOpen.querySelector('input').value = initial; qsOpen.querySelector('input').dispatchEvent(new Event('input')); return; }
   const d = document.createElement('dialog');
   d.className = 'qs';
   d.setAttribute('aria-label', 'Search');
-  d.innerHTML = `<div class="qs-box"><input type="search" class="qs-in" placeholder="Search pages, days, lines and documents" aria-label="Search" autocomplete="off" spellcheck="false"><ul class="qs-list" role="listbox"></ul>
+  d.innerHTML = `<div class="qs-box"><input type="search" class="qs-in" placeholder="${project ? `Search ${esc(project)}` : 'Search pages, days, lines and documents'}" aria-label="Search" autocomplete="off" spellcheck="false"><ul class="qs-list" role="listbox"></ul>
     <p class="qs-help">↑↓ to choose · Enter to open · Esc to close</p></div>`;
   document.body.append(d);
   qsOpen = d;
   const input = d.querySelector('input'), ul = d.querySelector('.qs-list');
   let res = [], sel = 0;
   const draw = () => {
-    res = searchResults(input.value);
+    res = searchResults(input.value, project);
     sel = 0;
     const ref = /^\(\(/.test(input.value.trim());
     ul.innerHTML = res.length ? res.map((r, i) => `<li class="qs-i qs-${r.kind} ${i === 0 ? 'qs-on' : ''}" role="option" data-i="${i}">
@@ -1825,7 +1844,8 @@ async function openDay(day = J.dayKey()) {
 }
 /** [[A page]] or #a-page: the page (or document) with that title, or a new page (kept once it's written on). */
 async function openPage(title) {
-  const name = String(title).trim(), t = name.toLowerCase();
+  const name = String(title).trim(), t = name.toLowerCase(), pr = projectNamed(name);
+  if (pr) return goProject(pr);
   const n = all.find((x) => J.isPage(x) && x.title.trim().toLowerCase() === t) || all.find((x) => !J.isOutline(x) && noteTitle(x).trim().toLowerCase() === t);
   if (n) { location.hash = '#/n/' + n.id; return; }
   const p = newNote('page');
@@ -3744,8 +3764,8 @@ async function editInfo(focus) {
 }
 
 /** ＋ New: a document of a type, with its info (a title is required). Cancel: nothing is made. */
-async function newDocument(type) {
-  const v = await infoForm({ type, isNew: true, title: type === 'clue' ? `Clue game, ${new Date().toLocaleDateString([], { dateStyle: 'medium' })}` : '' });
+async function newDocument(type, o = {}) {
+  const v = await infoForm({ type, ...o, isNew: true, title: type === 'clue' ? `Clue game, ${new Date().toLocaleDateString([], { dateStyle: 'medium' })}` : '' });
   if (!v) return;
   const key = (v.type === 'meeting' || v.type === 'agenda') && (rosterKey(v.project) || rosterKey(v.meeting.series)) ? rosterKey(v.project) + '|' + rosterKey(v.meeting.series) : '';
   const list = seriesMeetings(key), last = list[list.length - 1];
@@ -3761,10 +3781,12 @@ async function newDocument(type) {
   if (v.type === 'clue') clueSetup(true);
 }
 $('#note-info').addEventListener('click', editInfo);
+$('#note-project').addEventListener('click', () => { if (cur && cur.project) goProject(cur.project); });
 
 // ---------- opening a note ----------
 
 function openNote(id) {
+  leaveProject();
   closeBig();
   sideCommit();
   hideSide();
@@ -3797,6 +3819,8 @@ function openNote(id) {
 }
 
 function route() {
+  const p = /^#\/p\/(.+)$/.exec(location.hash);
+  if (p) { let name = ''; try { name = decodeURIComponent(p[1]); } catch { /* not one of ours */ } return name.trim() ? openProject(name) : openNote(null); }
   const m = /^#\/n\/(.+)$/.exec(location.hash);
   const id = m ? decodeURIComponent(m[1]) : null;
   if (cur && id === cur.id) return;  // already open
@@ -5124,6 +5148,8 @@ async function allowFile(b) {
 }
 /** Link the box to another file (or, for a copy, put in a newer one). It stays where it is on the page. */
 async function relinkFile(b) {
+  const home = !cur && all.find((n) => !n.agendaOf && mediaOf(n).includes(b.media));
+  if (home) { openNote(home.id); location.hash = '#/n/' + home.id; }
   const [it] = await F.pickFiles(false);
   if (!it || !cur) return;
   try {
@@ -5218,11 +5244,11 @@ $('#add-file').addEventListener('click', async () => { if (cur) addFiles(await F
 // ---------- recording sound: it goes on the page as an audio file that plays there ----------
 for (const b of $$('#add-rec, #rec-top')) b.addEventListener('click', () => (recording() ? stopRecording() : startRec()));
 async function startRec() {
-  if (!cur) { toast('Open a note, then record: the recording goes on its page'); return; }
-  if (cur.agendaOf) return;
+  if (!cur && !curProject) { toast('Open a note, then record: the recording goes on its page'); return; }
+  if (cur && cur.agendaOf) return;
   if (!canRecord()) { toast('This browser can’t record sound'); return; }
   try {
-    await startRecording({ noteId: cur.id, title: noteTitle(cur), onDone: placeRecording, onChange: recButton });
+    await startRecording({ ...(cur ? { noteId: cur.id, title: noteTitle(cur) } : { noteId: FOR_PROJECT + curProject, title: curProject }), onDone: placeRecording, onChange: recButton });
   } catch (e) {
     toast(e && e.name === 'NotAllowedError' ? (F.IN_PROGRAM ? 'Notesmith can’t use the microphone: allow it in Windows Settings › Privacy › Microphone' : 'Notesmith isn’t allowed to use the microphone: allow it in Settings')
       : e && e.name === 'NotFoundError' ? 'No microphone was found' : 'The recording couldn’t start: ' + ((e && e.message) || e), null, null, 8000);
@@ -5246,6 +5272,7 @@ async function placeRecording(file, noteId, { ms = 0, at = 0 } = {}) {
     catch (e) { toast('The recording couldn’t be saved in Documents: it’s kept in Notesmith instead'); }
   }
   let n = all.find((x) => x.id === noteId);
+  if (!n && String(noteId).startsWith(FOR_PROJECT)) n = await projectNote(noteId.slice(FOR_PROJECT.length), `Recording, ${new Date(at || Date.now()).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`);
   if (!n) { await openDay(); n = all.find((x) => J.isJournal(x) && x.day === J.dayKey()); }      // its page is gone: on today's
   if (n && (!cur || cur.id !== n.id)) { location.hash = '#/n/' + n.id; openNote(n.id); }
   if (J.isOutline(cur)) {
@@ -5257,7 +5284,7 @@ async function placeRecording(file, noteId, { ms = 0, at = 0 } = {}) {
   }
   const blocks = await addFiles([item]);
   if (!blocks.length) throw new Error('it couldn’t be saved');
-  if (blocks.length) { blocks[0].view = 's'; renderBlocks(); save(); }      // open: the player shows
+  if (blocks.length) { blocks[0].view = 's'; if (ms) blocks[0].ms = Math.round(ms); renderBlocks(); save(); }      // open: the player shows
   if (blocks.length) toast(item.path ? 'Recording saved in Documents › Notesmith › Recordings, and on the page' : 'Recording saved on the page: it plays there', item.path ? 'Show' : null, () => window.notesmithDesktop.reveal(item.path), 8000);
 }
 addEventListener('beforeunload', (e) => { if (recording() && !F.IN_PROGRAM) { e.preventDefault(); e.returnValue = ''; } });
@@ -5446,6 +5473,11 @@ async function installApp() {
  * The next meeting of a series (Procore's "create follow-up meeting"): an agenda numbered one on from the last meeting,
  * for the date that meeting set, with its people, place, purpose and agenda items, and its open action items to review first.
  */
+/** What the meeting after `last` is called. */
+function nextTitle(last, no) {
+  const s = meetingOf(last).series;
+  return s ? `${s} #${no}` : /#\s*\d+/.test(last.title || '') ? last.title.replace(/#\s*\d+/, '#' + no) : `${noteTitle(last)} #${no}`;
+}
 async function nextInSeries(src) {
   if (!src || !isMeeting(src)) return;
   await flush();
@@ -5464,7 +5496,7 @@ async function nextInSeries(src) {
   const list = seriesMeetings(key), last = list[list.length - 1], lm = meetingOf(last), no = nextNumber(key);
   const n = newNote('agenda'), ns = nextSections(last);
   if (ns.blocks.length) n.blocks = normalize(ns.blocks);
-  n.title = lm.series ? `${lm.series} #${no}` : /#\s*\d+/.test(last.title || '') ? last.title.replace(/#\s*\d+/, '#' + no) : `${noteTitle(last)} #${no}`;
+  n.title = nextTitle(last, no);
   n.project = last.project || '';
   if (last.folder) n.folder = last.folder; else delete n.folder;
   const carried = carryFrom(last), lastAt = actionsAnchor(last);
@@ -5657,9 +5689,9 @@ const namesIn = (owner, known) => partiesOf(noBrackets(owner)).flatMap((p) => {
   return parts.length > 1 && parts.some((x) => known.has(nameKey(x))) ? parts : [p];
 }).filter((p) => !NOBODY.test(p));
 /** Everyone else with open action items: { key, name, email, company, person (they come to meetings), keys, items (as itemsFor gives them) }, the latest first. */
-function waitingOn() {
+function waitingOn(anyone = false) {
   const me = ownerKeys();
-  if (!me.size) return [];
+  if (!me.size && !anyone) return [];
   const who = contacts(), root = new Map(), known = new Set([...me, ...Object.keys(who)]), people = new Map(), attend = new Map();
   for (const [k, c] of Object.entries(who)) for (const x of alsoKeys(c)) { root.set(x, k); known.add(x); }
   const meet = (a) => { const k = nameKey(a && a.name); if (k) { known.add(k); if (!attend.get(k)) attend.set(k, tidy(a.company || '')); } };
@@ -5679,6 +5711,7 @@ let waitLate = false, waitAll = false;
 const WAIT_MAX = 6;            // this many people (or projects) at first
 const isLate = (x) => isOverdue({ done: false, due: x.due });
 function drawWaiting() {
+  if (curProject) return drawProject();
   const box = $('.jn-wait', journalBox);
   if (!box) return;
   const everyone = waitingOn(), ids = (f) => new Set(everyone.flatMap((p) => p.items.filter(f).map((x) => mineKey(x.n, x.a)))).size;
@@ -5702,7 +5735,7 @@ function drawWaiting() {
       (e.get(id) || e.set(id, { x, who: [] }).get(id)).who.push(p);
     }
     groups = [...g].map(([name, e]) => [name, [...e.values()].sort((a, b) => (pressing(a.x) < pressing(b.x) ? -1 : 1))]).sort((a, b) => (pressing(a[1][0].x) < pressing(b[1][0].x) ? -1 : 1))
-      .map(([name, l]) => `<section class="wt-p"><div class="wt-h"><div class="wt-who">${esc(name)} <small>${counts(l.map((e) => e.x))}</small></div></div><ul role="list">${l.map((e) => row(e.x, `<div class="wt-names">${e.who.map((p) =>
+      .map(([name, l]) => `<section class="wt-p"><div class="wt-h">${projectNamed(name) ? `<button type="button" class="wt-who" data-proj="${esc(name)}" title="Open the project’s page">` : '<div class="wt-who">'}${esc(name)} <small>${counts(l.map((e) => e.x))}</small>${projectNamed(name) ? '</button>' : '</div>'}</div><ul role="list">${l.map((e) => row(e.x, `<div class="wt-names">${e.who.map((p) =>
         `<button type="button" class="wt-chip" data-who="${esc(p.key)}" data-project="${esc(name)}" title="Follow up on this project">✉ ${esc(p.name)}</button>`).join('')}</div>`)).join('')}</ul></section>`);
   } else groups = people.map((p) => `<section class="wt-p"><div class="wt-h"><button type="button" class="wt-who" data-who="${esc(p.key)}" title="Their email address, and other ways the name is written">${esc(p.name)} <small>${p.company && nameKey(p.company) !== nameKey(p.name) ? esc(p.company) + ' · ' : ''}${counts(p.items)}</small></button>
       <button type="button" class="wt-mail" data-who="${esc(p.key)}" aria-label="Follow up with ${esc(p.name)}">✉ Follow up</button></div><ul role="list">${p.items.map((x) => row(x)).join('')}</ul></section>`);
@@ -5713,7 +5746,7 @@ function drawWaiting() {
 }
 /** Who someone is: their address, and the other ways their name is written (two names on the list can be one person). */
 async function personDialog(key) {
-  const list = waitingOn(), p = list.find((x) => x.key === key), c = contacts(), mine = c[key] || {};
+  const list = waitingOn(true), p = list.find((x) => x.key === key), c = contacts(), mine = c[key] || {};
   if (!p) return;
   const others = list.filter((x) => x.key !== key).map((x) => x.name);
   const r = await dialog({
@@ -5750,10 +5783,10 @@ function checkEmail(d, input) {
   });
 }
 /** An email to someone with what they owe, to look over and change; then a draft in Outlook. Nothing is sent from here. */
-async function followUp(key, project = null) {
-  const p = waitingOn().find((x) => x.key === key), today = todayISO();
+async function followUp(key, project = null, late = waitLate) {
+  const p = waitingOn(true).find((x) => x.key === key), today = todayISO();
   if (!p) return;
-  const all_ = p.items.filter((x) => (project === null || (tidy(x.n.project) || 'No project') === project) && (!waitLate || isLate(x)));
+  const all_ = p.items.filter((x) => (project === null || rosterKey(tidy(x.n.project) || 'No project') === rosterKey(project)) && (!late || isLate(x)));
   const live = all_.filter((x) => x.a.status !== 'hold'), items = live.length ? live : all_, held = all_.length - items.length;
   if (!items.length) return;
   const list = items.map((x) => ({ num: x.num, text: x.only ? x.next : x.a.text, due: x.due, project: x.n.project }));
@@ -5814,11 +5847,288 @@ journalBox.addEventListener('click', (e) => {
   const tab = e.target.closest('[data-wt]'), mail = e.target.closest('.wt-mail, .wt-chip'), who = e.target.closest('button.wt-who'), li = e.target.closest('.wt-i');
   if (tab) { if (tab.dataset.wt === 'late') waitLate = !waitLate; else setPref('waitBy', tab.dataset.wt); drawWaiting(); }
   else if (mail) followUp(mail.dataset.who, mail.dataset.project ?? null);
+  else if (who && who.dataset.proj) goProject(who.dataset.proj);
   else if (who) personDialog(who.dataset.who);
   else if (e.target.closest('.wt-more')) { waitAll = true; drawWaiting(); }
   else if (li && e.target.closest('.my-t')) openAction(li.dataset.note, li.dataset.ai);
 });
 journalBox.addEventListener('toggle', (e) => { if (e.target.closest('.jn-wait')) setPref('waitOpen', e.target.open ? 'on' : 'off'); }, true);
+
+// ---------- a page for each project (js/project.js) ----------
+// Nothing to set up: it's put together from the documents that have the project, and the lines filed under it. What's
+// made from there (＋ New note, 📷, 🎙) is the project's. #/p/Maple%20St
+
+const projBox = $('#note-proj');
+const FOR_PROJECT = 'project:';          // a recording for a project, not a note of it: it gets a note of its own when it's done
+let curProject = '', projHTML = '', projAll = new Set(), projPhotos = [], projFiles = [], photoMax = 4, allProjs = false;
+const projScroll = new Map();            // how far down each was, to come back to
+const projPlayers = new Map();           // a recording being played there → its player (kept when the page is drawn again)
+/** A project by its name, in any case; '' if there's none. */
+function projectNamed(name) { const k = rosterKey(name); return k ? allProjects().find((x) => rosterKey(x) === k) || '' : ''; }
+function goProject(name) {
+  projScroll.delete(rosterKey(name));
+  location.hash = '#/p/' + encodeURIComponent(name);
+  if (curProject && rosterKey(curProject) === rosterKey(name)) $('#note-scroll').scrollTop = 0;
+}
+function openProject(raw) {
+  const name = projectNamed(raw) || tidy(raw);
+  if (curProject === name) return drawProject();
+  openNote(null);                        // what was open is saved and closed
+  curProject = name;
+  document.body.classList.add('show-note');
+  document.body.classList.remove('no-note', 'frozen');
+  $('#note-pane').dataset.type = 'project';
+  applyStyle();
+  projBox.hidden = false;
+  drawProject();
+  renderList();
+  $('#note-scroll').scrollTop = projScroll.get(rosterKey(name)) || 0;
+}
+/** Another page is opened. */
+function leaveProject() {
+  if (!curProject) return;
+  projScroll.set(rosterKey(curProject), $('#note-scroll').scrollTop);
+  curProject = ''; projHTML = ''; projAll = new Set(); photoMax = 4;
+  for (const p of projPlayers.values()) p.pause();
+  projPlayers.clear();
+  projBox.hidden = true; projBox.innerHTML = '';
+  delete $('#note-pane').dataset.type;
+}
+/** A project's documents (an agenda kept as it was isn't one), and the page with its name. */
+const projectDocs = (name, k = rosterKey(name)) => all.filter((n) => !n.agendaOf && !J.isJournal(n) && (rosterKey(n.project) === k || (J.isPage(n) && rosterKey(n.title) === k)));
+const numDate = (iso) => fmtDue(dayOf(iso));
+const fromWhere = (n) => (J.isJournal(n) ? 'From ' + (n.day === todayISO() ? 'Today' : J.dayDate(n.day).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })) : `On ${noteTitle(n)}`);
+
+/** Its next meeting: an agenda for today or later; or the day its last meeting set, with no agenda yet; or an agenda with no day. */
+function projectNext(meets) {
+  const today = todayISO(), out = [], agenda = (n) => typeOf(n).id === 'agenda', k = (c) => `${c} open item${c === 1 ? '' : 's'} to review`;
+  const info = (at, where, c) => [at && new Date(at).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' }), where, c && k(c)].filter(Boolean).join(' · ');
+  const of = (n) => ({ n, at: meetingOf(n).when, id: n.id, title: noteTitle(n), label: agenda(n) ? 'Open agenda' : 'Open minutes', info: info(meetingOf(n).when, meetingOf(n).location, openActions(n)) || 'No day yet' });
+  for (const n of meets) { const w = meetingOf(n).when; if (w && (agenda(n) ? dayOf(w) >= today : Date.parse(w) > Date.now())) out.push(of(n)); }
+  const lasts = [...new Set(meets.map(seriesKey))].map((key) => ({ key, last: seriesMeetings(key).pop() })).filter((x) => x.last && !out.some((o) => seriesKey(o.n) === x.key));
+  for (const { key, last } of lasts) {
+    const nx = meetingOf(last).next;
+    if (!agenda(last) && nx && Date.parse(nx) > Date.now()) out.push({ at: nx, from: last.id, title: nextTitle(last, nextNumber(key)), label: '＋ Start agenda', info: info(nx, meetingOf(last).location, openActions(last)) });
+  }
+  if (out.length) return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+  const latest = lasts.map((x) => x.last).sort((a, b) => (meetingDate(a) < meetingDate(b) ? 1 : -1)), undated = latest.find((n) => agenda(n) && !meetingOf(n).when);
+  if (undated) return of(undated);
+  return latest.length ? { none: true, from: latest[0].id, title: 'No next meeting set', label: '＋ Next meeting', info: `The last one was ${noteTitle(latest[0])}, ${numDate(meetingDate(latest[0]))}` } : null;
+}
+/** Who's on it: its people, and anyone else with open items on it; those with the most first. */
+function projectPersons(name, items) {
+  const k = rosterKey(name), me = ownerKeys(), used = new Set(), late = (l) => l.filter(isLate).length;
+  const owing = waitingOn(true).map((p) => ({ ...p, items: p.items.filter((x) => rosterKey(x.n.project) === k) })).filter((p) => p.items.length);
+  const mine = me.size ? itemsFor(me, items).filter((x) => x.a.status !== 'closed') : [], who = (p) => ({ key: p.key, name: p.name, company: p.company, open: p.items.length, late: late(p.items), owes: true });
+  const out = [];
+  for (const a of projectPeople(name)) {
+    const ak = nameKey(a.name), p = owing.find((x) => x.keys.has(ak)), id = p ? p.key : me.has(ak) ? '·me' : ak;
+    if (used.has(id)) continue;
+    used.add(id);
+    out.push(p ? { ...who(p), company: a.company || p.company } : me.has(ak) ? { key: ak, name: a.name, company: a.company, you: true, open: mine.length, late: late(mine) } : { key: ak, name: a.name, company: a.company, open: 0, late: 0 });
+  }
+  for (const p of owing) if (!used.has(p.key)) out.push(who(p));
+  return out.sort((a, b) => b.open - a.open);
+}
+const STAMPED = / – recording \d{4}-\d\d-\d\d (\d\d)\.(\d\d)/;          // how a recording's file is named (js/record.js)
+/** Everything on a project's page (js/project.js draws it). */
+function projectData(name) {
+  const k = rosterKey(name), docs = projectDocs(name), meets = docs.filter(isMeeting), filed = PR.filedLines(all, name), me = ownerKeys();
+  const newest = (l) => l.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const items = standingItems().filter((x) => x.a.status !== 'closed' && rosterKey(x.n.project) === k).map((x) => ({ ...x, due: x.a.due })).map((x) => [pressing(x), x]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map((x) => x[1]);
+  const several = new Set(items.map((x) => seriesKey(x.n))).size > 1, dayIn = (n) => (J.isJournal(n) ? n.day + 'T12:00:00' : n.updated || n.created);
+  const next = projectNext(meets), many = (c, w) => `${c} ${w}${c === 1 ? '' : 's'}`;
+  const photos = [], files = [], recs = [];
+  for (const n of docs) for (const b of n.blocks || []) {
+    if (b.type === 'photo') photos.push({ b, n, at: b.taken || b.added || n.created });
+    else if (b.type === 'file' && F.kindOf(b.name) === 'audio') {
+      const t = STAMPED.exec(b.name || ''), at = t ? new Date(2000, 0, 1, +t[1], +t[2]).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+      recs.push({ id: b.media, note: n.id, title: t ? noteTitle(n) : b.name.replace(/\.[a-z0-9]{1,5}$/i, ''), small: [t ? at : fromWhere(n), b.ms && `${clock(b.ms)} long`].filter(Boolean).join(' · '), at: n.created });
+    } else if (b.type === 'file') files.push({ f: b, n, small: fromWhere(n), at: n.created });
+  }
+  // what's attached to an action item goes with it from meeting to meeting: shown once, where it is now
+  const att = new Map();
+  for (const n of [...meets].sort(meetingOrder)) for (const a of keptActions(n)) for (const f of a.files || []) att.set(f.media, { f, n, small: `${itemNum(a, meetingNo(n))} · ${noteTitle(n)}`, at: meetingDate(n) });
+  files.push(...att.values());
+  for (const s of filed.sounds) {
+    const long = / · (\d+(?::\d\d)+)$/.exec(s.name);
+    recs.push({ id: s.id, note: s.note.id, line: s.item.id, title: (long ? s.name.slice(0, long.index) : s.name) || 'Recording', small: [fromWhere(s.note), long && `${long[1]} long`].filter(Boolean).join(' · '), at: dayIn(s.note) });
+  }
+  projPhotos = newest(photos); projFiles = newest(files);
+  const pics = (n) => n.blocks.filter((b) => b.type === 'photo').length, dated = (l) => newest(l).map((x) => ({ ...x, date: numDate(x.at) }));
+  const notes = [...docs.filter((n) => !isMeeting(n)).map((n) => ({ note: n.id, title: noteTitle(n), small: [J.isPage(n) ? 'Page' : typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: J.isPage(n) ? n.updated || n.created : n.created })),
+    ...filed.lines.map((l) => ({ note: l.note.id, line: l.item.id, title: lineText(l.text), done: l.done, small: fromWhere(l.note), at: dayIn(l.note) }))];
+  const came = (n) => { const p = meetingOf(n).attendees, m = p.filter((a) => a.at); return m.length ? `${m.filter((a) => a.at !== 'absent').length} attended` : p.length ? many(p.length, 'person').replace('persons', 'people') : ''; };
+  const meetings = meets.filter((n) => !next || n.id !== next.id).map((n) => { const c = openActions(n); return { note: n.id, title: noteTitle(n), small: [typeOf(n).id === 'agenda' ? 'Agenda' : 'Minutes', came(n), typeOf(n).id === 'agenda' && c && `${c} open`].filter(Boolean).join(' · '), at: meetingDate(n) }; });
+  const series = new Set(meets.map(seriesKey)).size, last = [...docs.map((n) => n.updated || n.created), ...filed.lines.map((l) => dayIn(l.note))].sort().pop();
+  const count = docs.length + filed.lines.length;
+  return {
+    name, all: projAll, next, hasMeetings: meets.length > 0, late: items.filter(isLate).length,
+    sub: count ? [last && `Last activity ${numDate(last)}`, series && many(series, 'meeting series').replace('seriess', 'series'), docs.length && many(docs.length, 'document')].filter(Boolean).join(' · ')
+      : 'Nothing here yet. Start a note here, or pick this project in a document’s info (tap its type or date).',
+    items: items.map((x) => { const names = partiesOf(noBrackets(x.a.owner)); return { note: x.n.id, ai: x.a.id, num: x.num, text: x.a.text.trim(), owner: tidy(x.a.owner) || 'Nobody yet', you: names.length > 0 && names.every((p) => me.has(nameKey(p))), hold: x.a.status === 'hold',
+      where: several ? tidy(meetingOf(x.n).series) || noteTitle(x.n) : '', next: pendingNext(x.n, x.a), due: fmtDue(x.due), late: isLate(x) }; }),
+    photoCount: photos.length, photos: projPhotos.slice(0, projAll.has('photos') ? photoMax : 4).map((p, i) => ({ i, media: p.b.media, desc: p.b.desc || '' })),
+    notes: dated(notes), recordings: dated(recs), meetings: dated(meetings), people: projectPersons(name, items),
+    files: projFiles.map((x, i) => ({ i, name: x.f.name || 'File', small: x.small, date: numDate(x.at) })),
+  };
+}
+function drawProject() {
+  if (!curProject) return;
+  const html = PR.projectHTML(projectData(curProject));
+  if (html === projHTML) return;                  // as it was: what's playing, and where you are, stay
+  const f = document.activeElement, was = f && projBox.contains(f) && f.dataset.do;
+  projHTML = html;
+  projBox.innerHTML = html;
+  for (const [id, p] of projPlayers) { const li = $(`[data-sound="${CSS.escape(id)}"]`, projBox); if (li) showPlayer(li, p); else { p.pause(); projPlayers.delete(id); } }
+  projectThumbs();
+  if (was) { const again = $(`[data-do="${CSS.escape(was)}"]`, projBox); if (again) again.focus({ preventScroll: true }); }
+}
+/** The photos' pictures (`id`: just that one, which has come from another device). */
+function projectThumbs(id = '') {
+  for (const img of $$('img[data-media]', projBox)) if (!id || img.dataset.media === id) media.load(img.dataset.media).then(ensureThumb).then(() => { img.src = media.thumbUrl(img.dataset.media) || ''; }).catch(() => {});
+}
+/** ▶ by a recording: its player, under its name, playing. */
+async function playProject(li) {
+  const id = li.dataset.sound, p = projPlayers.get(id);
+  if (p) { if (p.paused) p.play().catch(() => {}); else p.pause(); return; }
+  const a = el('<audio controls playsinline preload="metadata"></audio>');
+  projPlayers.set(id, a);
+  const url = await soundURL(id).catch(() => null);
+  if (projPlayers.get(id) !== a) return;
+  if (!url) { projPlayers.delete(id); toast('This recording isn’t on this device yet: it comes when it has synced.'); return; }
+  a.src = url;
+  for (const e of ['play', 'pause', 'ended']) a.addEventListener(e, () => playSign(id));
+  a.addEventListener('play', () => { for (const x of projPlayers.values()) if (x !== a) x.pause(); });
+  const at = $(`[data-sound="${CSS.escape(id)}"]`, projBox);
+  if (at) showPlayer(at, a);
+  a.play().catch(() => {});              // (an iPhone may want a tap on the player itself)
+}
+function showPlayer(li, a) { li.append(a); playSign(li.dataset.sound); }
+function playSign(id) {
+  const b = $(`[data-sound="${CSS.escape(id)}"] .pp-play`, projBox), p = projPlayers.get(id), on = !!p && !p.paused && !p.ended;
+  if (b) { b.textContent = on ? '❚❚' : '▶'; b.classList.toggle('on', on); b.setAttribute('aria-label', b.getAttribute('aria-label').replace(/^\w+/, on ? 'Pause' : 'Play')); }
+}
+/** A new note of a project, open. */
+async function projectNote(project, title) {
+  await createNote('note', { title, project: rememberProject(project), created: now() });
+  return cur;
+}
+/** 📷: photos onto the project's photo note of the day (made with the first ones). */
+async function projectAddPhotos(project) {
+  const files = await pickPhotos();
+  if (!files.length) return;
+  const title = `Photos, ${new Date().toLocaleDateString([], { dateStyle: 'medium' })}`, n = projectDocs(project).find((x) => x.type === 'note' && x.title === title);
+  if (n) { openNote(n.id); location.hash = '#/n/' + n.id; } else await projectNote(project, title);
+  await addPhotos(files);
+}
+function projectPhoto(i) {
+  const list = projPhotos.map((p) => p.b), of = new Map(projPhotos.map((p) => [p.b, p.n]));
+  openViewer({ list: () => list, index: i, onShare: (file) => shareFile(file), onOpen: (b) => showBlock(of.get(b), b) });
+}
+/** A document, at one of its photos or files. */
+function showBlock(n, b) {
+  if (!n || !all.includes(n)) return;
+  openNote(n.id);
+  location.hash = '#/n/' + n.id;
+  requestAnimationFrame(() => requestAnimationFrame(() => { const x = $(`#blocks > .blk[data-id="${CSS.escape(b.id)}"]`); if (x) x.scrollIntoView({ block: 'center' }); }));
+}
+/** The people kept for a project: added and taken off. */
+async function peopleDialog(project) {
+  const list = projectPeople(project), rows = () => list.map((a, i) => `<li><span>${esc(personLabel(a))}</span><button type="button" data-off="${i}" aria-label="Take ${esc(a.name)} off">✕</button></li>`).join('');
+  const r = await dialog({
+    title: `People on ${project}`, cls: 'owner-dlg pe-dlg',
+    body: `<ul class="pe-list" role="list">${rows()}</ul><label class="own-l" for="pe-name">Add someone</label><div class="pe-add"><input id="pe-name" name="person" class="info-input" placeholder="Name" autocomplete="off" inputmode="text">
+      <input name="co" class="info-input" placeholder="Company (optional)" aria-label="Company" autocomplete="off" inputmode="text"><button type="button" class="pe-plus">＋ Add</button></div>
+      <p class="dlg-hint">They’re offered as attendees at this project’s next meeting.</p>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const name = d.querySelector('[name="person"]'), co = d.querySelector('[name="co"]'), ul = d.querySelector('.pe-list');
+      const add = () => { const a = { name: tidy(name.value), company: tidy(co.value) }; if (!a.name) return; if (!list.some((b) => personKey(b) === personKey(a))) list.push(a); name.value = co.value = ''; ul.innerHTML = rows(); };
+      d.addEventListener('click', (e) => { const x = e.target.closest('[data-off]'); if (x) { list.splice(+x.dataset.off, 1); ul.innerHTML = rows(); } else if (e.target.closest('.pe-plus')) { add(); name.focus(); } });
+      for (const i of [name, co]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); name.focus(); } });
+      d.querySelector('form').addEventListener('submit', (e) => { if (!e.submitter || e.submitter.value === 'ok') add(); });       // a name typed and not added yet, too
+    },
+  });
+  if (r.value !== 'ok') return;
+  const all_ = loadRosters() || {};
+  all_[rosterKey(project)] = { name: project, people: list };
+  saveRosters(all_);
+  syncSoon();
+  drawProject();
+}
+projBox.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-do]');
+  if (!b || !curProject) return;
+  const [what, arg] = b.dataset.do.split(':'), name = curProject, n = b.dataset.note && all.find((x) => x.id === b.dataset.note);
+  if (what === 'note') newDocument('note', { project: name });
+  else if (what === 'photos-add') projectAddPhotos(name);
+  else if (what === 'rec') { if (recording()) stopRecording(); else startRec(); }
+  else if (what === 'find') quickSearch('', name);
+  else if (what === 'agenda') nextInSeries(n);
+  else if (what === 'open' && b.dataset.line) openLine(b.dataset.note, b.dataset.line);
+  else if (what === 'open') { if (n) location.hash = '#/n/' + n.id; }
+  else if (what === 'item') openAction(b.dataset.note, b.dataset.ai);
+  else if (what === 'photo') projectPhoto(+b.dataset.i);
+  else if (what === 'file') { const x = projFiles[+b.dataset.i]; if (x) openFile(x.f); }
+  else if (what === 'play') playProject(b.closest('.pp-rec'));
+  else if (what === 'who') personDialog(b.dataset.who);
+  else if (what === 'mail') followUp(b.dataset.who, name, false);
+  else if (what === 'people') peopleDialog(name);
+  else if (what === 'photos') { photoMax += 24; drawProject(); }
+  else if (what === 'all') { if (projAll.delete(arg)) { b.closest('.pp-c').scrollIntoView({ block: 'nearest' }); } else projAll.add(arg); photoMax = projAll.has('photos') ? Math.max(photoMax, 24) : 4; drawProject(); }
+  else if (what === 'log') {
+    const keys = new Map(projectDocs(name).filter(isMeeting).sort(meetingOrder).map((x) => [seriesKey(x), x]));
+    if (keys.size === 1) return seriesLog([...keys.values()][0]);
+    const v = await menu(b, [{ note: 'Which series?' }, ...[...keys].map(([k, x]) => ({ label: meetingOf(x).series || name, value: k }))]);
+    if (v) seriesLog(keys.get(v));
+  }
+});
+/** The projects in use, for the list: { name, open, late }, the one last worked on first. */
+function projectsInUse() {
+  const by = new Map(), at = (n) => n.updated || n.created || '', add = (name, when) => { const k = rosterKey(name), e = by.get(k); if (!e) by.set(k, { name, when, open: 0, late: 0 }); else if (when > e.when) e.when = when; };
+  for (const n of all) if (n.project && !n.agendaOf) add(n.project, at(n));
+  const rest = new Set(savedProjects().filter((p) => PR.canTag(p) && !by.has(rosterKey(p))).map(rosterKey));      // kept, with no document: only if a line is filed under it
+  if (rest.size) for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) if (it.text.includes('[[')) for (const m of it.text.matchAll(/\[\[([^\]]+)\]\]/g)) if (rest.has(rosterKey(m[1]))) add(projectNamed(m[1]), at(n));
+  if (!by.size) return [];
+  for (const { a, n } of standingItems()) { const e = a.status !== 'closed' && by.get(rosterKey(n.project)); if (e) { e.open++; if (isOverdue(a)) e.late++; } }
+  return [...by.values()].sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0));
+}
+const PROJECTS_SHOWN = 5;
+/** The projects above the documents (when searching: those with that name). */
+function projectList(words, inFolders) {
+  if (!words.length && inFolders && here) return '';
+  const list = projectsInUse().filter((p) => words.every((w) => p.name.toLowerCase().includes(w)));
+  if (!list.length) return '';
+  const on = list.findIndex((p) => rosterKey(p.name) === rosterKey(curProject));       // the one that's open is always among them
+  if (!allProjs && on >= PROJECTS_SHOWN) list.splice(PROJECTS_SHOWN - 1, 0, ...list.splice(on, 1));
+  return PR.projectRows(list, { on: curProject, folded: !words.length && pref('projFold', 'off') === 'on', max: allProjs || words.length ? 0 : list.length === PROJECTS_SHOWN + 1 ? 0 : PROJECTS_SHOWN });
+}
+/** 🔍 in a project: its documents and the lines filed under it, with every word typed (nothing typed: the latest). */
+function projectResults(q, name) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), has = (t) => { const l = t.toLowerCase(); return words.every((w) => l.includes(w)); };
+  const docs = [...projectDocs(name)].sort((a, b) => (b.updated > a.updated ? 1 : -1)), titled = docs.filter((n) => has(noteTitle(n))), kind = (n) => (J.isPage(n) ? 'Page' : typeOf(n).label);
+  return [...titled.slice(0, words.length ? 20 : 10).map((n) => ({ kind: 'page', n, html: hiWords(noteTitle(n), words), where: kind(n) })),
+    ...(words.length ? PR.filedLines(all, name).lines.filter((l) => has(lineText(l.text))).slice(0, 30).map((l) => ({ kind: 'line', n: l.note, it: l.item, html: hiWords(lineText(l.text), words), where: whereName(l.note) })) : []),
+    ...(words.length ? docs.filter((n) => !titled.includes(n) && words.every((w) => searchText(n).includes(w))).slice(0, 20).map((n) => ({ kind: 'doc', n, html: hiWords(noteTitle(n), words), where: kind(n) + ' · in its text' })) : [])];
+}
+/** ＋ Project, on a line of a day or page: what's on the line (and under it) shows on the project's page. */
+async function tagLine(btn, itemId) {
+  const n = cur, find = () => (cur === n && n ? J.itemsOf(n).find((x) => x.id === itemId) : null);
+  if (!find()) return;
+  const names = allProjects().filter(PR.canTag), on = PR.lineProject(find().text, names);
+  const v = await menu(btn, [{ note: 'File this line under' }, ...names.slice(0, 40).map((x) => ({ label: x, value: 'p:' + x, checked: x === on })), ...(on ? ['-', { label: `Take it off ${on}`, value: 'off' }] : [])]);
+  const it = find();
+  if (!v || !it || v === 'p:' + on) return;
+  journalUI.done();
+  pushUndo();
+  it.text = v === 'off' ? PR.untag(it.text, on) : PR.tagged(it.text, v.slice(2), on);
+  renderDay();
+  save();
+  const shown = IS_DESKTOP && $(`.jn-item[data-id="${CSS.escape(itemId)}"] .jn-md`, journalBox);
+  if (shown) shown.focus({ preventScroll: true });           // (Enter goes on writing it)
+  if (v !== 'off') toast(`Filed under ${v.slice(2)}`, 'Open', () => goProject(v.slice(2)));
+}
 
 /** A series at a glance: its meetings, and every action item with where it stands now and where it came from. */
 async function seriesLog(n) {

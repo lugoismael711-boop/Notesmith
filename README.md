@@ -27,6 +27,14 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
     - **Tap a name** to keep their email address, and to put two spellings of one name together (*M. Lopez* is *Maria Lopez*). Addresses and follow-ups sync to your other devices, in your own Drive or OneDrive, and are in backups.
   - **‹ ›** go to the day before or after (or **Alt+←/→**), and the date opens a calendar. A day you didn't write on isn't kept.
   - The days stay out of the list of documents, but search finds them.
+- **A page for each project.** The **Projects** list, above your documents, has every project in use, the one last worked on first, with how many items are open and late. Tap one to open its page. So does the project's name on a document, a line, or in *Waiting on others › By project*.
+  - **Nothing to set up:** it's put together from the documents that have the project, as they are now. A document gets its project in Document info.
+  - **Next meeting:** the agenda for it, or the day the last meeting set, with **＋ Start agenda**.
+  - **Open items** of all its meetings, the latest first, whoever they're for. Tap one to open it in its meeting.
+  - **Photos, notes, meetings, recordings and files:** the newest few of each, and all of them when you ask. ▶ plays a recording there. A file on an action item shows once, however many meetings it's been carried through.
+  - **People:** who's on the job, and what each one owes. **✉** follows up on this project only. **Edit** adds people and takes them off.
+  - **＋ New note, 📷 Photo** and **🎙 Record** make things that are the project's already. Photos go on one note for the day; a recording gets a note of its own. **🔍** searches just this project.
+  - **File a line under a project:** writing on a day or page, tap **＋ Project** by the line (or type `[[Maple St]]`). It shows in the project's notes, and a recording on it in the project's recordings. With only the project's name on a line, the lines under it are what's filed.
 - **A knowledge base, like Logseq.** Pages link to each other, and each shows what links to it.
   - **`[[`** starts a link to a page: pick one as you type, or Enter makes a new one. Click a link to open the page. A **`#tag`** is a page too.
   - **A page** is written like a day: lines, tasks, Markdown. Under it, **Linked references** lists every line, on any day or page, that links to it (with the lines under each). Click one to go there. Rename a page (its title at the top) and every link to it changes too.
@@ -306,6 +314,7 @@ node tests/google.test.js               # signing in with Google's code, and wha
 node tests/list.test.js                 # the list of documents, in detail and as cards
 node tests/mine.test.js                 # the notebook's owner, and their action items on today's page
 node tests/waiting.test.js              # what others owe, and the follow-up email
+node tests/project.test.js              # a page for each project, and lines filed under one
 node tests/format.test.js               # bold, italics…: Word's keys, copying and pasting
 node tests/sync.test.js                 # a computer and an iPad syncing, through a stand-in for Microsoft (tests/msmock.js)
 ```

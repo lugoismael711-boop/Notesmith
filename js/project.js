@@ -1,0 +1,92 @@
+// A page for each project: its next meeting, open items, notes, photos, meetings, recordings, people and files, put
+// together from the documents that have the project, and the lines on days and pages that are filed under it ([[Maple St]]).
+// What's shown is gathered in js/app.js; the lines and the page's HTML are made here.
+import { esc } from './ui.js';
+import * as J from './journal.js';
+
+/** A project's name as it's compared: in any case, however it's spaced. */
+export const projKey = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** A line can be filed under it (a link's name can't have brackets in it). */
+export const canTag = (name) => !!name && !/[[\]\n]/.test(name);
+const safe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const tagRE = (name) => new RegExp(`#?\\[\\[${safe(name)}\\]\\]|(^|\\s)#${safe(name)}(?=$|[\\s,.;:!?)])`, 'giu');
+const LEADS = /(?:^|\s)(?:a|an|the|at|on|in|for|from|to|of|by|with|about|near|and|or|re:?|per)$/i;      // “Meet the super at [[Maple St]]”: its name is part of what's said
+
+/** The project a line is filed under, of `names` (the first one on it), or ''. */
+export function lineProject(text, names) {
+  const at = names.map((n) => [String(text).search(tagRE(n)), n]).filter(([i]) => i >= 0).sort((a, b) => a[0] - b[0] || b[1].length - a[1].length);
+  return at.length ? at[0][1] : '';
+}
+/** What a line says without the project on it: at its start or end the name goes, and in a sentence it stays, as words. */
+function said(text, name) {
+  return String(text).replace(tagRE(name), (_, a) => (a || '') + '\u0001').replace(/^\s*\u0001[\s:,–—-]*/, '')
+    .replace(/\s*\u0001([.!?]?)\s*$/, (_, end, at, whole) => (LEADS.test(whole.slice(0, at)) ? ` ${name}${end}` : end)).replace(/\u0001/g, name);
+}
+/** A line taken off a project (a task stays a task). */
+export function untag(text, name) {
+  const t = J.taskOf(text), rest = t && text.endsWith(t.rest) ? t.rest : text;
+  return text.slice(0, text.length - rest.length) + said(rest, name);
+}
+/** A line filed under a project (`old`: the one it was under). */
+export const tagged = (text, name, old = '') => { const t = (old ? untag(text, old) : String(text)).trimEnd(); return t ? `${t} [[${name}]]` : `[[${name}]]`; };
+
+/**
+ * What's filed under a project on days and pages: { lines: [{ note, item, text, done }], sounds: [{ note, item, id, name }] }.
+ * A line that's only the project's name: the lines under it are what's filed.
+ */
+export function filedLines(all, name) {
+  const lines = [], sounds = [];
+  if (!canTag(name)) return { lines, sounds };
+  for (const { note, lines: found } of J.linkedRefs(all, name, null)) for (const { item, sub } of found) {
+    const say = (it) => { const t = J.noSounds(it.text).trim(), k = J.taskOf(t); return { text: said(k ? k.rest : t, name).trim(), done: k ? !!k.done : null }; };
+    const top = Math.min(...sub.map((x) => x.indent));
+    for (const it of say(item).text ? [item] : J.soundsIn(item.text).length ? [] : sub.filter((x) => x.indent === top)) { const s = say(it); if (s.text) lines.push({ note, item: it, ...s }); }
+    for (const it of [item, ...sub]) for (const s of J.soundsIn(it.text)) sounds.push({ note, item: it, ...s });
+  }
+  return { lines, sounds };
+}
+
+const card = (id, title, { badge = '', link = '', act = '' } = {}, body = '') => `<section class="pp-c" data-card="${id}" aria-label="${esc(title)}"><h2>${esc(title)}${badge}${link ? `<button type="button" class="pp-l" data-do="${act}">${esc(link)}</button>` : ''}</h2>${body}</section>`;
+const ul = (rows) => `<ul role="list">${rows.join('')}</ul>`;
+const line = (attrs, title, small, date, late = false) => `<button type="button" class="pp-r" ${attrs}><span class="pp-g"><span class="pp-t">${title}</span>${small ? `<small>${small}</small>` : ''}</span>${date ? `<span class="pp-d${late ? ' late' : ''}"${late ? ' title="Overdue"' : ''}>${esc(date)}</span>` : ''}</button>`;
+const row = (...a) => `<li>${line(...a)}</li>`;
+const attr = (o) => Object.entries(o).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
+
+/**
+ * The page's HTML, of what was gathered: { name, sub, next, items, late, photos, photoCount, notes, recordings, meetings, hasSeries, people, files,
+ * and `all`: the cards that show everything }. Each list has all there is; here it's cut to the newest few.
+ */
+export function projectHTML(d) {
+  const cut = (id, list, k) => (d.all.has(id) ? list : list.slice(0, k));
+  const more = (id, list, k) => (list.length > k ? { link: d.all.has(id) ? 'Show less' : id === 'items' ? 'See all' : `All ${list.length}`, act: 'all:' + id } : {});
+  const foot = (id, list, k) => (list.length > k ? `<button type="button" class="pp-l pp-foot" data-do="all:${id}">${d.all.has(id) ? 'Show less' : `All ${list.length}`}</button>` : '');
+  const x = d.next, when = x && x.at ? new Date(x.at) : null;
+  const next = !x ? '' : `<div class="pp-next${x.none ? ' none' : ''}">${x.none ? '' : `<div class="pp-date">${when ? `<i>${esc(when.toLocaleDateString([], { month: 'short' }))}</i>${when.getDate()}` : '<i>Date</i>?'}</div>`}
+      <div class="pp-g"><b>${esc(x.title)}</b><small>${esc(x.info)}</small></div><button type="button" class="wt-mail" ${x.id ? attr({ do: 'open', note: x.id }) : attr({ do: 'agenda', note: x.from })}>${esc(x.label)}</button></div>`;
+  const items = d.hasMeetings ? card('items', 'Open items', { badge: d.items.length ? ` <span class="jn-count">${d.items.length}</span>${d.late ? ` <span class="my-late">${d.late} overdue</span>` : ''}` : '', ...more('items', d.items, 5) },
+    d.items.length ? ul(cut('items', d.items, 5).map((i) => row(attr({ do: 'item', note: i.note, ai: i.ai }), esc(i.text), `${esc(i.num)}${i.num ? ' · ' : ''}${i.you ? '<b>You</b>' : esc(i.owner)}${i.hold ? ' · <b>On hold</b>' : ''}${i.where ? ' · ' + esc(i.where) : ''}${i.next ? `<span class="pp-nx">Next: ${esc(i.next)}</span>` : ''}`, i.due, i.late)))
+      : '<p class="pp-none">Nothing open.</p>') : '';
+  const photos = d.photoCount ? card('photos', 'Photos', d.photoCount > 4 ? { link: d.all.has('photos') ? 'Show less' : `All ${d.photoCount}`, act: 'all:photos' } : {},
+    `<div class="pp-ph">${d.photos.map((p) => `<button type="button" data-do="photo" data-i="${p.i}" aria-label="${esc(p.desc || 'Photo')}"><img alt="" data-media="${esc(p.media)}"><span>${esc(p.desc)}</span></button>`).join('')}</div>
+    ${d.all.has('photos') && d.photos.length < d.photoCount ? '<button type="button" class="pp-l pp-foot" data-do="photos">Show more</button>' : ''}`) : '';
+  const notes = card('notes', 'Notes', { link: '＋ New note', act: 'note' }, d.notes.length ? ul(cut('notes', d.notes, 5).map((n) => row(attr({ do: 'open', note: n.note, ...(n.line ? { line: n.line } : {}) }),
+    `${n.done === null || n.done === undefined ? '' : n.done ? '☑ ' : '☐ '}${n.line ? `“${esc(n.title)}”` : esc(n.title)}`, esc(n.small), n.date))) + foot('notes', d.notes, 5) : '<p class="pp-none">None yet.</p>');
+  const recs = d.recordings.length ? card('recs', 'Recordings', more('recs', d.recordings, 4), ul(cut('recs', d.recordings, 4).map((r) => `<li class="pp-rec" data-sound="${esc(r.id)}"><button type="button" class="pp-play" data-do="play" aria-label="Play ${esc(r.title)}">▶</button>
+    ${line(attr({ do: 'open', note: r.note, ...(r.line ? { line: r.line } : {}) }), esc(r.title), esc(r.small), r.date)}</li>`))) : '';
+  const meets = d.meetings.length ? card('meetings', 'Meetings', { link: 'Series log', act: 'log' }, ul(cut('meetings', d.meetings, 4).map((m) => row(attr({ do: 'open', note: m.note }), esc(m.title), esc(m.small), m.date))) + foot('meetings', d.meetings, 4)) : '';
+  const people = card('people', 'People', { link: d.people.length ? 'Edit' : '＋ Add', act: 'people' }, d.people.length ? ul(cut('people', d.people, 6).map((p) => `<li class="pp-p">${p.owes ? `<button type="button" class="pp-r" ${attr({ do: 'who', who: p.key })} title="Their email address">` : '<div class="pp-r">'}
+    <span class="pp-g"><span class="pp-t">${esc(p.name)}</span><small>${[p.company && esc(p.company), p.you && '<b>You</b>', p.open && `${p.open} open`, p.late && `<b class="wt-late">${p.late} overdue</b>`].filter(Boolean).join(' · ') || 'Nothing open'}</small></span>${p.owes ? '</button>' : '</div>'}
+    ${p.owes ? `<button type="button" class="pp-mail" ${attr({ do: 'mail', who: p.key })} aria-label="Follow up with ${esc(p.name)}" title="Follow up">✉</button>` : ''}</li>`)) + foot('people', d.people, 6) : '<p class="pp-none">The people on this job: they’re kept from its meetings too.</p>');
+  const files = d.files.length ? card('files', 'Files', more('files', d.files, 4), ul(cut('files', d.files, 4).map((f) => row(attr({ do: 'file', i: f.i }), esc(f.name), esc(f.small), f.date)))) : '';
+  return `<div class="pp-top"><h1>${esc(d.name)}</h1><span class="pp-pill">Project</span></div><p class="pp-sub">${esc(d.sub)}</p>
+    <div class="pp-acts"><button type="button" class="p" data-do="note">＋ New note</button><button type="button" data-do="photos-add">📷 Photo</button><button type="button" data-do="rec">🎙 Record</button><button type="button" data-do="find" aria-label="Search this project">🔍<span> Search this project</span></button></div>
+    ${next}<div class="pp-grid"><div class="pp-col">${items}${photos}${notes}</div><div class="pp-col">${meets}${recs}${people}${files}</div></div>`;
+}
+
+/** The projects, above the list of documents: [{ name, open, late }], the one open `on`. */
+export function projectRows(list, { on = '', folded = false, max = 0 } = {}) {
+  const shown = max ? list.slice(0, max) : list;
+  return `<li class="pl"><button type="button" class="pl-h" data-projects="fold" aria-expanded="${!folded}"><span>Projects</span><i>${folded ? list.length + ' ▸' : '▾'}</i></button>${folded ? '' : shown.map((p) =>
+    `<button type="button" class="pl-i${projKey(p.name) === projKey(on) ? ' current' : ''}" data-open-project="${esc(p.name)}"><b>${esc(p.name)}</b>${p.late ? `<em>${p.late} late</em>` : ''}${p.open ? `<i>${p.open} open</i>` : ''}</button>`).join('') +
+    (shown.length < list.length ? `<button type="button" class="pl-i pl-more" data-projects="all">All ${list.length} projects</button>` : '')}</li>`;
+}

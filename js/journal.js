@@ -116,6 +116,12 @@ let findSound = async () => null;
 export function setSoundFinder(fn) { findSound = fn; }
 export const soundLink = (id, name) => `[${String(name).replace(/[[\]\n]/g, ' ').trim() || 'Recording'}](sound:${id})`;
 /** The recordings a day or page has. */
+/** The recordings on a line: [{ id, name }], and the line without them. */
+export const soundsIn = (text) => [...String(text || '').matchAll(SOUND_RE)].map((m) => ({ id: m[2], name: m[1] }));
+export const noSounds = (text) => String(text || '').replace(SOUND_RE, ' ').replace(/ {2,}/g, ' ');
+/** Which names are projects: a link to one opens the project's page (js/project.js). */
+let isProject = () => false;
+export function setProjectTest(fn) { isProject = fn; }
 export const soundsOf = (n) => (isOutline(n) ? (n.items || []).flatMap((it) => [...String(it.text || '').matchAll(SOUND_RE)].map((m) => m[2])) : []);
 export const soundName = (text, id) => { for (const m of text.matchAll(SOUND_RE)) if (m[2] === id) return m[1]; return ''; };
 /** A line with a recording called something else, or (name null) without it. */
@@ -158,7 +164,7 @@ export function mdInline(text, depth = 0) {
   s = s.replace(/\[([^\]]+)\]\(<?([^)\s>]+)>?\)/g, (_, t, u) => stash(/^file:/i.test(u)
     ? `<a href="#" class="jn-file" data-path="${esc(pathOfFileURL(u))}" title="${esc(pathOfFileURL(u))}"><span class="jn-fi" aria-hidden="true">${fileIcon(u)}</span>${esc(t)}</a>`
     : safeURL(u) ? `<a href="${esc(u)}" class="jn-link" target="_blank" rel="noopener">${esc(t)}</a>` : esc(t)));
-  s = s.replace(/\[\[([^\]]+)\]\]/g, (_, t) => stash(`<a href="#" class="jn-page" data-page="${esc(t.trim())}">${esc(t.trim())}</a>`));
+  s = s.replace(/\[\[([^\]]+)\]\]/g, (_, t) => stash(`<a href="#" class="jn-page${isProject(t.trim()) ? ' jn-proj' : ''}" data-page="${esc(t.trim())}">${esc(t.trim())}</a>`));
   s = s.replace(URL_RE, (u) => stash(`<a href="${esc(u)}" class="jn-link" target="_blank" rel="noopener">${esc(u)}</a>`));
   s = s.replace(/(^|\s)#\[\[([^\]]+)\]\]/g, (_, a, t) => a + stash(`<a href="#" class="jn-tag" data-tag="${esc(t)}">#${esc(t)}</a>`));
   s = s.replace(/(^|\s)#([\p{L}\p{N}_\-/]+)/gu, (_, a, t) => a + stash(`<a href="#" class="jn-tag" data-tag="${esc(t)}">#${esc(t)}</a>`));
@@ -367,12 +373,21 @@ export function wireJournal(box, getCtx) {
     ta.spellcheck = true;
     const md = li.querySelector('.jn-md');
     md.replaceWith(ta);
+    if (c.lineTag) li.append(tagButton(it));
     editing = { id, ta };
     fit(ta);
     ta.focus({ preventScroll: false });
     place(ta, at);
     c.focused && c.focused();
   }
+  /** ＋ Project, under the line being written: files it under a project (js/app.js). It doesn't take the cursor off the line. */
+  function tagButton(it) {
+    const b = document.createElement('button'), on = ctx().lineTag(it.text);
+    b.type = 'button'; b.className = 'jn-projb'; b.textContent = on || '＋ Project'; b.hidden = on === null;
+    b.setAttribute('aria-label', on ? `Filed under ${on}: change it` : 'File this line under a project');
+    return b;
+  }
+  box.addEventListener('pointerdown', (e) => { if (e.target.closest('.jn-projb')) e.preventDefault(); });
   /** The writing area's words: on the day (or page) as new lines, after the last one (an empty last line is used first). */
   function addFromPad(pad, again = false) {
     const lines = pad.value.split('\n').map((x) => x.trim()).filter(Boolean);
@@ -417,6 +432,8 @@ export function wireJournal(box, getCtx) {
     fit(e.target);
     const li = liOf(it.id), t = taskOf(it.text);
     li.classList.toggle('jn-task', !!t);
+    const pb = li.querySelector('.jn-projb');
+    if (pb) pb.replaceWith(tagButton(it));
     ctx().saved();
     acUpdate();
   });
@@ -666,6 +683,8 @@ export function wireJournal(box, getCtx) {
       c.saved();
       return;
     }
+    const pb = e.target.closest('.jn-projb');
+    if (pb) { acClose(); c.tagLine(pb, pb.closest('.jn-item').dataset.id); return; }
     const li = e.target.closest('.jn-item');
     if (li && !e.target.closest('.jn-ta')) { edit(li.dataset.id, null); return; }
     // below the last line: write at its end (or on a new line, if the last one has text)
@@ -690,6 +709,8 @@ export function wireJournal(box, getCtx) {
     /** Start writing: on the first empty line, or at the end of the last one. */
     focusEnd() { const list = items(), last = list[list.length - 1]; edit(last.id); },
     get editing() { return editing; },
+    /** The line being written is put away: shown, not edited. */
+    done() { commit(); },
     /** A recording is playing here. */
     get playing() { return [...box.querySelectorAll('.jn-sound audio')].some((p) => !p.paused && !p.ended); },
     /** A recording's sound came from another device. */
