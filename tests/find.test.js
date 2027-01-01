@@ -32,8 +32,8 @@ async function start(browser, o, at, many = 0) {
   await p.goto(URL_); await p.waitForFunction(() => window.__notesmith); await seed(p, many); await p.goto('about:blank'); await p.goto(URL_ + at); await p.waitForFunction(() => window.__notesmith && window.__notesmith.notes.length > 5);
   return { c, p, errs };
 }
-const texts = (p, s) => p.$$eval(`.qs-list ${s}`, (l) => l.map((x) => x.querySelector('.qs-t').textContent.replace(/\s+/g, ' ')));
-const labels = (p, s) => p.$$eval(`.qs-list ${s}`, (l) => l.map((x) => (x.querySelector('.qs-w') || { textContent: '' }).textContent));
+const texts = (p, s) => p.$$eval(`.qs .qs-list ${s}`, (l) => l.map((x) => x.querySelector('.qs-t').textContent.replace(/\s+/g, ' ')));
+const labels = (p, s) => p.$$eval(`.qs .qs-list ${s}`, (l) => l.map((x) => (x.querySelector('.qs-w') || { textContent: '' }).textContent));
 const find = async (p, q) => { await p.fill('.qs-in', q); };
 const shot = async (p, n) => { if (OUT) await p.screenshot({ path: `${OUT}/find-${n}.png` }); };
 /** Is the lit-up line on the screen, and over the words? */
@@ -76,10 +76,10 @@ const parts = {
     await p.keyboard.press('Control+k'); await p.waitForSelector('.qs-in'); await find(p, 'boiler'); const docs = await texts(p, '.qs-doc'); ok(docs[0] === 'Boiler' && docs.length === 8 && docs.includes('Pier 9 punch list'), 'the page with exactly that name first, then all the rest', docs);
     ok((await texts(p, '.qs-line')).includes('Boiler leaks at the <relief> valve & drain') && /Site visit notes · Maple St · [\d/]+\|/.test((await labels(p, '.qs-doc')).join('|')), 'text is shown as typed, and its project said', await labels(p, '.qs-doc'));
     const ms = await p.evaluate(() => { const i = document.querySelector('.qs-in'), t = []; for (const q of ['c', 'cr', 'cran', 'crane', 'crane level 7']) { i.value = q; const a = performance.now(); i.dispatchEvent(new Event('input')); t.push(Math.round(performance.now() - a)); } return t; }); ok(Math.max(...ms.slice(1)) < 400, '300 more meetings: it keeps up with typing', ms);
-    await find(p, 'crane'); ok((await texts(p, '.qs-doc')).length === 40 && /more documents/.test(await p.textContent('.qs-more:last-child')), 'forty at a time'); await p.click('.qs-more:last-child'); ok((await texts(p, '.qs-doc')).length === 80, 'then more');
+    await find(p, 'crane'); ok((await texts(p, '.qs-doc')).length === 40 && /more documents/.test(await p.textContent('.qs-more:not(:has(~ .qs-more))')), 'forty at a time'); await p.click('.qs-more:not(:has(~ .qs-more))'); ok((await texts(p, '.qs-doc')).length === 80, 'then more');
     const was = (await texts(p, '.qs-line')).length; await p.click('.qs-more >> nth=0'); ok((await texts(p, '.qs-line')).length > was + 20, 'all of one document’s lines');
     await find(p, 'boiler'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); ok((await p.textContent('.qs-on .qs-t')) !== 'Boiler' && await p.$$eval('.qs-on', (l) => l.length) === 1, 'the arrows choose'); await p.keyboard.press('ArrowUp'); await p.keyboard.press('ArrowUp'); await p.keyboard.press('Enter'); await p.waitForSelector('.jn-title'); ok(/#\/n\/pg$/.test(p.url()), 'Enter opens');
-    await p.fill('#search', 'relief'); await p.click('[data-find-lines]'); await p.waitForSelector('.qs-line'); ok((await p.inputValue('.qs-in')) === 'relief' && (await texts(p, '.qs-line')).length === 1, 'from the list’s own search, to the lines'); await p.keyboard.press('Escape'); await p.focus('#search'); await p.keyboard.press('Enter'); ok(await p.isVisible('.qs-line'), 'Enter there does too');
+    await p.fill('#search', 'relief'); await p.click('[data-find-lines]'); await p.waitForSelector('.qs .qs-line'); ok((await p.inputValue('.qs-in')) === 'relief' && (await texts(p, '.qs-line')).length === 1, 'from the list’s own search, to the lines'); await p.keyboard.press('Escape'); await p.focus('#search'); await p.keyboard.press('Enter'); ok(await p.isVisible('.qs .qs-line'), 'Enter there does too');
     ok(errs.length === 0, 'no errors', errs); await c.close();
   },
   async touch(browser) {

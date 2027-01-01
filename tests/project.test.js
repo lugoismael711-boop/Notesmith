@@ -170,8 +170,8 @@ async function phone(browser) {
   if (OUT) await p.screenshot({ path: `${OUT}/project-phone.png` });
   ok(await p.isVisible('#rec-top'), '🎙 is at the top too'); await fakeMic(p); await p.tap('#rec-top'); await p.waitForSelector('#rec-bar'); await p.waitForTimeout(1200); await p.tap('.rec-stop'); await p.waitForSelector('.blk-file'); ok((await noteNow(p)).project === 'Maple St', 'and records for the project');
   await p.tap('#back'); await p.waitForSelector('.pp-top'); ok(true, '‹ goes back to the project'); await p.tap('#back'); await p.waitForSelector('#note-list', { state: 'visible' }); ok(await p.isVisible('.pl-i'), 'and then to the list');
-  await p.tap('#new-day'); await p.waitForSelector('.jn-today-pill'); await p.tap('.jn-items .jn-md'); await p.waitForSelector('.jn-ta'); await p.keyboard.type('Long line about the elevator pit that goes on past the edge of the phone'); const b = await p.$eval('.jn-projb', (e) => { const r = e.getBoundingClientRect(); return { h: r.height, right: r.right }; });
-  ok(b.h >= 34 && b.right <= 390, '＋ Project is there, in reach', b); await p.tap('.jn-projb'); await p.tap('.menu button:has-text("Maple St")'); await p.waitForSelector('.jn-proj'); ok((await wide()) <= 0, 'and files the line');
+  await p.tap('#new-day'); await p.waitForSelector('.jn-today-pill'); await p.tap('.jn-items .jn-md'); await p.waitForSelector('.jn-ta'); await p.keyboard.type('Long line about the elevator pit that goes on past the edge of the phone'); const b = await p.$eval('#jn-bar [data-jn="proj"]', (e) => { const r = e.getBoundingClientRect(); return { h: r.height, right: r.right }; });
+  ok(b.h >= 34 && b.right <= 390, 'filing under a project is there, in reach', b); await p.tap('#jn-bar [data-jn="proj"]'); await p.tap('.menu button:has-text("Maple St")'); await p.waitForSelector('.jn-proj'); ok((await wide()) <= 0, 'and files the line');
   ok(!errs.length, 'no errors', errs); await c.close();
 }
 

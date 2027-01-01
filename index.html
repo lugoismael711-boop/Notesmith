@@ -25,8 +25,9 @@
         <button type="button" id="app-menu" class="icon" aria-label="More">⋯</button>
       </header>
       <div class="new-row">
-        <button type="button" id="new-day" class="new-btn" aria-label="Today’s journal" title="Today’s journal: notes and tasks for the day">📅 Today</button>
-        <button type="button" id="new-meets" class="new-btn" title="Every meeting: the next one, its minutes, and what’s open">👥 Meetings</button>
+        <button type="button" id="new-day" class="new-btn" aria-label="Today’s journal" title="Today’s journal: notes and tasks for the day"><span aria-hidden="true">📅</span> Today</button>
+        <button type="button" id="new-meets" class="new-btn" title="Every meeting: the next one, its minutes, and what’s open"><span aria-hidden="true">👥</span> Meetings</button>
+        <button type="button" id="new-pages" class="new-btn" title="Your pages: what you know, one subject to a page"><span aria-hidden="true">📄</span> Pages</button>
         <button type="button" id="new-scratch" class="new-btn" aria-label="New scratch pad">✎ Scratch pad</button>
         <button type="button" id="new-note" class="new-btn" aria-label="New document" aria-haspopup="menu">＋ New ▾</button>
       </div>
@@ -86,6 +87,7 @@
           <section id="note-proj" aria-label="Project" hidden></section>
           <section id="note-meets" aria-label="Meetings" hidden></section>
           <section id="note-co" aria-label="Company" hidden></section>
+          <section id="note-pages" aria-label="Pages" hidden></section>
           <section id="run-top" aria-label="Running the meeting" hidden></section>
           <div id="blocks"></div>
         </div>
@@ -176,8 +178,23 @@
           <button type="button" data-key="bold" class="fmt-key" aria-label="Bold" aria-pressed="false" title="Bold (Ctrl+B)"><b>B</b></button>
           <button type="button" data-key="italic" class="fmt-key" aria-label="Italic" aria-pressed="false" title="Italic (Ctrl+I)"><i>I</i></button>
           <button type="button" data-key="underline" class="fmt-key" aria-label="Underline" aria-pressed="false" title="Underline (Ctrl+U)"><u>U</u></button>
+          <button type="button" data-key="link" aria-label="Link to a page" title="Link to a page: the word you’re on, or type [[">[[ ]]</button>
           <button type="button" data-key="kbd" id="kbd-key" aria-label="Keyboard" aria-pressed="false">⌨︎</button>
         </div>
+      </div>
+      <!-- while a line of a page or day is written, on a phone or iPad -->
+      <div id="jn-bar" role="toolbar" aria-label="Line buttons" hidden>
+        <button type="button" data-jn="out" aria-label="Out: less indented">⇤</button>
+        <button type="button" data-jn="in" aria-label="In: under the line above">⇥</button>
+        <button type="button" data-jn="task" aria-label="To do, done, or a plain line">☐</button>
+        <button type="button" data-jn="page" aria-label="Link to a page">[[ ]]</button>
+        <button type="button" data-jn="proj" aria-label="File under a project">🏗</button>
+        <button type="button" data-jn="up" aria-label="Move up">↑</button>
+        <button type="button" data-jn="down" aria-label="Move down">↓</button>
+        <button type="button" data-jn="slash" aria-label="More to put in">＋</button>
+        <button type="button" data-jn="bksp" class="jb-pad" aria-label="Backspace">⌫</button>
+        <button type="button" data-jn="enter" class="jb-pad jb-enter" aria-label="Enter: new line">↵ Enter</button>
+        <button type="button" data-jn="kbd" class="jb-pad" aria-label="Keyboard">⌨︎</button>
       </div>
     </section>
   </div>

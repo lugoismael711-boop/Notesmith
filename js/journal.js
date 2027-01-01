@@ -7,7 +7,7 @@
 // Markdown on a line: # heading, **bold**, *italic*, <u>underlined</u>, ~~struck~~, ==highlight==, `code`, [text](link),
 // web addresses, [[Page]] (a link to that page), #tag (a page too), ((line id)) (a line shown where it's
 // referred to), [name](file:///C:/…) (a file or folder on the computer), [name](sound:id) (a recording, kept
-// with the photos and files), > quote, --- a rule.
+// with the photos and files), > quote, --- a rule, [[2027-01-05]] (that day), name:: value (a property: alias:: a page's other names).
 
 import { esc } from './ui.js';
 import { clipLines, OWN } from './rich.js';
@@ -25,6 +25,9 @@ export const addDays = (day, k) => { const d = dayDate(day); d.setDate(d.getDate
 /** Wednesday, December 9, 2026 */
 export const dayLabel = (day) => dayDate(day).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 const dayShort = (day) => dayDate(day).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+/** A link to a day: [[2027-01-05]]. */
+export const isDayName = (t) => /^\s*\d{4}-\d{2}-\d{2}\s*$/.test(t) && !Number.isNaN(+dayDate(t.trim()));
+export const dayWords = (day) => dayDate(day).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...(day.slice(0, 4) === String(new Date().getFullYear()) ? {} : { year: 'numeric' }) });
 const uid = () => 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const newItem = (text = '', indent = 0) => ({ id: uid(), text, indent });
 
@@ -164,7 +167,7 @@ export function mdInline(text, depth = 0) {
   s = s.replace(/\[([^\]]+)\]\(<?([^)\s>]+)>?\)/g, (_, t, u) => stash(/^file:/i.test(u)
     ? `<a href="#" class="jn-file" data-path="${esc(pathOfFileURL(u))}" title="${esc(pathOfFileURL(u))}"><span class="jn-fi" aria-hidden="true">${fileIcon(u)}</span>${esc(t)}</a>`
     : safeURL(u) ? `<a href="${esc(u)}" class="jn-link" target="_blank" rel="noopener">${esc(t)}</a>` : esc(t)));
-  s = s.replace(/\[\[([^\]]+)\]\]/g, (_, t) => stash(`<a href="#" class="jn-page${isProject(t.trim()) ? ' jn-proj' : ''}" data-page="${esc(t.trim())}">${esc(t.trim())}</a>`));
+  s = s.replace(/\[\[([^\]]+)\]\]/g, (_, t) => stash(isDayName(t) ? `<a href="#" class="jn-page jn-dayl" data-page="${esc(t.trim())}">${esc(dayWords(t.trim()))}</a>` : `<a href="#" class="jn-page${isProject(t.trim()) ? ' jn-proj' : ''}" data-page="${esc(t.trim())}">${esc(t.trim())}</a>`));
   s = s.replace(URL_RE, (u) => stash(`<a href="${esc(u)}" class="jn-link" target="_blank" rel="noopener">${esc(u)}</a>`));
   s = s.replace(/(^|\s)#\[\[([^\]]+)\]\]/g, (_, a, t) => a + stash(`<a href="#" class="jn-tag" data-tag="${esc(t)}">#${esc(t)}</a>`));
   s = s.replace(/(^|\s)#([\p{L}\p{N}_\-/]+)/gu, (_, a, t) => a + stash(`<a href="#" class="jn-tag" data-tag="${esc(t)}">#${esc(t)}</a>`));
@@ -210,16 +213,31 @@ export function mdLine(text) {
   if (h) return { cls: 'jn-h' + h[1].length, html: mdInline(h[2]) };
   const q = /^>\s?(.*)$/s.exec(body);
   if (q) return { cls: 'jn-quote', html: mdInline(q[1]) };
+  const p = PROP_RE.exec(body);
+  if (p) return { cls: 'jn-prop', html: `<b>${esc(/^alias$/i.test(p[1]) ? 'Also called' : p[1])}</b> ${mdInline(p[2])}` };
   return { cls: '', html: mdInline(body) };
 }
 
-/** Lines that point to the page `title` ([[title]], #title, #[[title]]), with the lines under each:
+const PROP_RE = /^([A-Za-z][\w-]{0,30})::\s*(.*)$/s;
+/** A page's other names (alias:: a, b). */
+export function aliasesOf(n) {
+  const out = [];
+  for (const it of isPage(n) ? itemsOf(n) : []) { const p = PROP_RE.exec(it.text); if (p && /^alias$/i.test(p[1])) out.push(...p[2].split(',').map((x) => x.replace(/^\s*#?\[\[|\]\]\s*$/g, '').trim()).filter(Boolean)); }
+  return [...new Set(out)];
+}
+/** The page with a name (or called that as well). */
+export function pageNamed(all, name) {
+  const t = String(name).trim().toLowerCase(), pages = t ? all.filter(isPage) : [];
+  return pages.find((n) => String(n.title || '').trim().toLowerCase() === t) || pages.find((n) => aliasesOf(n).some((a) => a.toLowerCase() === t)) || null;
+}
+
+/** Lines that point to the page `title` (or to any of several names: [[title]], #title, #[[title]]), with the lines under each:
  *  [{ note, lines: [{ item, sub: [items] }] }], days newest first, then pages. */
 export function linkedRefs(all, title, self) {
-  const t = String(title || '').trim().toLowerCase();
-  if (!t) return [];
-  const tag = new RegExp(`(^|\\s)#${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,.;:!?)])`, 'iu');
-  const hits = (x) => { const l = x.toLowerCase(); return l.includes(`[[${t}]]`) || tag.test(x); };
+  const names = [title].flat().map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+  if (!names.length) return [];
+  const tags = names.map((t) => new RegExp(`(^|\\s)#${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,.;:!?)])`, 'iu'));
+  const hits = (x) => { if (!x.includes('[[') && !x.includes('#')) return false; const l = x.toLowerCase(); return names.some((t, i) => l.includes(`[[${t}]]`) || tags[i].test(x)); };
   const out = [];
   const notes = all.filter((n) => isOutline(n) && n !== self)
     .sort((a, b) => (isJournal(a) !== isJournal(b) ? (isJournal(a) ? -1 : 1) : isJournal(a) ? (a.day < b.day ? 1 : -1) : String(a.title).localeCompare(String(b.title))));
@@ -281,18 +299,20 @@ export function renderJournal(box, ctx) {
   const n = ctx.note, items = itemsOf(n), today = ctx.today(), isToday = isJournal(n) && n.day === today;
   const carried = isToday ? openTasksBefore(ctx.all(), today) : [];
   counts = refCounts(ctx.all());
-  const refs = isPage(n) ? linkedRefs(ctx.all(), n.title, n) : [];
-  const refsHTML = refs.length ? `<section class="jn-refs" aria-label="Linked references"><h3>Linked references <span class="jn-rcount">${refs.reduce((k, g) => k + g.lines.length, 0)}</span></h3>${refs.map((g) =>
+  const refs = linkedRefs(ctx.all(), isPage(n) ? [n.title, ...aliasesOf(n)] : n.day, n);
+  const refsHTML = refs.length ? `<section class="jn-refs" aria-label="Linked references"><h3>${isPage(n) ? 'Linked references' : 'Linked to this day'} <span class="jn-rcount">${refs.reduce((k, g) => k + g.lines.length, 0)}</span></h3>${refs.map((g) =>
     `<div class="jn-rg"><a href="#" class="jn-src" data-note="${esc(g.note.id)}">${esc(noteName(g.note))}</a><ul role="list">${g.lines.map(({ item, sub }) =>
       [item, ...sub].map((it) => { const tk = taskOf(it.text), l = mdLine(it.text);
         return `<li class="jn-rl ${tk ? 'jn-task' : ''} ${tk && tk.done ? 'jn-isdone' : ''}" style="--ind:${it.indent - item.indent}" data-note="${esc(g.note.id)}" data-item="${esc(it.id)}">${tk ? `<span class="jn-box jn-rbox" aria-hidden="true" data-done="${tk.done}"></span>` : '<span class="jn-dot" aria-hidden="true"></span>'}<span class="jn-md ${l.cls}">${l.html}</span></li>`; }).join('')).join('')}</ul></div>`).join('')}</section>` : '';
   if (isPage(n)) {
     box.innerHTML = `<div class="jn-nav jn-pagehead"><span class="jn-pageicon" aria-hidden="true">📄</span>
       <input class="jn-title" value="${esc(n.title || '')}" placeholder="Page title" aria-label="Page title" autocomplete="off" spellcheck="false">
-      ${ctx.syncBadge ? ctx.syncBadge() : ''}<button type="button" class="jn-find" aria-label="Search everything" title="Search pages, days and lines (Ctrl+K)">🔍</button></div>
-      <ul class="jn-items" role="list"></ul>${padHTML(ctx, true)}${refsHTML}`;
+      <button type="button" class="jn-star" aria-pressed="${!!n.star}" aria-label="Favorite" title="${n.star ? 'A favorite: tap to take it off' : 'Keep it at the top of your pages'}">${n.star ? '★' : '☆'}</button>${ctx.syncBadge ? ctx.syncBadge() : ''}<button type="button" class="jn-find" aria-label="Search everything" title="Search pages, days and lines (Ctrl+K)">🔍</button></div>
+      <ul class="jn-items" role="list"></ul>${padHTML(ctx, true)}${refsHTML}<div class="jn-brain"></div>`;
     const ul = box.querySelector('.jn-items');
     for (const it of items) ul.append(itemEl(it, items.length === 1, true));
+    arrange(ul, items);
+    if (ctx.brain) ctx.brain();
     dropPlayers();
     return;
   }
@@ -306,14 +326,15 @@ export function renderJournal(box, ctx) {
       <label class="jn-cal" title="Go to a day">📅<input type="date" class="jn-pick" value="${esc(n.day)}" aria-label="Go to a day"></label>
     </div>
     <ul class="jn-items" role="list"></ul>${padHTML(ctx, false)}
-    <p class="jn-help">${ctx.phone ? 'Return: a new line' : 'Enter: a new line · Tab: indent · Ctrl+Enter: make it a task, then done'} · <code>TODO</code> or <code>[ ]</code> a task · <code>#</code> heading · <code>**bold**</code> · <code>[[</code> a page · <code>((</code> a line from another day · <code>#tag</code>${ctx.phone ? '' : ' · Ctrl+K search'}</p>
+    <p class="jn-help">${ctx.phone ? 'Return: a new line' : 'Enter: a new line · Tab: indent · Ctrl+Enter: make it a task, then done'} · <code>TODO</code> or <code>[ ]</code> a task · <code>#</code> heading · <code>**bold**</code> · <code>[[</code> a page · <code>((</code> a line from another day · <code>#tag</code> · <code>/</code> everything else${ctx.phone ? '' : ' · Ctrl+K search'}</p>
     ${carried.length ? `<details class="jn-carry" open><summary>Still to do from earlier days <span class="jn-count">${carried.length}</span></summary><ul role="list">${carried.map(({ note, item }) => {
       const l = mdLine(taskOf(item.text).rest);
       return `<li class="jn-ci" data-note="${esc(note.id)}" data-item="${esc(item.id)}"><button type="button" class="jn-box" aria-pressed="false" aria-label="Done"></button><span class="jn-md ${l.cls}">${l.html}</span><a href="#" class="jn-from" data-day="${esc(note.day)}">${esc(dayShort(note.day))}</a></li>`;
-    }).join('')}</ul></details>` : ''}${isToday ? '<div class="jn-mine"></div><div class="jn-wait"></div>' : ''}`;
+    }).join('')}</ul></details>` : ''}${refsHTML}${isToday ? '<div class="jn-mine"></div><div class="jn-wait"></div>' : ''}`;
   if (isToday && ctx.mine) ctx.mine();       // the action items of meetings you're responsible for (js/app.js)
   const ul = box.querySelector('.jn-items');
   for (const it of items) ul.append(itemEl(it, items.length === 1));
+  arrange(ul, items);
   dropPlayers();
 }
 const dropPlayers = () => { for (const [id, p] of players) if (!p.isConnected) { p.pause(); players.delete(id); } };
@@ -325,6 +346,25 @@ const padHTML = (ctx, page) => ctx.writePad && ctx.writePad() ? `<div class="jn-
     <div class="jn-padbar"><span>It goes on the ${page ? 'page' : 'day'} as new lines when you tap ↵ Add, press Return, or tap anywhere else.</span><button type="button" class="jn-padadd">↵ Add</button></div>
   </div>` : '<button type="button" class="jn-newline">＋ New line</button>';
 let counts = new Map();
+// Folded lines (▸): what's under them is out of the way. Each device keeps its own.
+const folds = new Set((() => { try { return JSON.parse(localStorage.getItem('jnFolds') || '[]'); } catch { return []; } })());
+const keepFolds = () => { try { localStorage.setItem('jnFolds', JSON.stringify([...folds].slice(-800))); } catch { /* not kept */ } };
+/** How many lines are under line i. */
+const kidsOf = (list, i) => { let k = i + 1; while (k < list.length && list[k].indent > list[i].indent) k++; return k - i - 1; };
+/** Which lines have others under them, and which are out of sight under a folded one. */
+function arrange(ul, list) {
+  const lis = ul.children;
+  let shut = -1;
+  for (let i = 0; i < list.length && i < lis.length; i++) {
+    const has = kidsOf(list, i) > 0, li = lis[i], out = shut >= 0 && list[i].indent > shut, on = has && folds.has(list[i].id);
+    if (!out) shut = on ? list[i].indent : -1;
+    li.hidden = out;
+    li.classList.toggle('jn-has', has);
+    li.classList.toggle('jn-folded', on);
+    const b = li.querySelector('.jn-fold');
+    if (b) { b.setAttribute('aria-expanded', String(!on)); b.setAttribute('aria-label', on ? 'Show what’s under this line' : 'Fold what’s under this line'); }
+  }
+}
 function itemEl(it, only, page = false) {
   const li = document.createElement('li');
   li.className = 'jn-item';
@@ -337,7 +377,7 @@ function fillItem(li, it, only = false, page = false) {
   li.style.setProperty('--ind', it.indent);
   li.classList.toggle('jn-task', !!t);
   li.classList.toggle('jn-isdone', !!(t && t.done));
-  li.innerHTML = `<span class="jn-dot" aria-hidden="true"></span>${t ? `<button type="button" class="jn-box" aria-pressed="${t.done}" aria-label="${t.done ? 'Done' : 'To do'}"></button>` : ''}` +
+  li.innerHTML = `<button type="button" class="jn-fold" tabindex="-1" aria-expanded="true"></button><span class="jn-dot" aria-hidden="true"></span>${t ? `<button type="button" class="jn-box" aria-pressed="${t.done}" aria-label="${t.done ? 'Done' : 'To do'}"></button>` : ''}` +
     (it.text.trim() ? `<div class="jn-md ${l.cls}" tabindex="0">${l.html}</div>`
       : `<div class="jn-md jn-empty" tabindex="0">${only ? (page ? 'Write on this page…' : 'Write today’s notes and tasks here…') : ''}</div>`) +
     (k ? `<button type="button" class="jn-refn" title="Referred to ${k} time${k === 1 ? '' : 's'}: show where" data-ref="${esc(it.id)}">${k}</button>` : '');
@@ -362,6 +402,7 @@ export function wireJournal(box, getCtx) {
   function edit(id, at = null) {
     const c = ctx(), it = items()[find(id)], li = liOf(id);
     if (!it || !li) return;
+    reveal(id);
     if (editing && editing.id === id) { place(editing.ta, at); return; }
     if (editing) commit();
     const ta = document.createElement('textarea');
@@ -370,6 +411,7 @@ export function wireJournal(box, getCtx) {
     ta.value = it.text;
     ta.setAttribute('aria-label', 'Line');
     ta.setAttribute('autocapitalize', 'sentences');
+    if (c.inputMode) ta.setAttribute('inputmode', c.inputMode());          // (the iPad: to write in with the Pencil; ⌨ brings the keyboard, as in a note)
     ta.spellcheck = true;
     const md = li.querySelector('.jn-md');
     md.replaceWith(ta);
@@ -379,6 +421,65 @@ export function wireJournal(box, getCtx) {
     ta.focus({ preventScroll: false });
     place(ta, at);
     c.focused && c.focused();
+    c.writing && c.writing(true);
+  }
+  /** Its box to tick comes and goes as it's typed. */
+  function boxFor(li, it) {
+    const t = taskOf(it.text), b = li.querySelector('.jn-box');
+    li.classList.toggle('jn-task', !!t);
+    li.classList.toggle('jn-isdone', !!(t && t.done));
+    if (!t) { if (b) b.remove(); return; }
+    const box2 = b || Object.assign(document.createElement('button'), { type: 'button', className: 'jn-box' });
+    box2.setAttribute('aria-pressed', String(t.done)); box2.setAttribute('aria-label', t.done ? 'Done' : 'To do');
+    if (!b) li.querySelector('.jn-dot').after(box2);
+  }
+  const ulOf = () => box.querySelector('.jn-items');
+  /** Lines folded over a line open up, so it can be seen. */
+  function reveal(id) {
+    const list = items(), i = find(id);
+    let lvl = i < 0 ? 0 : list[i].indent, some = false;
+    for (let k = i - 1; k >= 0 && lvl > 0; k--) if (list[k].indent < lvl) { lvl = list[k].indent; if (folds.delete(list[k].id)) some = true; }
+    if (some) { keepFolds(); arrange(ulOf(), list); }
+  }
+  function fold(id) { if (!folds.delete(id)) folds.add(id); keepFolds(); arrange(ulOf(), items()); }
+  /** What the keys and the buttons do to the line being written, with the lines under it. Nothing is drawn again, so the keyboard stays up. */
+  function act(what) {
+    if (!editing) return false;
+    const list = items(), i = find(editing.id), it = list[i], ta = editing.ta, c = ctx(), ul = ulOf(), li = liOf(editing.id);
+    if (!it || !li) return false;
+    const k = kidsOf(list, i);
+    const put = (text, at) => { ta.value = it.text = text; ta.setSelectionRange(at, at); boxFor(li, it); fit(ta); };
+    if (what === 'task' || what === 'head') {
+      const v = ta.value, s = ta.selectionStart, h = /^(#{1,3})\s+/.exec(v), next = what === 'task' ? cycleTask(v) : h ? (h[1].length < 3 ? '#' : '') + (h[1].length < 3 ? v : v.slice(h[0].length)) : '# ' + v;
+      c.change(); put(next, Math.max(0, s + next.length - v.length));
+    } else if (what === 'in' || what === 'out') {
+      const d = what === 'in' ? 1 : -1;
+      if (d > 0 ? it.indent >= (i > 0 ? list[i - 1].indent + 1 : 0) : it.indent === 0) return true;
+      c.change();
+      for (let j = i; j <= i + k; j++) { list[j].indent += d; ul.children[j].style.setProperty('--ind', list[j].indent); }
+      reveal(it.id);
+    } else if (what === 'up' || what === 'down') {
+      const block = list.slice(i, i + k + 1);
+      if (what === 'up') {          // (what it goes past moves, not the line itself: it keeps the cursor)
+        if (i === 0) return true;
+        let j = i - 1; while (j > 0 && list[j].indent > it.indent) j--;
+        c.change(); const past = [...ul.children].slice(j, i), end = ul.children[i + k + 1] || null;
+        for (const x of past) ul.insertBefore(x, end);
+        list.splice(i, k + 1); list.splice(j, 0, ...block);
+      } else {
+        const after = i + k + 1;
+        if (after >= list.length) return true;
+        let j = after + 1; while (j < list.length && list[j].indent > list[after].indent) j++;
+        c.change(); const past = [...ul.children].slice(after, j);
+        for (const x of past) ul.insertBefore(x, li);
+        list.splice(i, k + 1); list.splice(j - k - 1, 0, ...block);
+      }
+      li.scrollIntoView({ block: 'nearest' });
+    } else return false;
+    arrange(ul, list);
+    acClose();
+    c.saved();
+    return true;
   }
   /** ＋ Project, under the line being written: files it under a project (js/app.js). It doesn't take the cursor off the line. */
   function tagButton(it) {
@@ -387,7 +488,7 @@ export function wireJournal(box, getCtx) {
     b.setAttribute('aria-label', on ? `Filed under ${on}: change it` : 'File this line under a project');
     return b;
   }
-  box.addEventListener('pointerdown', (e) => { if (e.target.closest('.jn-projb')) e.preventDefault(); });
+  box.addEventListener('pointerdown', (e) => { if (e.target.closest('.jn-projb, .jn-fold, .jn-dot')) e.preventDefault(); });
   /** The writing area's words: on the day (or page) as new lines, after the last one (an empty last line is used first). */
   function addFromPad(pad, again = false) {
     const lines = pad.value.split('\n').map((x) => x.trim()).filter(Boolean);
@@ -417,10 +518,12 @@ export function wireJournal(box, getCtx) {
   function commit() {
     acClose();
     if (!editing) return;
+    const over = () => { if (!editing && ctx().writing) ctx().writing(false); };
+    setTimeout(over, 0);
     if (!isOutline(ctx().note)) { editing = null; return; }          // its page was left already (the line is saved as it's typed)
     const { id } = editing, it = items()[find(id)], li = liOf(id);
     editing = null;
-    if (it && li) fillItem(li, it, items().length === 1, isPage(ctx().note));
+    if (it && li) { fillItem(li, it, items().length === 1, isPage(ctx().note)); arrange(ulOf(), items()); }
   }
 
   // what's typed
@@ -431,8 +534,8 @@ export function wireJournal(box, getCtx) {
     ctx().change(true);
     it.text = e.target.value;
     fit(e.target);
-    const li = liOf(it.id), t = taskOf(it.text);
-    li.classList.toggle('jn-task', !!t);
+    const li = liOf(it.id);
+    boxFor(li, it);
     const pb = li.querySelector('.jn-projb');
     if (pb) pb.replaceWith(tagButton(it));
     ctx().saved();
@@ -440,7 +543,7 @@ export function wireJournal(box, getCtx) {
   });
   box.addEventListener('click', (e) => { if (e.target.classList.contains('jn-ta')) acUpdate(); });
 
-  // ---------- [[ a page, (( a line: suggestions as you type ----------
+  // ---------- [[ a page, (( a line, / everything else: suggestions as you type ----------
   let ac = null;          // { kind, q, list, sel, el }
   function acClose() { if (ac) { ac.el.remove(); ac = null; } }
   function acUpdate() {
@@ -448,25 +551,41 @@ export function wireJournal(box, getCtx) {
     const ta = editing.ta, before = ta.value.slice(0, ta.selectionStart);
     let m = /\[\[([^[\]\n]*)$/.exec(before), kind = 'page';
     if (!m) { m = /\(\(([^()\n]*)$/.exec(before); kind = 'line'; }
+    if (!m) { m = /(?:^|\s)\/([a-z0-9 ]{0,24})$/i.exec(before); kind = 'cmd'; }
     if (!m || ta.selectionStart !== ta.selectionEnd) return acClose();
     const c = ctx(), q = m[1];
-    let list = kind === 'page' ? (c.pageNames ? c.pageNames(q) : []) : (c.findLines ? c.findLines(q, editing.id) : []);
+    let list = kind === 'cmd' ? commands(q) : kind === 'page' ? (c.pageNames ? c.pageNames(q) : []) : (c.findLines ? c.findLines(q, editing.id) : []);
     if (kind === 'page' && q.trim() && !list.some((x) => x.value.toLowerCase() === q.trim().toLowerCase())) list = [...list, { value: q.trim(), label: q.trim(), note: 'New page' }];
-    if (!ac) { ac = { el: document.createElement('div') }; ac.el.className = 'jn-ac'; ac.el.setAttribute('role', 'listbox'); document.body.append(ac.el); }
+    if (kind === 'cmd' && !list.length) return acClose();
+    if (!ac) {
+      ac = { el: document.createElement('div') }; ac.el.className = 'jn-ac'; ac.el.setAttribute('role', 'listbox'); document.body.append(ac.el);
+      // (picked when the finger lifts: a long list can be scrolled, and the tap doesn't reach what's under it)
+      ac.el.addEventListener('mousedown', (e) => e.preventDefault());
+      ac.el.addEventListener('click', (e) => { const o = e.target.closest('.jn-ac-i'); if (o) acPick(+o.dataset.i); });
+    }
     Object.assign(ac, { kind, q, list, sel: 0 });
-    ac.el.innerHTML = `<div class="jn-ac-head">${kind === 'page' ? 'Link to a page' : 'Show a line from another page or day'}</div>` + (list.length ? list.map((x, i) =>
+    ac.el.innerHTML = `<div class="jn-ac-head">${kind === 'cmd' ? 'Put in' : kind === 'page' ? 'Link to a page' : 'Show a line from another page or day'}</div>` + (list.length ? list.map((x, i) =>
       `<div class="jn-ac-i ${i === 0 ? 'jn-ac-on' : ''}" role="option" data-i="${i}"><span class="jn-ac-t">${kind === 'line' ? plainLinks(mdInline(x.label)) : esc(x.label)}</span>${x.note ? `<span class="jn-ac-n">${esc(x.note)}</span>` : ''}</div>`).join('')
       : `<div class="jn-ac-none">${kind === 'page' ? 'Type a page’s name' : q ? 'No lines match' : 'Type a few words of the line'}</div>`);
     const r = ta.getBoundingClientRect(), w = Math.min(420, innerWidth - 16);
     ac.el.style.width = w + 'px';
     ac.el.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
-    const below = r.bottom + 4, h = ac.el.offsetHeight;
-    ac.el.style.top = (below + h > innerHeight - 8 && r.top - h - 4 > 8 ? r.top - h - 4 : below) + 'px';
+    const vv = window.visualViewport, top = (vv ? vv.offsetTop : 0) + 8, end = (vv ? vv.offsetTop + vv.height : innerHeight) - 8;      // (above the on-screen keyboard)
+    ac.el.style.maxHeight = '';
+    const h = ac.el.offsetHeight, below = end - r.bottom - 4, above = r.top - 4 - top, up = h > below && above > below;
+    ac.el.style.maxHeight = Math.min(h, Math.max(90, up ? above : below)) + 'px';
+    ac.el.style.top = (up ? r.top - 4 - ac.el.offsetHeight : r.bottom + 4) + 'px';
   }
   function acPick(i) {
     const x = ac && ac.list[i];
     if (!x || !editing) return acClose();
     const ta = editing.ta, s = ta.selectionStart, v = ta.value, start = s - ac.q.length - 2;
+    if (ac.kind === 'cmd') {
+      acClose();
+      ta.setRangeText('', start + 1, s, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return command(x.value);
+    }
     const close = ac.kind === 'page' ? ']]' : '))', ins = ac.kind === 'page' ? `[[${x.value}]]` : `((${x.value}))`;
     let after = v.slice(s);
     if (after.startsWith(close)) after = after.slice(2);
@@ -476,11 +595,35 @@ export function wireJournal(box, getCtx) {
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     acClose();
   }
+  /** What / offers: everything a line can be, and what can go in it. */
+  function commands(q) {
+    const day = (k) => addDays(dayKey(), k), page = isPage(ctx().note), words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return [['task', 'To do', 'a box to tick'], ['page', 'Link to a page', '[[ ]]'], ['proj', 'File under a project', ''], ['day:0', 'Today', dayWords(day(0))], ['day:1', 'Tomorrow', dayWords(day(1))], ['day:7', 'In a week', dayWords(day(7))],
+      ['h1', 'Heading', '#'], ['h2', 'Smaller heading', '##'], ['line', 'A line from another page', '(( ))'], ['b', 'Bold', '** **'], ['h', 'Highlight', '== =='], ['quote', 'Quote', '>'], ['hr', 'Divider', '---'],
+      ...(page ? [['alias', 'Other names for this page', 'alias::']] : [])]
+      .filter(([v, label]) => (v !== 'proj' || (ctx().lineTag && ctx().lineTag('') !== null)) && words.every((w) => label.toLowerCase().includes(w))).map(([value, label, note]) => ({ value, label, note }));
+  }
+  const insert = (raw) => { const ta = editing.ta, text = (ta.selectionStart === ta.selectionEnd && /[^\s([]$/.test(ta.value.slice(0, ta.selectionStart)) ? ' ' : '') + raw; ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); };
+  /** A mark at the line's start (# a heading, > a quote), in place of the one it has. */
+  const lead = (mark) => { const ta = editing.ta, was = /^(?:#{1,3}\s+|>\s+|(?:TODO|DONE)\s+)+/.exec(ta.value), n = was ? was[0].length : 0, s = ta.selectionStart; ta.setRangeText(mark, 0, n, 'preserve'); ta.setSelectionRange(Math.max(mark.length, s + mark.length - n), Math.max(mark.length, s + mark.length - n)); ta.dispatchEvent(new Event('input', { bubbles: true })); };
+  function command(v) {
+    if (!editing) return;
+    const ta = editing.ta;
+    if (v === 'page') { const s = ta.value.slice(ta.selectionStart, ta.selectionEnd).trim(); if (s && !s.includes('\n')) insert(`[[${s.replace(/[[\]]/g, '')}]]`); else insert('[['); }
+    else if (v === 'line') insert('((');
+    else if (v.startsWith('day:')) insert(`[[${addDays(dayKey(), +v.slice(4))}]] `);
+    else if (v === 'h1' || v === 'h2') lead(v === 'h1' ? '# ' : '## ');
+    else if (v === 'quote') lead('> ');
+    else if (v === 'hr') { if (ta.value.trim()) { act('enter'); } ta.value = '---'; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+    else if (v === 'alias') { if (ta.value.trim()) return ctx().addAlias && ctx().addAlias(); insert('alias:: '); }
+    else if (v === 'b' || v === 'h') markLine(ta, v);
+    else if (v === 'proj') ctx().tagLine(box.querySelector('.jn-projb') || ta, editing.id);
+    else act(v);
+  }
   const acSel = (k) => { ac.sel = (ac.sel + k + ac.list.length) % ac.list.length; for (const x of ac.el.querySelectorAll('.jn-ac-i')) x.classList.toggle('jn-ac-on', +x.dataset.i === ac.sel); ac.el.querySelector('.jn-ac-on').scrollIntoView({ block: 'nearest' }); };
   document.addEventListener('pointerdown', (e) => {
     if (!ac) return;
-    const o = e.target.closest && e.target.closest('.jn-ac-i');
-    if (o && ac.el.contains(o)) { e.preventDefault(); acPick(+o.dataset.i); } else if (!ac.el.contains(e.target)) acClose();
+    if (!ac.el.contains(e.target)) acClose();
   }, true);
   box.addEventListener('focusout', (e) => {
     if (!e.target.classList.contains('jn-ta')) return;
@@ -503,14 +646,10 @@ export function wireJournal(box, getCtx) {
       if ((e.key === 'Enter' || e.key === 'Tab') && ac.list.length && !e.shiftKey) { e.preventDefault(); acPick(ac.sel); return; }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); acClose(); return; }
     }
-    const children = () => { let k = i + 1; while (k < list.length && list[k].indent > it.indent) k++; return k - i - 1; };
+    const children = () => kidsOf(list, i);
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      c.change();
-      const next = cycleTask(v);
-      it.text = next;
-      redraw(it.id, Math.max(0, s + next.length - v.length));
-      c.saved();
+      act('task');
     } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       c.change();
@@ -524,18 +663,14 @@ export function wireJournal(box, getCtx) {
         it.text = v.slice(0, s);
         let text = rest, at = 0;
         if (t && !t.done && !rest.trim()) { text = t.mark.startsWith('[') ? '[ ] ' : 'TODO '; at = text.length; }   // a task's next line: a task
-        const ni = newItem(text, it.indent + (children() && !rest ? 1 : 0));
-        list.splice(i + 1, 0, ni);
+        const shut = folds.has(it.id) ? children() : 0, ni = newItem(text, it.indent + (children() && !shut && !rest ? 1 : 0));
+        list.splice(i + 1 + shut, 0, ni);
         redraw(ni.id, at);
       }
       c.saved();
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      const k = children();
-      if (e.shiftKey) { if (it.indent === 0) return; c.change(); for (let j = i; j <= i + k; j++) list[j].indent--; }
-      else { const max = i > 0 ? list[i - 1].indent + 1 : 0; if (it.indent >= max) return; c.change(); for (let j = i; j <= i + k; j++) list[j].indent++; }
-      redraw(it.id, s);
-      c.saved();
+      act(e.shiftKey ? 'out' : 'in');
     } else if (e.key === 'Backspace' && s === 0 && end === 0) {
       if (it.indent > 0 && !v) { e.preventDefault(); c.change(); it.indent--; redraw(it.id, 0); c.saved(); return; }
       if (i === 0) return;
@@ -555,25 +690,15 @@ export function wireJournal(box, getCtx) {
       c.saved();
     } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey && e.shiftKey) {
       e.preventDefault();          // move the line (and the lines under it) up or down
-      const k = children(), block = list.slice(i, i + k + 1);
-      if (e.key === 'ArrowUp') {
-        if (i === 0) return;
-        let j = i - 1; while (j > 0 && list[j].indent > it.indent) j--;
-        c.change(); list.splice(i, k + 1); list.splice(j, 0, ...block);
-      } else {
-        const after = i + k + 1;
-        if (after >= list.length) return;
-        let j = after + 1; while (j < list.length && list[j].indent > list[after].indent) j++;
-        c.change(); list.splice(i, k + 1); list.splice(j - k - 1, 0, ...block);
-      }
-      redraw(it.id, s);
-      c.saved();
-    } else if (e.key === 'ArrowUp' && !e.shiftKey && v.lastIndexOf('\n', s - 1) === -1 && i > 0) {
+      act(e.key === 'ArrowUp' ? 'up' : 'down');
+    } else if ((e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && v.lastIndexOf('\n', s - 1) === -1) || (e.key === 'ArrowDown' && !e.shiftKey && !e.altKey && v.indexOf('\n', s) === -1)) {
+      const d = e.key === 'ArrowUp' ? -1 : 1, lis = ulOf().children;
+      if ((e.ctrlKey || e.metaKey) && children()) { e.preventDefault(); if (folds.has(it.id) === d > 0) fold(it.id); return; }      // Ctrl+↑ folds what's under it, Ctrl+↓ opens it
+      let j = i + d;
+      while (list[j] && lis[j] && lis[j].hidden) j += d;
+      if (!list[j]) return;
       e.preventDefault();
-      edit(list[i - 1].id, Math.min(s, list[i - 1].text.length));
-    } else if (e.key === 'ArrowDown' && !e.shiftKey && v.indexOf('\n', s) === -1 && i + 1 < list.length) {
-      e.preventDefault();
-      edit(list[i + 1].id, Math.min(s, list[i + 1].text.length));
+      edit(list[j].id, Math.min(s, list[j].text.length));
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -665,6 +790,10 @@ export function wireJournal(box, getCtx) {
     if (e.target.closest('.jn-next')) return c.openDay(addDays(c.note.day, 1));
     if (e.target.closest('.jn-go-today')) return c.openDay(c.today());
     if (e.target.closest('.jn-find')) return c.search();
+    if (e.target.closest('.jn-star')) return c.star();
+    if (e.target.closest('.jn-brain')) return;                       // (js/app.js)
+    const fo = e.target.closest('.jn-fold, .jn-has > .jn-dot');
+    if (fo) { fold(fo.closest('.jn-item').dataset.id); return; }
     if (e.target.closest('.jn-sync')) return c.openSync();
     const so = e.target.closest('.jn-items .jn-sound');
     if (so) { const m = e.target.closest('.jn-smore'); if (m) c.soundMenu(m, so.closest('.jn-item').dataset.id, so.dataset.sound); return; }      // (playing it isn't editing its line)
@@ -729,8 +858,11 @@ export function wireJournal(box, getCtx) {
       if (li) li.scrollIntoView({ block: 'nearest' });
     },
     edit,
+    /** The buttons over the keyboard: what they do to the line being written (js/app.js). */
+    act: (what) => act(what) || (editing && command(what)),
     /** Show a line: scrolled to, and lit up for a moment. */
     flash(id) {
+      reveal(id);
       const li = liOf(id);
       if (!li) return;
       li.scrollIntoView({ block: 'center' });
