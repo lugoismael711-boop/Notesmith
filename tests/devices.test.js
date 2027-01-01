@@ -121,12 +121,13 @@ async function together(browser) {
 /** Recordings on a day's page. */
 async function days(browser) {
   const ms = await mock.start(), a = await device(browser, ms, phone), b = await device(browser, ms, desktop), day = (d) => d.p.evaluate(() => { const n = window.__notesmith.notes.find((x) => x.type === 'journal'); return n ? n.items.map((x) => x.text) : null; });
+  const write = async (t) => { const e = a.p.locator('.jn-empty'); await (await e.count() ? e.first() : a.p.locator('.jn-newline')).click(); await a.p.waitForSelector('.jn-ta'); await a.p.keyboard.type(t); await a.p.click('.jn-day'); await a.p.waitForTimeout(200); };
   const file = () => [...ms.drive.keys()].filter((k) => k.startsWith('files/')), put1 = () => JSON.parse(ms.drive.get([...ms.drive.keys()].find((k) => /day-/.test(k))).text);
-  await a.p.click('#new-day'); await a.p.waitForSelector('.jn-today-pill'); await a.p.fill('.jn-pad', 'Walk with the super'); await a.p.click('.jn-padadd'); await a.sync();
+  await a.p.click('#new-day'); await a.p.waitForSelector('.jn-today-pill'); await write('Walk with the super'); await a.sync();
   ok(!('files' in put1()), 'a day without a recording: sent as before', put1());
   await b.sync(); await b.p.click('#new-day'); await b.p.waitForSelector('.jn-today-pill');
   await a.p.evaluate(async () => { const F = await import('./js/files.js'), J = await import('./js/journal.js'), r = await F.newRecord({ file: new File(['the sound'], 'Friday – recording.m4a', { type: 'audio/mp4' }) }), n = window.__notesmith.current; n.items.push(J.newItem(J.soundLink(r.id, 'Recording 10:22 AM · 2:13'))); n.updated = new Date().toISOString(); await window.__notesmith.flush(); location.hash = ''; await new Promise((x) => setTimeout(x, 60)); history.back(); });
-  await a.p.waitForSelector('.jn-sound'); await a.p.fill('.jn-pad', 'And the GC'); await a.p.click('.jn-padadd'); await a.sync(); await a.sync();
+  await a.p.waitForSelector('.jn-sound'); await write('And the GC'); await a.sync(); await a.sync();
   ok(file().length === 1 && String(ms.drive.get(file()[0]).data) === 'the sound' && /m4a$/.test(file()[0]) && Object.keys(put1().files).length === 1, 'a recording on the phone’s day: the sound goes up, and the day says so', [...ms.drive.keys()]);
   await b.sync(); await b.p.waitForSelector('.jn-sound audio[src]', { state: 'attached' });
   ok(J(await day(b)) === J(await day(a)) && (await day(b)).length === 3 && await b.p.evaluate(async () => (await (await fetch(document.querySelector('.jn-sound audio').src)).text()) === 'the sound'), 'on the computer: the same lines, and the sound', [await day(a), await day(b)]);

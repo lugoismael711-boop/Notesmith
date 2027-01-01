@@ -1355,11 +1355,42 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await pp.keyboard.type('Phone note');
   ok(await pp.isVisible('#back') && !(await pp.isVisible('#list-pane')), 'one pane at a time on iPhone');
   ok((await pp.getAttribute('.tb-ta', 'inputmode')) === 'text', 'keyboard on by default without a Pencil');
+  // a phone is for typing and recording: nothing to write by hand with
+  const shown = (p, ...q) => p.evaluate((list) => list.filter((s) => { const x = document.querySelector(s); return x && x.getClientRects().length > 0; }).join(' '), q);
+  ok((await shown(pp, '#add-ink', '[data-key="enter"]', '[data-key="space"]', '[data-key="bksp"]', '#kbd-key')) === '' &&
+    (await shown(pp, '#rec-top', '#add-photo', '[data-key="bullets"]', '[data-key="tab"]', '[data-key="bold"]')).split(' ').length === 5, 'no ✍ Write, and no keys its own keyboard has: lists, indent and bold instead, and 🎙');
+  await pp.evaluate(() => { const n = window.__notesmith.current; n.blocks.push({ id: 'ink1', type: 'ink', size: 'm', strokes: [[[10, 10, 0, 1], [60, 40, 9, 1], [90, 12, 20, 1]]], w: 120, h: 64, lineHeight: 64 }, { id: 'end1', type: 'text', text: '' }); return window.__notesmith.flush(); });
+  await pp.reload(); await pp.waitForSelector('.blk-ink'); await pp.click('.blk-ink .ink-view'); await pp.waitForTimeout(200);
+  const inkPad = await pp.isVisible('#pad');
+  await pp.click('.blk-ink .blk-more');
+  ok(!inkPad && await pp.locator('.menu [data-v="edit"]').count() === 0 && await pp.locator('.menu [data-v="convert"]').count() === 1, 'handwriting from the iPad: shown, and it can be turned into text, but the pad doesn’t open');
+  await pp.locator('.menu-scrim').dispatchEvent('pointerdown');
   const sw = await pp.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   ok(sw, 'no sideways scrolling');
   if (OUT) await pp.screenshot({ path: OUT + '/phone.png' });
   await pp.click('#back');
   ok(await pp.isVisible('#list-pane'), 'back to the list');
+  await pp.click('#app-menu'); await pp.waitForSelector('.menu');
+  ok(!/handwriting pad/.test(await pp.textContent('.menu')), 'no handwriting settings in the ⋯ menu'); await pp.locator('.menu-scrim').dispatchEvent('pointerdown');
+  {
+    const today = () => pp.evaluate(() => window.__notesmith.current.items.map((x) => x.text).join('|'));
+    await pp.click('#new-day'); await pp.waitForSelector('.jn-today-pill');
+    ok((await shown(pp, '.jn-pad', '.jn-newline')) === '' && !/Pencil|Ctrl/.test(await pp.textContent('#note-journal')), 'Today: no Pencil area, just the lines');
+    await pp.click('.jn-empty'); await pp.waitForSelector('.jn-ta'); await pp.keyboard.type('Call the steel erector'); await pp.keyboard.press('Enter'); await pp.keyboard.type('Order rebar');
+    await pp.click('.jn-newline'); await pp.waitForTimeout(150);      // while a line is being written
+    ok(await pp.evaluate(() => document.activeElement.classList.contains('jn-ta') && !document.activeElement.value), '＋ New line, while writing another: ready to type');
+    await pp.keyboard.type('Book the crane'); await pp.click('.jn-day'); await pp.waitForTimeout(150);
+    ok((await today()) === 'Call the steel erector|Order rebar|Book the crane', 'and every line is kept', await today());
+    await pp.click('.jn-newline'); await pp.waitForTimeout(150); await pp.keyboard.type('Email Kim'); await pp.click('.jn-day'); await pp.waitForTimeout(150);
+    ok((await today()).endsWith('|Book the crane|Email Kim'), '＋ New line, when nothing is being written', await today());
+    if (OUT) await pp.screenshot({ path: OUT + '/phone-day.png' });
+  }
+  {
+    // an iPad in a narrow window beside another app is still an iPad
+    const nc = await browser.newContext({ ...devices['iPad (gen 7)'], viewport: { width: 375, height: 1000 }, serviceWorkers: 'block' }), np = await nc.newPage(); np.on('pageerror', (e) => errs.push(e.message));
+    await np.goto(URL_); await newDoc(np);
+    ok(/#add-ink/.test(await shown(np, '#add-ink')) && (await np.getAttribute('.tb-ta', 'inputmode')) === 'none', 'an iPad in a narrow window: still ✍ Write, and the keyboard stays down'); await nc.close();
+  }
 
   console.log('A computer: agendas and files');
   {
@@ -1543,7 +1574,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     items.every((x) => x[0].startsWith('counter(')), 'numbered items: Safety, Schedule, RFIs, Submittals, Change orders, Open items, New business');
   ok((await dp.textContent('#note-meeting')).includes('Jan 10, 2030'), 'the meeting’s date and time on the page');
   ok(await dp.isVisible('#add-file') && !(await dp.isVisible('[data-key="enter"]')) && !(await dp.isVisible('[data-key="space"]')) &&
-    !(await dp.isVisible('#kbd-key')) && await dp.isVisible('[data-key="bullets"]'), 'the computer’s own keyboard: no Enter, space or ⌨ keys, and a 📎 File button');
+    !(await dp.isVisible('#kbd-key')) && !(await dp.isVisible('#add-ink')) && await dp.isVisible('[data-key="bullets"]'), 'the computer’s own keyboard: no Enter, space or ⌨ keys, no ✍ Write, and a 📎 File button');
 
   // drag a file onto the RFIs item
   const rfis = await under(dp, 'RFIs');
@@ -2008,7 +2039,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     if (process.env.OUT) await ip.screenshot({ path: process.env.OUT + '/rec-day.png' });
     // notes written while it plays: it goes on playing
     await ip.evaluate(() => { const a = document.querySelector('.jn-sound audio'); a.loop = true; window.__a = a; return a.play(); });
-    await ip.fill('.jn-pad', 'Pour moved to Friday'); await ip.click('.jn-padadd'); await ip.waitForTimeout(300);
+    await ip.click('.jn-newline'); await ip.waitForSelector('.jn-ta'); await ip.keyboard.type('Pour moved to Friday'); await ip.click('.jn-day'); await ip.waitForTimeout(300);
     ok((await lines()).length === 2 && await ip.evaluate(() => window.__a.isConnected && !window.__a.paused), 'notes written while it plays: it goes on playing');
     await ip.click('.jn-sound audio', { position: { x: 5, y: 5 } }); ok(!(await ip.$('.jn-ta')), 'tapping the player doesn’t open its line for writing');
     await ip.evaluate(() => window.__a.pause());

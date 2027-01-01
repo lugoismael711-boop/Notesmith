@@ -300,7 +300,7 @@ export function renderJournal(box, ctx) {
       <label class="jn-cal" title="Go to a day">📅<input type="date" class="jn-pick" value="${esc(n.day)}" aria-label="Go to a day"></label>
     </div>
     <ul class="jn-items" role="list"></ul>${padHTML(ctx, false)}
-    <p class="jn-help">Enter: a new line · Tab: indent · Ctrl+Enter: make it a task, then done · <code>TODO</code> or <code>[ ]</code> a task · <code>#</code> heading · <code>**bold**</code> · <code>[[</code> a page · <code>((</code> a line from another day · <code>#tag</code> · Ctrl+K search</p>
+    <p class="jn-help">${ctx.phone ? 'Return: a new line' : 'Enter: a new line · Tab: indent · Ctrl+Enter: make it a task, then done'} · <code>TODO</code> or <code>[ ]</code> a task · <code>#</code> heading · <code>**bold**</code> · <code>[[</code> a page · <code>((</code> a line from another day · <code>#tag</code>${ctx.phone ? '' : ' · Ctrl+K search'}</p>
     ${carried.length ? `<details class="jn-carry" open><summary>Still to do from earlier days <span class="jn-count">${carried.length}</span></summary><ul role="list">${carried.map(({ note, item }) => {
       const l = mdLine(taskOf(item.text).rest);
       return `<li class="jn-ci" data-note="${esc(note.id)}" data-item="${esc(item.id)}"><button type="button" class="jn-box" aria-pressed="false" aria-label="Done"></button><span class="jn-md ${l.cls}">${l.html}</span><a href="#" class="jn-from" data-day="${esc(note.day)}">${esc(dayShort(note.day))}</a></li>`;
@@ -317,7 +317,7 @@ const padHTML = (ctx, page) => ctx.writePad && ctx.writePad() ? `<div class="jn-
     <textarea class="jn-pad" inputmode="${ctx.inputMode ? ctx.inputMode() : 'text'}" autocapitalize="sentences" spellcheck="true" aria-label="Writing area"
       placeholder="✍ Write here with Apple Pencil: as much as you like, on as many lines as you like"></textarea>
     <div class="jn-padbar"><span>It goes on the ${page ? 'page' : 'day'} as new lines when you tap ↵ Add, press Return, or tap anywhere else.</span><button type="button" class="jn-padadd">↵ Add</button></div>
-  </div>` : '';
+  </div>` : '<button type="button" class="jn-newline">＋ New line</button>';
 let counts = new Map();
 function itemEl(it, only, page = false) {
   const li = document.createElement('li');
@@ -669,7 +669,7 @@ export function wireJournal(box, getCtx) {
     const li = e.target.closest('.jn-item');
     if (li && !e.target.closest('.jn-ta')) { edit(li.dataset.id, null); return; }
     // below the last line: write at its end (or on a new line, if the last one has text)
-    if (e.target === box || e.target.classList.contains('jn-items')) {
+    if (e.target === box || e.target.classList.contains('jn-items') || e.target.classList.contains('jn-newline')) {
       const list = items(), last = list[list.length - 1];
       if (last.text.trim()) { c.change(); const ni = newItem('', 0); list.push(ni); redraw(ni.id, 0); c.saved(); } else edit(last.id);
     }
