@@ -417,6 +417,7 @@ export function wireJournal(box, getCtx) {
   function commit() {
     acClose();
     if (!editing) return;
+    if (!isOutline(ctx().note)) { editing = null; return; }          // its page was left already (the line is saved as it's typed)
     const { id } = editing, it = items()[find(id)], li = liOf(id);
     editing = null;
     if (it && li) fillItem(li, it, items().length === 1, isPage(ctx().note));

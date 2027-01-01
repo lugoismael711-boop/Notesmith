@@ -2,6 +2,8 @@
 // Run: node tests/list.test.js  (with the app served on URL)
 const { chromium, devices } = require('playwright');
 const URL_ = process.env.URL || 'http://localhost:8765/', J = JSON.stringify, YEAR = new Date().getFullYear();
+/** These look at the list with every document in it (Sort › Projects’ documents here too). tests/project.test.js has a project's documents on its page only. */
+const launch = async (o) => { const b = await chromium.launch(o), make = b.newContext.bind(b); b.newContext = async (x) => { const c = await make(x); await c.addInitScript(() => { try { if (localStorage.getItem('projDocs') === null) localStorage.setItem('projDocs', 'list'); } catch { /* about:blank */ } }); return c; }; return b; };
 let failed = 0;
 const ok = (c, m, x) => { console.log((c ? '  ✓ ' : '  ✗ ') + m + (c || x === undefined ? '' : '  → ' + J(x))); if (!c) failed++; };
 const W = '45 Malta - Weekly Team Check-In';
@@ -77,7 +79,7 @@ async function many(browser) {
   ok(await p.locator('.nd-series').count() === 21 && ms < 150 && !errs.length, `600 more meetings: drawn in ${Math.round(ms)} ms`, [ms, errs]);
 }
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await launch();
   await Promise.all([computer(browser), phone(browser), many(browser)]);
   await browser.close();
   console.log(failed ? `\n${failed} failed` : '\nAll passed');

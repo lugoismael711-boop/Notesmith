@@ -127,7 +127,7 @@ async function trash(browser) {
   });
   await p.goto('about:blank'); await p.goto(URL_); await p.waitForFunction(() => window.__notesmith && window.__notesmith.notes.length === 5); await signIn(a); await a.sync();
   const b = await open(browser, g, { viewport: { width: 1200, height: 800 } }, g.client); await signIn(b); await b.sync(); await a.sync();
-  for (const id of ['k2', 'k3', 'k4', 'pg']) { await p.evaluate((i) => { location.hash = '#/n/' + i; }, id); await p.waitForFunction((i) => window.__notesmith.current && window.__notesmith.current.id === i, id); await p.click('#note-menu'); await p.click('.menu [data-v="delete"]'); await p.click('.dlg button[value="ok"]'); await p.waitForFunction((i) => !window.__notesmith.notes.some((n) => n.id === i) && !location.hash.slice(1), id); }
+  for (const id of ['k2', 'k3', 'k4', 'pg']) { await p.evaluate((i) => { location.hash = '#/n/' + i; }, id); await p.waitForFunction((i) => window.__notesmith.current && window.__notesmith.current.id === i, id); await p.click('#note-menu'); await p.click('.menu [data-v="delete"]'); await p.click('.dlg button[value="ok"]'); await p.waitForFunction((i) => !window.__notesmith.notes.some((n) => n.id === i) && !/^#.n/.test(location.hash), id); }
   await a.sync(); await b.sync(); ok((await projects(a)) === 'k1:45 Malta' && (await projects(b)) === 'k1:45 Malta' && !g.drive.has('documents/doc-k2.json'), 'deleted on the phone: gone on both', [await projects(a), await projects(b)]);
   for (const f of g.files.values()) if (/^pic\./.test(f.name)) f.trashed = true;                     // the photo's file thrown out in Drive too
   await b.p.evaluate(async () => { const m = await import('./js/db.js'); await m.media.delete('pic'); });

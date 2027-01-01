@@ -22,7 +22,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.58.0';
+export const VERSION = '1.59.0';
 
 // ---------- state ----------
 
@@ -851,7 +851,15 @@ const SORTS = [
   { id: 'type', label: 'Type', menu: 'Type' },
   { id: 'project', label: 'Project', menu: 'Project' },
 ];
-const sortMode = () => SORTS.find((x) => x.id === pref('sort', 'created')) || SORTS[0];
+/** A project's documents are on its page only (the default), or in the list as well. Searching finds them either way. */
+const projApart = () => pref('projDocs', 'apart') !== 'list';
+/** The project a document is kept with: its own; a page's, by its title; a kept agenda goes with its minutes (one whose minutes are gone stays in the list). '' for none. */
+function projectOf(n) {
+  if (!n || J.isJournal(n)) return '';
+  if (n.agendaOf) return projectOf(all.find((x) => x.id === n.agendaOf && !x.agendaOf));
+  return n.project || (J.isPage(n) ? projectNamed(n.title) : '');
+}
+const sortMode = () => SORTS.find((x) => x.id === pref('sort', 'created') && !(x.id === 'project' && projApart())) || SORTS[0];
 function syncSortLabel() { $('#sort-label').textContent = sortMode().label; }
 
 const newestFirst = (a, b) => (b.created > a.created ? 1 : b.created < a.created ? -1 : 0);
@@ -944,12 +952,13 @@ function renderList() {
   const folders = allFolders(), flat = flatList();
   if (here && !folders.includes(here)) here = '';
   const inFolders = !words.length && !flat;            // looking in a folder (not searching, not every folder at once)
-  const shown = all.filter((n) => (words.length ? words.every((w) => searchText(n).includes(w)) : !J.isJournal(n) && (flat || (n.folder || '') === here)));
+  const away = new Set(!words.length && projApart() ? all.filter(projectOf) : []);       // on their project's page
+  const shown = all.filter((n) => (words.length ? words.every((w) => searchText(n).includes(w)) : !J.isJournal(n) && !away.has(n) && (flat || (n.folder || '') === here)));
   const ul = $('#note-list'), details = listDetails();
   ul.classList.toggle('details', details);
   renderFolderBar(inFolders && (here || folders.length));
   const counts = new Map();
-  if (inFolders) for (const n of all) if (n.folder && !J.isJournal(n)) for (const f of folders) if (within(n.folder, f)) counts.set(f, (counts.get(f) || 0) + 1);
+  if (inFolders) for (const n of all) if (n.folder && !J.isJournal(n) && !away.has(n)) for (const f of folders) if (within(n.folder, f)) counts.set(f, (counts.get(f) || 0) + 1);
   const subs = inFolders ? folders.filter((f) => parentOf(f) === here) : [];
   const drag = IS_DESKTOP ? ' draggable="true"' : '';
   let lastGroup = null;
@@ -975,14 +984,17 @@ function renderList() {
   }).join(''));
   const docs = all.filter((n) => !J.isJournal(n)).length;      // the journal's days are kept apart (📅 Today), but found by search
   $('#list-empty').hidden = docs > 0 || !!words.length || !!here || subs.length > 0;
-  const count = $('#note-count'), k = inFolders && folders.length ? shown.length : docs;
+  const count = $('#note-count'), k = inFolders && folders.length ? shown.length : docs - away.size;
   count.textContent = words.length ? `${shown.length} found` : k ? `${k} document${k === 1 ? '' : 's'}` : '';
   if (curProject) drawProject();
   const fb = $('#folder-bar');                    // with folders, the count goes on their row (the tools row is full)
   if (!fb.hidden) fb.insertAdjacentHTML('beforeend', `<span class="fb-count">${esc(count.textContent)}</span>`);
   count.hidden = !fb.hidden;
   if (words.length && !shown.length) ul.innerHTML = projectList(words, inFolders) + `<li class="no-match">No notes match “${esc(q)}”.</li>`;
-  else if (inFolders && here && !shown.length && !subs.length) {
+  else if (away.size && !shown.length && !subs.length) {
+    const its = [...new Set([...away].filter((n) => !here || (n.folder && within(n.folder, here))).map(projectOf))];
+    ul.insertAdjacentHTML('beforeend', `<li class="no-match">${!here || its.length ? `Your documents are in ${here && its.length === 1 ? `the project ${esc(its[0])}` : 'their projects'}${here ? '' : ', above'}.` : 'Nothing filed here yet.'}</li>`);
+  } else if (inFolders && here && !shown.length && !subs.length) {
     ul.innerHTML = `<li class="no-match">Nothing filed here yet. ${IS_DESKTOP ? 'Drag documents onto the folder, or use' : 'Use'} ⋯ › Move to folder on a document, or ＋ New to start one here.</li>`;
   }
   for (const img of $$('img[data-media]', ul)) {
@@ -993,10 +1005,12 @@ function renderList() {
 $('#search').addEventListener('input', renderList);
 $('#sort-btn').addEventListener('click', async (e) => {
   const m = sortMode().id;
-  const v = await menu(e.currentTarget, [{ note: 'Sort by' }, ...SORTS.map((x) => ({ label: x.menu, value: 'sort:' + x.id, checked: x.id === m })),
+  const v = await menu(e.currentTarget, [{ note: 'Sort by' }, ...SORTS.filter((x) => x.id !== 'project' || !projApart()).map((x) => ({ label: x.menu, value: 'sort:' + x.id, checked: x.id === m })),
     ...(allFolders().length ? ['-', { label: 'Every folder’s documents together', value: 'flat', checked: flatList() }] : []),
+    '-', { label: 'Projects’ documents here too', value: 'projdocs', checked: !projApart() },
     '-', { note: 'Show as' }, { label: 'Details: a line each, by series', value: 'view:details', checked: listDetails() }, { label: 'Cards', value: 'view:cards', checked: !listDetails() }]);
   if (!v) return;
+  if (v === 'projdocs') { setPref('projDocs', projApart() ? 'list' : 'apart'); syncSortLabel(); if (cur) renderInfo(); renderList(); $('#note-list').scrollTop = 0; return; }
   if (v === 'flat') { setPref('flatList', flatList() ? 'off' : 'on'); renderList(); $('#note-list').scrollTop = 0; return; }
   if (v.startsWith('view:')) { setPref('listView', v.slice(5)); renderList(); $('#note-list').scrollTop = 0; return; }
   sortBy(v.slice(5));
@@ -1205,7 +1219,7 @@ $('#note-list').addEventListener('dragstart', (e) => {
   document.body.classList.add('dragging-note');
 });
 document.addEventListener('dragend', () => { document.body.classList.remove('dragging-note'); for (const x of $$('.drop-on')) x.classList.remove('drop-on'); });
-const folderUnder = (e) => e.target.closest && e.target.closest('.folder-item, .fb-crumb');
+const folderUnder = (e) => e.target.closest && e.target.closest('.folder-item, .fb-crumb, .pl-i[data-open-project]');
 for (const box of [$('#note-list'), $('#folder-bar')]) {
   box.addEventListener('dragover', (e) => {
     const t = folderUnder(e);
@@ -1221,7 +1235,8 @@ for (const box of [$('#note-list'), $('#folder-bar')]) {
     if (!t || !id) return;
     e.preventDefault();
     t.classList.remove('drop-on');
-    const n = all.find((x) => x.id === id), to = t.dataset.folder;
+    const n = all.find((x) => x.id === id), to = t.dataset.folder, project = t.dataset.openProject;
+    if (project) { if (n && !n.agendaOf && rosterKey(n.project) !== rosterKey(project)) toast(`It’s in ${project} now`, 'Undo', putIn([n], project)); return; }
     if (n && (n.folder || '') !== to) moveNotes([n], to);
   });
 }
@@ -1279,7 +1294,7 @@ function renderInfo() {
   pr.title = 'Open the project’s page';
   $('#note-date').textContent = new Date(cur.created).toLocaleDateString([], { dateStyle: 'medium' });
   const fo = $('#note-folder');
-  fo.hidden = !(cur.folder || allFolders().length);
+  fo.hidden = !(cur.folder || allFolders().length) || (projApart() && !!projectOf(cur));
   fo.textContent = '📁 ' + (cur.folder ? folderLabel(cur.folder) : 'No folder');
   fo.title = 'Move to a folder';
   $('#to-minutes').hidden = t.id !== 'agenda' || !!cur.agendaOf;      // after the meeting: the agenda becomes the minutes
@@ -4095,8 +4110,19 @@ function route() {
   if (cur && id === cur.id) return;  // already open
   openNote(id);
 }
-addEventListener('hashchange', route);
-$('#back').addEventListener('click', () => { if (history.length > 1 && location.hash) history.back(); else location.hash = ''; });
+let cameFrom = '';          // the page before this one ('' for the list)
+addEventListener('hashchange', (e) => { cameFrom = (e.oldURL || '').split('#')[1] || ''; route(); });
+const projectHash = (name) => '#/p/' + encodeURIComponent(name);
+/** From a project's document to its project: where it's kept. */
+function backToProject(name) {
+  const from = /^\/p\/(.+)$/.exec(cameFrom);
+  let was = ''; try { was = from ? decodeURIComponent(from[1]) : ''; } catch { /* not one of ours */ }
+  if (was && rosterKey(was) === rosterKey(name)) history.back(); else location.replace(projectHash(name));
+}
+$('#back').addEventListener('click', () => {
+  const its = projApart() && cur ? projectOf(cur) : '';
+  if (its && !cameFrom) return backToProject(its);          // opened from the list, or just made: it isn't in the list
+  if (history.length > 1 && location.hash) history.back(); else location.hash = ''; });
 
 $('#note-title').addEventListener('input', (e) => {
   if (!cur) return;
@@ -6230,7 +6256,7 @@ function projectData(name) {
   const notes = [...docs.filter((n) => !isMeeting(n)).map((n) => ({ note: n.id, title: noteTitle(n), small: [J.isPage(n) ? 'Page' : typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: J.isPage(n) ? n.updated || n.created : n.created })),
     ...filed.lines.map((l) => ({ note: l.note.id, line: l.item.id, title: lineText(l.text), done: l.done, small: fromWhere(l.note), at: dayIn(l.note) }))];
   const came = (n) => { const p = meetingOf(n).attendees, m = p.filter((a) => a.at); return m.length ? `${m.filter((a) => a.at !== 'absent').length} attended` : p.length ? many(p.length, 'person').replace('persons', 'people') : ''; };
-  const meetings = meets.filter((n) => !next || n.id !== next.id).map((n) => { const c = openActions(n); return { note: n.id, title: noteTitle(n), small: [typeOf(n).id === 'agenda' ? 'Agenda' : 'Minutes', came(n), typeOf(n).id === 'agenda' && c && `${c} open`].filter(Boolean).join(' · '), at: meetingDate(n) }; });
+  const meetings = meets.filter((n) => !next || n.id !== next.id).map((n) => { const c = openActions(n); return { note: n.id, title: noteTitle(n), small: [typeOf(n).id === 'agenda' ? 'Agenda' : 'Minutes', came(n), typeOf(n).id === 'agenda' && c && `${c} open`].filter(Boolean).join(' · '), at: meetingDate(n), copy: (agendaCopyOf(n) || {}).id || '' }; });
   const series = new Set(meets.map(seriesKey)).size, last = [...docs.map((n) => n.updated || n.created), ...filed.lines.map((l) => dayIn(l.note))].sort().pop();
   const count = docs.length + filed.lines.length;
   return {
@@ -6362,12 +6388,13 @@ projBox.addEventListener('click', async (e) => {
 });
 /** The projects, for the list: { name, open, late }, the one last worked on (or added here) first. One that was added shows with nothing in it yet. */
 function projectsInUse() {
-  const by = new Map(), at = (n) => n.updated || n.created || '', add = (name, when) => { const k = rosterKey(name), e = by.get(k); if (!e) by.set(k, { name, when, open: 0, late: 0 }); else if (when > e.when) e.when = when; };
+  const by = new Map(), at = (n) => n.updated || n.created || '', add = (name, when) => { const k = rosterKey(name), e = by.get(k); if (!e) by.set(k, { name, when, open: 0, late: 0, docs: 0 }); else if (when > e.when) e.when = when; };
   for (const n of all) if (n.project && !n.agendaOf) add(n.project, at(n));
   const bare = savedProjects().filter((p) => !by.has(rosterKey(p))), added = projAddedAt(), rest = new Set(bare.filter(PR.canTag).map(rosterKey));      // (lines can be filed under these)
   for (const p of abc(bare)) add(p, added[rosterKey(p)] || '');
   if (rest.size) for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) if (it.text.includes('[[')) for (const m of it.text.matchAll(/\[\[([^\]]+)\]\]/g)) if (rest.has(rosterKey(m[1]))) add(projectNamed(m[1]), at(n));
   if (!by.size) return [];
+  for (const n of all) { const e = !n.agendaOf && by.get(rosterKey(projectOf(n))); if (e) e.docs++; }
   for (const { a, n } of standingItems()) { const e = a.status !== 'closed' && by.get(rosterKey(n.project)); if (e) { e.open++; if (isOverdue(a)) e.late++; } }
   return [...by.values()].sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0));
 }
@@ -6377,9 +6404,9 @@ function projectList(words, inFolders) {
   if (!words.length && inFolders && here) return '';
   const list = projectsInUse().filter((p) => words.every((w) => p.name.toLowerCase().includes(w)));
   if (!list.length && words.length) return '';
-  const on = list.findIndex((p) => rosterKey(p.name) === rosterKey(curProject));       // the one that's open is always among them
+  const open = curProject || (projApart() ? projectOf(cur) : ''), on = list.findIndex((p) => rosterKey(p.name) === rosterKey(open));       // the one that's open (or whose document is) is always among them
   if (!allProjs && on >= PROJECTS_SHOWN) list.splice(PROJECTS_SHOWN - 1, 0, ...list.splice(on, 1));
-  return PR.projectRows(list, { on: curProject, folded: !words.length && pref('projFold', 'off') === 'on', max: allProjs || words.length ? 0 : list.length === PROJECTS_SHOWN + 1 ? 0 : PROJECTS_SHOWN });
+  return PR.projectRows(list, { on: open, folded: !words.length && pref('projFold', 'off') === 'on', max: allProjs || words.length ? 0 : list.length === PROJECTS_SHOWN + 1 ? 0 : PROJECTS_SHOWN });
 }
 /** When a project was added on this device: { key: time }. */
 function projAddedAt() { try { const o = JSON.parse(pref('projAt', '{}')); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
@@ -6444,17 +6471,42 @@ function removeProject(name) {
     renderList();
   });
 }
+/** Put documents in a project ('' takes them out), a kept agenda with its minutes. Returns what undoes it. */
+function putIn(list, project) {
+  const copies = all.filter((n) => n.agendaOf && list.some((m) => m.id === n.agendaOf) && !list.includes(n)), before = [...list, ...copies].map((n) => [n, n.project || '', n.updated]), t = now();
+  const set = (n, p, at) => { if (p || !J.isPage(n)) n.project = p; else delete n.project; if (n === cur) save(); n.updated = at; if (n !== cur) noteStore.put(JSON.parse(JSON.stringify(n))); };
+  const draw = () => { if (cur) renderInfo(); renderList(); drawProject(); };
+  if (project) rememberProject(project);
+  for (const [n] of before) set(n, project, t);
+  draw();
+  return () => { for (const [n, p, at] of before) set(n, p, at); draw(); };
+}
+/** Pick a project for a document, from a menu under `anchor`. */
+async function moveToProject(anchor, n) {
+  const on = rosterKey(n.project), names = abc(allProjects());
+  const v = await menu(anchor, [{ note: 'Move to a project' }, ...names.slice(0, 60).map((x) => ({ label: x, value: 'p:' + x, checked: rosterKey(x) === on })), '-', { label: '＋ New project…', value: 'new' }, ...(on ? [{ label: `Take it out of ${n.project}`, value: 'out' }] : [])]);
+  if (!v) return;
+  let to = v.startsWith('p:') ? v.slice(2) : '';
+  if (v === 'new') { const typed = await askProjectName('New project'); if (!typed) return; to = projectNamed(typed) || typed; }
+  if (rosterKey(to) === on) return;
+  const was = n.project, undo = putIn([n], to);
+  toast(to ? `It’s in ${to} now` : `Taken out of ${was}`, 'Undo', undo);
+}
 /** Documents that left a folder together (it was deleted): changed at the same moment, and in no folder. [[documents]], the latest first. */
 function leftTogether() {
   const list = all.filter((n) => !n.folder && !J.isJournal(n) && n.updated).sort((a, b) => (a.updated < b.updated ? 1 : -1)), out = [];
   for (const n of list) { const g = out[out.length - 1]; if (g && Math.abs(Date.parse(g[g.length - 1].updated) - Date.parse(n.updated)) < 500) g.push(n); else out.push([n]); }
   return out.filter((g) => g.length > 1);
 }
-/** Those with no project, whose folder had this project's documents too (and which weren't turned down). */
-function leftOut(project) {
-  const k = rosterKey(project), skip = new Set(JSON.parse(pref('leftSkip', '[]')));
-  return leftTogether().filter((g) => g.some((n) => rosterKey(n.project) === k)).flat().filter((n) => !n.project && !n.agendaOf && !skip.has(n.id));
+/** Is the project's name in this title? (“45 Malta site visit”) */
+function namesProject(title, k) { const t = rosterKey(title), i = k.length > 2 ? t.indexOf(k) : -1; return i >= 0 && !/[\p{L}\p{N}]/u.test((t[i - 1] || '') + (t[i + k.length] || '')); }
+/** Those with no project that seem to be this one's: their folder had its documents too, or its name is in their title. */
+function seemsIts(project) {
+  const k = rosterKey(project), left = new Set(leftTogether().filter((g) => g.some((n) => rosterKey(n.project) === k)).flat());
+  return all.filter((n) => !projectOf(n) && !J.isJournal(n) && !n.agendaOf && (left.has(n) || namesProject(n.title, k)));
 }
+/** …which weren't turned down. */
+function leftOut(project) { const skip = new Set(JSON.parse(pref('leftSkip', '[]'))); return seemsIts(project).filter((n) => !skip.has(n.id)); }
 /**
  * Documents to put in a project: the ones that were in a deleted folder with its own first, then the rest, then the deleted
  * ones still in Drive's bin. `project` '': just those, to bring back.
@@ -6462,7 +6514,7 @@ function leftOut(project) {
 async function bringIn(project = '') {
   const k = rosterKey(project), mine = (n) => !!k && (rosterKey(n.project) === k || (J.isPage(n) && rosterKey(n.title) === k));
   const free = project ? all.filter((n) => !J.isJournal(n) && !n.agendaOf && !mine(n)).sort((a, b) => ((a.updated || '') < (b.updated || '') ? 1 : -1)) : [];
-  const sets = project ? leftTogether() : [], first = sets.filter((g) => g.some(mine)).flat().filter((n) => free.includes(n));
+  const sets = project ? leftTogether() : [], its = project ? seemsIts(project) : [], first = free.filter((n) => its.includes(n) || sets.some((g) => g.includes(n) && g.some(mine)));
   const others = sets.filter((g) => !g.some((n) => mine(n) || n.project)).map((g) => g.filter((n) => free.includes(n))).filter((g) => g.length > 1), rest = free.filter((n) => !first.includes(n) && !others.some((g) => g.includes(n)));
   const row = (id, n, on, kind) => `<li><label><input type="checkbox" value="${esc(id)}" ${on ? 'checked' : ''}><span><b>${esc(noteTitle(n))}</b><small>${esc([kind || (J.isPage(n) ? 'Page' : typeOf(n).label), n.project && rosterKey(n.project) !== k ? n.project : '', numDate(n.updated || n.created)].filter(Boolean).join(' · '))}</small></span></label></li>`;
   const part = (id, title, rows) => `<div class="br-h"><h3>${esc(title)}</h3><button type="button" data-all="${id}">Select all</button></div><ul class="br-l" data-part="${id}">${rows.join('')}</ul>`;
@@ -6470,7 +6522,7 @@ async function bringIn(project = '') {
   const r = await dialog({
     title: project ? `Add documents to ${project}` : 'Recently deleted',
     cls: 'dlg-wide br-dlg',
-    body: `${first.length ? part('left', 'Were in a folder with this project’s documents', first.map((n) => row(n.id, n, !n.project))) : ''}
+    body: `${first.length ? part('left', 'In its folder before, or with its name', first.map((n) => row(n.id, n, !n.project))) : ''}
       ${others.map((g, i) => part('set' + i, 'Were in a folder together', g.map((n) => row(n.id, n, false)))).join('')}
       ${rest.length ? part('rest', first.length || others.length ? 'Other documents' : 'Not in this project', rest.map((n) => row(n.id, n, false))) : ''}
       <div class="br-bin"></div>`,
@@ -6500,7 +6552,7 @@ async function bringIn(project = '') {
         if (!l) return note(`A deleted note stays in ${S.words().place}’s recycle bin for a while. Restore it there, and it comes back here by itself.`);
         gone = l;
         if (!l.length) return note(`None in ${S.words().place}’s trash. A note stays there for 30 days after it’s deleted.`);
-        const its = (x) => rosterKey(x.doc.project) === k || (x.doc.folder || '').split('/').some((f) => rosterKey(f) === k);
+        const its = (x) => rosterKey(x.doc.project) === k || (!x.doc.project && namesProject(x.doc.title, k)) || (x.doc.folder || '').split('/').some((f) => rosterKey(f) === k);
         const left = k ? [...all.filter((n) => mine(n) && !n.folder), ...l.filter((x) => its(x) && !x.doc.folder)].map((n) => Date.parse(n.updated)) : [];      // left a folder with them, then was deleted
         const was = (x) => !!k && (its(x) || (!x.doc.project && !x.doc.folder && left.some((t) => Math.abs(t - Date.parse(x.updated)) < 500)));
         bin.innerHTML = part('bin', `Deleted, still in ${S.words().place}’s trash`, [...l].sort((a, b) => was(b) - was(a)).map((x) => row('bin:' + x.key, { ...x.doc, updated: x.updated }, was(x), x.key.startsWith('page-') ? 'Page' : x.doc.agendaOf ? 'Agenda as it was' : '')));
@@ -6510,13 +6562,7 @@ async function bringIn(project = '') {
   });
   if (r.value !== 'ok') return;
   const ids = new Set($$('.br-l input:checked', r.form).map((x) => x.value)), back = gone.filter((x) => ids.has('bin:' + x.key));
-  const put = all.filter((n) => ids.has(n.id)), copies = all.filter((n) => n.agendaOf && put.some((m) => m.id === n.agendaOf) && rosterKey(n.project) !== k), before = [...put, ...copies].map((n) => [n, n.project || '', n.updated]);
-  const store = (n) => { if (n === cur) save(); else noteStore.put(JSON.parse(JSON.stringify(n))); };
-  if (project && put.length) {
-    rememberProject(project);
-    const t = now();
-    for (const [n] of before) { n.project = project; n.updated = t; store(n); }
-  }
+  const put = all.filter((n) => ids.has(n.id)), undo = project && put.length ? putIn(put, project) : null;
   let bad = null;
   const came = [];
   if (back.length) toast(`Bringing back ${back.length} note${back.length === 1 ? '' : 's'}…`, null, null, 60000);
@@ -6528,12 +6574,7 @@ async function bringIn(project = '') {
   const c = put.length + came.length;
   if (bad) return toast(`${came.length} of ${back.length} brought back. ${bad.message || 'Try again'}`, 'Try again', () => bringIn(project), 12000);
   if (!c) return;
-  toast(project ? `${c} document${c === 1 ? ' is' : 's are'} in ${project}` : `${c} note${c === 1 ? '' : 's'} restored`, came.length ? null : 'Undo', came.length ? null : () => {
-    for (const [n, p, at] of before) { if (p || !J.isPage(n)) n.project = p; else delete n.project; n.updated = at; store(n); }
-    if (cur) renderInfo();
-    renderList();
-    drawProject();
-  });
+  toast(project ? `${c} document${c === 1 ? ' is' : 's are'} in ${project}` : `${c} note${c === 1 ? '' : 's'} restored`, came.length ? null : 'Undo', came.length ? null : undo);
 }
 /** 🔍 in a project: its documents and the lines filed under it, with every word typed (nothing typed: the latest). */
 function projectResults(q, name) {
@@ -7397,7 +7438,8 @@ $('#note-menu').addEventListener('click', async (e) => {
   const secs = sectionsOf(cur.blocks), tl = typeOf(cur).label, tpl = templateFor(cur.type), own = Array.isArray(savedTemplates()[cur.type]);
   const v = await menu(e.currentTarget, [
     { label: 'ⓘ Document info…', value: 'info' },
-    { label: '📁 Move to folder…', value: 'move' },
+    ...(cur.agendaOf ? [] : [{ label: cur.project ? '🗂 Move to another project…' : '🗂 Move to a project…', value: 'project' }]),
+    ...(projApart() && projectOf(cur) ? [] : [{ label: '📁 Move to folder…', value: 'move' }]),
     ...(typeOf(cur).id === 'agenda' && !cur.agendaOf ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
     ...(cur.agendaOf && all.some((x) => x.id === cur.agendaOf) ? [{ label: '→ Open the minutes', value: 'open:' + cur.agendaOf }] : []),
     ...(agendaCopyOf(cur) ? [{ label: '📄 The agenda, as it was', value: 'open:' + agendaCopyOf(cur).id }] : []),
@@ -7420,6 +7462,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   ]);
   if (v === 'info') editInfo();
   else if (v === 'move') moveToFolder($('#note-menu'), cur);
+  else if (v === 'project') moveToProject($('#note-menu'), cur);
   else if (v === 'to-minutes') toMinutes();
   else if (v && v.startsWith('open:')) location.hash = '#/n/' + v.slice(5);
   else if (v === 'next-meeting') nextInSeries(cur);
@@ -7451,11 +7494,11 @@ $('#note-menu').addEventListener('click', async (e) => {
     try { await copyNote(cur); toast('Copied'); } catch { toast('Could not copy'); }
   } else if (v === 'delete') {
     if (!(await confirmBox(`Delete “${noteTitle(cur)}”?`))) return;
-    const n = cur;
+    const n = cur, its = projApart() ? projectOf(n) : '';
     clearTimeout(saveT); saveT = null;
     all = all.filter((x) => x !== n);
     await noteStore.delete(n.id);
-    location.hash = '';
+    if (its) backToProject(its); else location.hash = '';
     toast('Note deleted', 'Undo', async () => { all.push(n); await noteStore.put(n); location.hash = '#/n/' + n.id; });
   }
 });

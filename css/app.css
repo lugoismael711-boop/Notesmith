@@ -1704,7 +1704,8 @@ button.wt-who:hover { color: var(--accent); }
 .pl-h { display: flex; justify-content: space-between; flex: 1; min-width: 0; padding: 7px 11px; background: none; color: #5e5028; font: 700 11px/1.5 var(--font); letter-spacing: 0.07em; text-transform: uppercase; } .pl-h:disabled { opacity: 1; cursor: default; } .pl-h i { font-style: normal; }
 .pl-i { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 7px 11px; border-top: 1px solid #e0cf9c; text-align: left; font: 14px/1.35 var(--font); color: inherit; }
 .pl-i:hover { background: rgba(255, 255, 255, 0.35); } .pl-i.current { background: #fffaf0; box-shadow: inset 4px 0 0 var(--accent); }
-.pl-i b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pl-i i { font-style: normal; font-size: 12px; color: #5f5f64; } .pl-i em { font-style: normal; font-size: 12px; font-weight: 700; color: #b3261e; }
+.pl-i small { flex: none; font-size: 12px; color: #6a5c33; } .pl-i span { flex: 1; } .pl-i.drop-on { outline: 2px dashed var(--accent); outline-offset: -3px; } .pp-copy .pp-t { font-size: 14px; color: #5f5f64; } .pp-copy .pp-r { padding-left: 14px; }
+.pl-i b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pl-i i { font-style: normal; font-size: 12px; color: #5f5f64; } .pl-i em { font-style: normal; font-size: 12px; font-weight: 700; color: #b3261e; }
 .pl-more { justify-content: center; color: #6a4a14; font-weight: 600; }
 @media (pointer: coarse) { .pl-i { min-height: 44px; } .pl-h { padding: 11px; min-height: 44px; align-items: center; } .pl-add { padding: 0 16px; font-size: 13px; } }
 /* a project's documents put back, and deleted notes restored */
