@@ -70,7 +70,28 @@ export function mergeLines(base, m, t, mineNewer) {
   }
 }
 
-/** A text with its formatting (o.text and o.fmt, or o.note and o.noteFmt), merged into `out`. */
+/** What's written beside each line of a text (the Meeting pad's column: o.side, one for each line), for the lines it was merged into. */
+function mergeSide(out, b, m, t, rows, c) {
+  delete out.side;
+  const of = (o) => ({ l: String((o && o.text) || '').split('\n'), s: (o && Array.isArray(o.side) && o.side) || [] }), B = of(b), M = of(m), T = of(t);
+  if (!M.s.length && !T.s.length) return;
+  const mt = new Map(common(M.l, T.l)), tm = new Map([...mt].map(([x, y]) => [y, x])), mb = new Map(common(M.l, B.l)), tb = new Map(common(T.l, B.l));
+  const side = (rows || M.l.map((_, i) => ['m', i])).map(([w, i]) => {
+    const x = w === 'm' ? i : tm.get(i), y = w === 't' ? i : mt.get(i);
+    const a = x === undefined ? undefined : M.s[x] || '', z = y === undefined ? undefined : T.s[y] || '';
+    if (a === undefined || z === undefined || a === z) return (a === undefined ? z : a) || '';
+    const k = mb.get(x) ?? tb.get(y), was = k === undefined ? undefined : B.s[k] || '';
+    if (was === a) return z;
+    if (was === z) return a;
+    if (!a || !z) return a || z;
+    c.lost = true;
+    return c.mineNewer ? a : z;
+  });
+  while (side.length && !side[side.length - 1]) side.pop();
+  if (side.length) out.side = side;
+}
+
+/** A text with its formatting (o.text and o.fmt, or o.note and o.noteFmt), merged into `out`. → which line came from where, if both changed. */
 function mergeText(out, b, m, t, k, c) {
   const f = k === 'text' ? 'fmt' : k + 'Fmt', get = (o) => ({ s: String((o && o[k]) || ''), fmt: getFmt(o, k) });
   const B = get(b), M = get(m), T = get(t);
@@ -78,15 +99,17 @@ function mergeText(out, b, m, t, k, c) {
   const put = (s, fmt) => { if (s || m[k] !== undefined || t[k] !== undefined) out[k] = s; setFmt(out, fmt, k); };
   if (M.s === T.s) {                             // the same words: whose formatting?
     const mine = same(M.fmt, T.fmt) || same(T.fmt, B.fmt) || (!same(M.fmt, B.fmt) && c.mineNewer);
-    return put(M.s, mine ? M.fmt : T.fmt);
+    put(M.s, mine ? M.fmt : T.fmt);
+    return null;
   }
-  if (b && T.s === B.s && same(T.fmt, B.fmt)) return put(M.s, M.fmt);
-  if (b && M.s === B.s && same(M.fmt, B.fmt)) return put(T.s, T.fmt);
+  if (b && T.s === B.s && same(T.fmt, B.fmt)) { put(M.s, M.fmt); return null; }
+  if (b && M.s === B.s && same(M.fmt, B.fmt)) { put(T.s, T.fmt); return T.s.split('\n').map((_, i) => ['t', i]); }
   const ml = M.s.split('\n'), tl = T.s.split('\n'), rows = mergeLines(b ? B.s.split('\n') : [], ml, tl, c.mineNewer);
   const cut = (s, fmt) => { const ks = spread(s, fmt), res = []; let at = 0; for (const l of s.split('\n')) { res.push(ks.slice(at, at + l.length)); at += l.length + 1; } return res; };
   const mk = cut(M.s, M.fmt), tk = cut(T.s, T.fmt), ks = [];
   const s = rows.map(([w, i], n) => { if (n) ks.push(''); ks.push(...(w === 'm' ? mk : tk)[i]); return (w === 'm' ? ml : tl)[i]; }).join('\n');
   put(s, gather(s, ks));
+  return rows;
 }
 
 /** Fields that only make sense together: both changed, and the newer side's are kept, all of them. */
@@ -107,7 +130,8 @@ function objects(b, m, t, c) {
   const all = [...new Set([...Object.keys(m), ...Object.keys(t)])];
   for (const [k, f] of [['text', 'fmt'], ['note', 'noteFmt']]) {
     if (typeof (m[k] ?? t[k]) !== 'string') continue;
-    mergeText(out, b, m, t, k, c);
+    const rows = mergeText(out, b, m, t, k, c);
+    if (k === 'text' && (m.side || t.side)) { mergeSide(out, b, m, t, rows, c); done.add('side'); }
     for (const x of [k, f, f + 'Of']) done.add(x);
   }
   if ((m.type || t.type) === 'photo') { together(out, b, m, t, PHOTO, c); PHOTO.forEach((k) => done.add(k)); }

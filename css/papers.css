@@ -1,0 +1,102 @@
+/* The papers (js/papers.js): what's drawn on the sheet of a note, in every look. The colors and sizes are set on #note-pane:
+   --rule --margin-line --small --band --heavy, --lt (a line of writing), --box and --inch (graph paper). */
+
+#note-pane[data-sheet] :is(#blocks, .jn-items) { position: relative; --edge: calc(var(--margin) + env(safe-area-inset-left)); }
+#note-pane[data-sheet] :is(#blocks, .jn-items)::before { content: ''; position: absolute; top: 0; bottom: 0; left: var(--edge); width: 1.5px; background: var(--margin-line); pointer-events: none; }
+
+/* in the two notebooks the sheet is the whole page: the paper's own margin is only where you write */
+html:not(.pro) #note-pane[data-sheet] { --out: var(--pl); --in: var(--pl); }
+html:not(.pro) #note-pane[data-sheet] #blocks { --pl: var(--in); margin-left: calc(-1 * (var(--out) + env(safe-area-inset-left))); }
+html:not(.pro) #note-pane:is([data-sheet="notebook"], [data-sheet="eng"]) :is(#blocks, .jn-items)::before { content: none; }
+#note-pane:is([data-sheet="legal"], [data-sheet="cue"], [data-sheet="field"], [data-sheet="fine"], [data-sheet="graph"]) { --mline: var(--margin-line); }
+html:not(.pro) #note-pane:is([data-sheet="legal"], [data-sheet="cue"], [data-sheet="field"], [data-sheet="fine"], [data-sheet="graph"]) #note-page { --margin-line: transparent; }
+html:not(.pro) #note-pane[data-sheet] :is(#blocks, .jn-items) { --margin-line: var(--mline, transparent); }
+html[data-look="paper"] #note-pane:is([data-sheet="cue"], [data-sheet="field"], [data-sheet="fine"], [data-sheet="graph"]) #note-page { background: none; }
+
+/* (their words go further left than the holes of a binder would let them) */
+html:not(.pro) #note-pane:is([data-sheet="cue"], [data-sheet="field"], [data-sheet="fine"], [data-sheet="graph"]) #note-page::after { content: none; }
+
+/* the room above a drawing is part of it: what comes after stays on the lines */
+.blk-ink { display: flow-root; }
+
+/* legal pad: the double margin */
+#note-pane[data-sheet="legal"] :is(#blocks, .jn-items)::before { width: 2px; background: none; border: solid var(--margin-line); border-width: 0 1.3px; }
+
+/* meeting pad: a column to write beside each line */
+#note-pane[data-sheet="cue"] #blocks { --margin: 132px; --in: 146px; }
+#note-pane[data-sheet="cue"] #blocks {
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--b0) + 4px), var(--rule) calc(var(--b0) + 4px), var(--rule) calc(var(--b0) + 5px), transparent calc(var(--b0) + 5px), transparent var(--lt)),
+    linear-gradient(90deg, var(--band) var(--edge), transparent 0);
+}
+.cues { position: absolute; top: 0; left: 0; width: calc(var(--margin) + env(safe-area-inset-left)); height: 0; z-index: 3; }
+.cue-in { position: absolute; left: calc(8px + env(safe-area-inset-left)); right: 4px; width: auto; height: var(--lt); margin: 0; padding: 0 4px; border: 0; outline: 0; border-radius: 4px; background: transparent;
+  font-family: var(--note-font); font-size: calc(var(--fs) * 0.82); line-height: var(--lt); color: color-mix(in srgb, var(--note-ink) 78%, transparent); text-overflow: ellipsis; -webkit-appearance: none; appearance: none; }
+.cue-in:focus { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--note-ink); }
+@media (hover: hover) { .cue-in:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); } }
+@media (max-width: 599px) { #note-pane[data-sheet="cue"] #blocks { --margin: 76px; --in: 84px; } .cue-in { left: calc(4px + env(safe-area-inset-left)); right: 2px; padding: 0 3px; font-size: max(13px, calc(var(--fs) * 0.72)); } }
+
+/* engineer's pad: squares half a line wide, behind the lines */
+#note-pane[data-sheet="eng"] :is(#blocks, .jn-items) {
+  --sq: calc(var(--lt) / 2);
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--b0) + 4px), var(--rule) calc(var(--b0) + 4px), var(--rule) calc(var(--b0) + 5px), transparent calc(var(--b0) + 5px), transparent var(--lt)),
+    linear-gradient(to right, transparent calc(var(--sq) - 1px), var(--small) 0), linear-gradient(to bottom, transparent calc(var(--sq) - 1px), var(--small) 0);
+  background-size: auto, var(--sq) var(--sq), var(--sq) var(--sq);
+  background-position: 0 0, calc(var(--edge) + 1px) 0, 0 calc(var(--b0) + 5px);
+}
+
+/* fine lines, and graph paper: no margin, so the page is as wide as it gets */
+#note-pane:is([data-sheet="fine"], [data-sheet="graph"]) :is(#blocks, .jn-items) { --in: 28px; } #note-pane:is([data-sheet="fine"], [data-sheet="graph"]) :is(#blocks, .jn-items)::before { content: none; }
+@media (max-width: 599px) { #note-pane:is([data-sheet="fine"], [data-sheet="graph"]) :is(#blocks, .jn-items) { --in: 16px; } }
+
+/* graph paper: a tile for each box, so they're in step from edge to edge; the writing sits on the lines */
+#note-pane[data-sheet="graph"] :is(#blocks, .jn-items) {
+  --gx: calc(var(--in) + env(safe-area-inset-left) - 4px); --gy: calc(var(--b0) + 5px);
+  background-image: linear-gradient(to right, transparent calc(var(--box) - 1px), var(--rule) 0), linear-gradient(to bottom, transparent calc(var(--box) - 1px), var(--rule) 0);
+  background-size: var(--box) var(--box); background-position: var(--gx) var(--gy);
+}
+#note-pane.inches[data-sheet="graph"] :is(#blocks, .jn-items) {
+  background-image: linear-gradient(to right, transparent calc(var(--inch) - 1px), var(--heavy) 0), linear-gradient(to bottom, transparent calc(var(--inch) - 1px), var(--heavy) 0),
+    linear-gradient(to right, transparent calc(var(--box) - 1px), var(--rule) 0), linear-gradient(to bottom, transparent calc(var(--box) - 1px), var(--rule) 0);
+  background-size: var(--inch) var(--inch), var(--inch) var(--inch), var(--box) var(--box), var(--box) var(--box); background-position: var(--gx) var(--gy);
+}
+
+/* field book: lines to write on, and squares beside them for the sketch or the photo that goes with it */
+@media (min-width: 600px) {
+  #note-pane[data-sheet="field"] #blocks { --sq: calc(var(--lt) / 2); --in: 26px; display: grid; grid-template-columns: 58% 42%; align-content: start; padding: 0; }
+  #note-pane[data-sheet="field"] #blocks::before { left: 58%; }
+  #note-pane[data-sheet="field"] #blocks::after { content: ''; position: absolute; inset: 0 0 0 58%; pointer-events: none;
+    background-image: linear-gradient(to right, transparent calc(var(--sq) - 1px), var(--small) 0), linear-gradient(to bottom, transparent calc(var(--sq) - 1px), var(--small) 0);
+    background-size: var(--sq) var(--sq); background-position: 0 calc(var(--b0) + 5px); }
+  #note-pane[data-sheet="field"] #blocks > * { grid-column: 1; min-width: 0; margin-left: calc(var(--in) + env(safe-area-inset-left)); margin-right: 14px; }
+  #note-pane[data-sheet="field"] #blocks > .blk-text { margin: 0; } #note-pane[data-sheet="field"] #blocks > .blk-text .tb-ta { padding-right: 14px; }
+  #note-pane[data-sheet="field"] #blocks > :is(.blk-ink, .blk-photo) { grid-column: 2; align-self: end; z-index: 1; margin: 0 14px 0 16px; }
+}
+@media (max-width: 599px) { #note-pane[data-sheet="field"] #blocks { --in: 16px; } #note-pane[data-sheet="field"] #blocks::before { content: none; } }
+
+/* ---------- a day, and a page of lines (Today, Pages) ---------- */
+#note-pane[data-sheet] .jn-items { position: relative; min-height: calc(var(--lt) * 8); margin: 6px calc(-1 * max(var(--pr), env(safe-area-inset-right))) 14px calc(-1 * (var(--pl) + env(safe-area-inset-left)));
+  padding: 0 max(var(--pr), env(safe-area-inset-right)) 0 calc(var(--in) + env(safe-area-inset-left)); background-color: var(--paper); line-height: var(--lt); cursor: text; }
+html.pro #note-pane[data-sheet] .jn-items { border-block: 1px solid var(--k-line); } html:not(.pro) #note-pane[data-sheet] .jn-items { background-color: transparent; }
+#note-pane[data-lines="ruled"][data-sheet]:not([data-sheet="eng"]) .jn-items { background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--b0) + 4px), var(--rule) calc(var(--b0) + 4px), var(--rule) calc(var(--b0) + 5px), transparent calc(var(--b0) + 5px), transparent var(--lt)); }
+#note-pane[data-sheet] .jn-items > .jn-item { padding-top: 0; padding-bottom: 0; min-height: var(--lt); box-sizing: border-box; }
+#note-pane[data-sheet] .jn-items > .jn-item > .jn-md { min-height: var(--lt); } #note-pane[data-sheet] .jn-items :is(.jn-h1, .jn-h2) { line-height: var(--lt); } #note-pane[data-sheet] .jn-items .jn-h1 { font-size: 1.28em; } #note-pane[data-sheet] .jn-items .jn-h2 { font-size: 1.14em; }
+#note-pane[data-sheet] .jn-items > .jn-item > .jn-dot { margin-top: calc(var(--lt) / 2 - 2.5px); } #note-pane[data-sheet] .jn-items > .jn-item > .jn-box { margin-top: calc(var(--lt) / 2 - 8.5px); }
+.pp-dlg h3 { margin: 14px 0 6px; font-size: 13px; color: var(--muted); } .pp-dlg .dlg-buttons { margin-top: 18px; } .pp-dlg .sp-none { background: none; }
+.cue-in.of-head { top: 0; left: calc(8px + env(safe-area-inset-left)); right: auto; width: calc(var(--margin) - 12px); z-index: 3; font-weight: 600; } @media (max-width: 599px) { .cue-in.of-head { left: 4px; width: calc(var(--margin) - 6px); } }
+
+/* ---------- picking one (Style) ---------- */
+.sp-graphs { grid-template-columns: repeat(4, 1fr); }
+.sp-paper[data-sheet="legal"] { background-image: linear-gradient(90deg, transparent 11px, var(--pmargin) 11px 12px, transparent 12px 14px, var(--pmargin) 14px 15px, transparent 15px), repeating-linear-gradient(to bottom, transparent 0 10px, var(--prule) 10px 11px); }
+.sp-paper[data-sheet="cue"] { background-image: repeating-linear-gradient(to bottom, transparent 0 10px, var(--prule) 10px 11px), linear-gradient(90deg, var(--pband) 24px, var(--pmargin) 24px 25px, transparent 25px); }
+.sp-paper[data-sheet="eng"] { background-image: linear-gradient(90deg, transparent 12px, var(--pmargin) 12px 13px, transparent 13px), repeating-linear-gradient(to bottom, transparent 0 11px, var(--prule) 11px 12px), linear-gradient(to right, transparent 5px, var(--psmall) 0), linear-gradient(to bottom, transparent 5px, var(--psmall) 0); background-size: auto, auto, 6px 6px, 6px 6px; }
+.sp-paper[data-sheet="field"] { background-image: linear-gradient(90deg, var(--pbg) 58%, var(--pmargin) 58% calc(58% + 1px), transparent 0), linear-gradient(to right, transparent 5px, var(--psmall) 0), linear-gradient(to bottom, transparent 5px, var(--psmall) 0); background-size: 100% 0, 6px 6px, 6px 6px; }
+.sp-paper[data-sheet="field"]::before { content: ''; position: absolute; inset: 0 42% 0 0; background: repeating-linear-gradient(to bottom, transparent 0 11px, var(--prule) 11px 12px) var(--pbg); border-right: 1px solid var(--pmargin); }
+.sp-paper[data-sheet="field"] span { position: relative; }
+.sp-paper[data-sheet="fine"] { background-image: repeating-linear-gradient(to bottom, transparent 0 10px, var(--prule) 10px 11px); }
+.sp-paper[data-sheet="graph"] { background-image: linear-gradient(to right, transparent calc(var(--pbox) - 1px), var(--prule) 0), linear-gradient(to bottom, transparent calc(var(--pbox) - 1px), var(--prule) 0); background-size: var(--pbox) var(--pbox); background-position: center top; }
+.sp-graphs .sp-paper span { font-size: 14px; font-weight: 600; }
+.sp-real { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); } .sp-ruler { padding: 0; color: var(--accent); font: inherit; font-weight: 600; }
+/* a ruler, to hold a real one against */
+.rl-box { margin: 14px 0 12px; padding: 0 2px 22px; overflow: hidden; } .rl-r { position: relative; height: 52px; margin: 0 auto; border-top: 1.5px solid currentColor; }
+.rl-r i { position: absolute; top: 0; width: 1px; margin-left: -0.5px; background: currentColor; } .rl-r b { position: absolute; top: 32px; transform: translateX(-50%); font: 600 14px/1.2 var(--font); }
+.rl-s { display: block; width: 100%; height: 34px; margin: 0 0 14px; accent-color: var(--accent); }

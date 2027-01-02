@@ -153,6 +153,7 @@ export function createPad() {
     size = b.dataset.size;
     try { localStorage.setItem('padSize', size); } catch {}
     syncControls();
+    requestDraw();
   });
 
   function measure() {
@@ -193,11 +194,22 @@ export function createPad() {
     g.fillRect(0, 0, cw, ch);
     g.strokeStyle = cs.getPropertyValue('--rule').trim() || '#c9d6e8';
     g.lineWidth = 1;
-    for (let y = RULE * L; y < ch; y += L) {
-      g.beginPath();
-      g.moveTo(0, Math.round(y) + 0.5);
-      g.lineTo(cw, Math.round(y) + 0.5);
-      g.stroke();
+    const y0 = RULE * L, v = (n) => cs.getPropertyValue(n).trim(), across = (y) => { g.beginPath(); g.moveTo(0, Math.round(y) + 0.5); g.lineTo(cw, Math.round(y) + 0.5); g.stroke(); };
+    const squares = (d, color) => {
+      if (!(d > 3)) return;
+      g.strokeStyle = color;
+      for (let y = y0 % d; y < ch; y += d) across(y);
+      for (let x = 0; x < cw; x += d) { g.beginPath(); g.moveTo(Math.round(x) + 0.5, 0); g.lineTo(Math.round(x) + 0.5, ch); g.stroke(); }
+    };
+    // graph paper: its boxes, as much bigger here as the writing is, so a box here is a box on the page
+    const big = L / ((parseFloat(v('--lt')) || L) * (SIZES[size] || SIZES.m)), box = parseFloat(v('--box')) * big;
+    if (box) {
+      squares(box, v('--rule'));
+      if (v('--heavy') && parseFloat(v('--inch')) * big > box * 2.5) squares(parseFloat(v('--inch')) * big, v('--heavy'));
+    } else {
+      if (v('--small')) squares(L / 2, v('--small'));
+      g.strokeStyle = v('--rule') || '#c9d6e8';
+      for (let y = y0; y < ch; y += L) across(y);
     }
     g.lineCap = g.lineJoin = 'round';
     g.strokeStyle = g.fillStyle = color;

@@ -30,6 +30,7 @@ import * as PG from './pages.js';
 import * as CAL from './calendar.js';
 import * as PR from './project.js';
 import * as LK from './looks.js';
+import * as PP from './papers.js';
 import * as MT from './meetings.js';
 import * as DC from './decide.js';
 import * as DL from './delay.js';
@@ -42,7 +43,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, recordingNote, recSeconds, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.73.0';
+export const VERSION = '1.74.0';
 
 // ---------- state ----------
 
@@ -173,18 +174,27 @@ export const INKS = [
 export const PAPERS = {
   cream:  { label: 'Classic cream',  bg: '#fbf6e4', rule: '#a9c2e2', margin: '#e49a9a' },
   white:  { label: 'White',          bg: '#ffffff', rule: '#b4c8e6', margin: '#eba5a5' },
-  yellow: { label: 'Legal pad',      bg: '#fdf2a6', rule: '#8fb3d9', margin: '#d97f7f' },
-  green:  { label: 'Engineer green', bg: '#e8f1de', rule: '#9cc092', margin: '#d99a8a' },
+  yellow: { label: 'Yellow',         bg: '#fdf2a6', rule: '#8fb3d9', margin: '#d97f7f' },
+  green:  { label: 'Pale green',     bg: '#e8f1de', rule: '#9cc092', margin: '#d99a8a' },
   blue:   { label: 'Pale blue',      bg: '#eaf2fb', rule: '#a3bddf', margin: '#e49a9a' },
   aged:   { label: 'Aged parchment', bg: '#ecdcb4', rule: '#b39c6e', margin: '#b8775a' },
+  ...PP.SHEETS,                                       // lined, and graph paper (js/papers.js)
 };
+const TINTS = Object.keys(PAPERS).filter((k) => !PP.SHEETS[k]);      // (the ones that are only a color: the lines on them are yours to pick)
 export const LINES = { ruled: 'Ruled', grid: 'Grid', dots: 'Dots', plain: 'Plain' };
 const BASE_STYLE = { font: 'hand', size: 20, color: '#1a237e', paper: 'cream', lines: 'ruled', spacing: 'compact' };
 /** How far apart the page's lines are, as a share of the font size. */
-export const SPACINGS = { compact: ['Compact', 1.4], normal: ['Normal', 1.55], roomy: ['Roomy', 1.7] };
+export const SPACINGS = { compact: ['Narrow', 1.4], normal: ['College', 1.55], roomy: ['Wide', 1.7] };
 export const FONT_SIZES = [12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48];
 const OLD_SIZES = { s: 17, m: 20, l: 24 };          // notes from version 1.1
 const lineFor = (fs, sp = 'compact') => Math.max(18, Math.round(fs * (SPACINGS[sp] || SPACINGS.compact)[1]));
+/** A note's lines, in pixels: on graph paper they sit on its boxes; with squares half a line wide, they're an even number. */
+function lineOf(st) {
+  const box = PP.GRAPH[st.paper] && PP.GRAPH[st.paper].box;
+  if (box) return (PP.graphLine(box, st.size, st.spacing) / box) * PP.boxPx(box);
+  const lt = lineFor(st.size, st.spacing);
+  return st.paper === 'eng' || st.paper === 'field' ? lt + (lt % 2) : lt;
+}
 
 function defaultStyle() {
   try { return { ...BASE_STYLE, ...JSON.parse(localStorage.getItem('style') || '{}') }; } catch { return { ...BASE_STYLE }; }
@@ -205,16 +215,30 @@ function noteStyle(n) {
  */
 function shownStyle(st) {
   const own = st.own || {}, pro = LK.isPro(), plain = (k) => pro && st[k] === BASE_STYLE[k] && !own[k], pp = PAPERS[st.paper];
-  const c = pro ? LK.paperFor(pp, plain('paper')) : { bg: agedColor(pp.bg, 'paper'), rule: agedColor(pp.rule, 'rule'), margin: agedColor(pp.margin, 'margin') };
+  const c = PP.SHEETS[st.paper] ? PP.colorsOf(st.paper, LK.look(), agedColor) : pro ? LK.paperFor(pp, plain('paper')) : { bg: agedColor(pp.bg, 'paper'), rule: agedColor(pp.rule, 'rule'), margin: agedColor(pp.margin, 'margin') };
   return { font: plain('font') ? LK.OWN_FONT : FONTS[st.font].css, ink: plain('color') ? LK.ownInk() : pro ? LK.readable(st.color) : agedColor(st.color, 'ink'), ...c, plain };
 }
 
+/** The paper a note is on. A page has its own, and the days share one; they have none until you pick it (⋯ › Paper…). */
+const sheetOf = (n) => (!n || !J.isOutline(n) ? noteStyle(n || { style: defaultStyle() }).paper : J.isJournal(n) ? dayPaper() : PP.SHEETS[n.sheet] ? n.sheet : '');
+const dayPaper = () => { const k = pref('dayPaper', ''); return PP.SHEETS[k] ? k : ''; };
+const OUTLINE_PAPERS = Object.keys(PP.SHEETS).filter((k) => k !== 'cue' && k !== 'field');      // (those two have something beside the lines)
+
 /** Put the note's look on the page: the font, size, ink color, paper and lines. */
 function applyStyle() {
-  const pane = $('#note-pane'), st = noteStyle(cur || { style: defaultStyle() }), s = shownStyle(st);
-  pane.dataset.lines = st.lines;
+  const pane = $('#note-pane'), st = { ...noteStyle(cur || { style: defaultStyle() }) }, lines = cur && J.isOutline(cur);
+  if (lines) st.paper = sheetOf(cur) || (PP.SHEETS[st.paper] ? BASE_STYLE.paper : st.paper);
+  const s = shownStyle(st);
+  const kind = PP.kindOf(st.paper), put = (k, v) => (v ? pane.style.setProperty(k, v) : pane.style.removeProperty(k));
+  if (kind) pane.dataset.sheet = kind; else delete pane.dataset.sheet;
+  pane.dataset.lines = kind === 'graph' ? 'graph' : kind ? 'ruled' : st.lines;
+  put('--small', s.small); put('--band', s.band); put('--heavy', s.heavy);
+  const box = kind === 'graph' ? PAPERS[st.paper].box : 0;
+  put('--box', box && PP.boxPx(box) + 'px'); put('--inch', box && PP.boxPx(box) / box + 'px');
+  pane.classList.toggle('inches', !!box && box < 0.5);      // (a darker line each inch, to count by)
   pane.style.setProperty('--fs', st.size + 'px');
-  pane.style.setProperty('--lt', lineFor(st.size, st.spacing) + 'px');
+  pane.style.setProperty('--lt', lineOf(st) + 'px');
+  if (lines) paperLines();
   pane.style.setProperty('--note-font', s.font);
   pane.style.setProperty('--note-ink', s.ink);
   pane.style.setProperty('--paper', s.bg);
@@ -742,6 +766,7 @@ function normalize(blocks) {
     if (b.type === 'text') {
       if (last && last.type === 'text' && !b.head) {
         const j = joinTexts([last, b].filter((x) => x.text).map((x) => ({ text: x.text, fmt: getFmt(x) })));
+        if (last.side || b.side) PP.setSide(last, b.text ? PP.join(last.side, last.text, b.side) : PP.sideOf(last));
         last.text = j.text;
         setFmt(last, j.fmt);
       }
@@ -832,7 +857,7 @@ function searchText(n) {
   return [n.title, typeOf(n).label, ...(r ? [RL.label(n), r.ref, r.result, ...r.moves.map((x) => x.who), r.from ? r.from.label : ''] : []), ...(n.mail ? ML.mailWords(n.mail, mailDay).map(([, v]) => v) : []), n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
     ...(n.clue ? clueTexts(n.clue) : []), ...(CK.isCheck(n) ? CK.checkOf(n).items.map((x) => `${x.text} ${x.note || ''}`) : []),
-    ...(J.isOutline(n) ? J.journalLines(n) : []), ...(n.said ? Object.values(n.said).flatMap((s) => (s.words || []).map((w) => w[1])) : []),
+    ...(J.isOutline(n) ? J.journalLines(n) : []), ...(n.blocks || []).flatMap((b) => [b.sideHead || '', ...PP.sideOf(b)]), ...(n.said ? Object.values(n.said).flatMap((s) => (s.words || []).map((w) => w[1])) : []),
     ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
@@ -2278,6 +2303,43 @@ function renderDay() {
   journalBox.hidden = false;
   sentNow = sentMap();
   J.renderJournal(journalBox, journalCtx());
+  paperLines();
+}
+/** A day or a page on lined or graph paper: its words sit on the lines, and what's between them (photos, sounds) takes whole lines. */
+function paperLines() {
+  const ul = $('.jn-items', journalBox), lt = parseFloat($('#note-pane').style.getPropertyValue('--lt')) || 28;
+  onPaper.disconnect();
+  if (!ul || !$('#note-pane').dataset.sheet) { if (ul) for (const li of ul.children) li.style.paddingBottom = ''; return; }
+  const cs = getComputedStyle(ul), g = (paperLines.g ||= document.createElement('canvas').getContext('2d'));
+  g.font = `${cs.fontSize} ${cs.fontFamily}`;
+  const m = g.measureText('x'), up = m.fontBoundingBoxAscent, down = m.fontBoundingBoxDescent;
+  ul.style.setProperty('--b0', Math.round(up ? (lt - up - down) / 2 + up : lt * 0.72) + 'px');
+  wholeLines();
+  onPaper.observe(ul);
+}
+function wholeLines() {
+  const ul = $('.jn-items', journalBox), lt = lineHeightOf(ul), all = ul ? [...ul.children] : [];
+  const need = all.map((li) => { const h = li.getBoundingClientRect().height - (parseFloat(li.style.paddingBottom) || 0), d = Math.ceil(h / lt - 0.03) * lt - h; return h && d > 0.4 ? d : 0; });
+  all.forEach((li, i) => { const v = need[i] ? need[i].toFixed(2) + 'px' : ''; if (li.style.paddingBottom !== v) li.style.paddingBottom = v; });
+}
+const lineHeightOf = () => parseFloat($('#note-pane').style.getPropertyValue('--lt')) || 28;
+const onPaper = new ResizeObserver(() => { if ($('#note-pane').dataset.sheet) wholeLines(); });
+/** ⋯ › Paper… for a day or a page. */
+async function pickPaper() {
+  const n = cur, day = J.isJournal(n), d = el(`<dialog class="dlg pp-dlg"><form method="dialog"><h2>${day ? 'Paper for your days' : 'Paper for this page'}</h2>
+    <h3>Lined</h3><div class="sp-papers"><button type="button" class="sp-paper sp-none" data-sheet-pick=""><span>None</span></button>${OUTLINE_PAPERS.filter((k) => PP.LINED[k]).map((k) => paperSwatch(k, PAPERS[k])).join('')}</div>
+    <h3>Graph paper</h3><div class="sp-papers sp-graphs">${Object.keys(PP.GRAPH).map((k) => paperSwatch(k, PAPERS[k])).join('')}</div>
+    <div class="dlg-buttons"><button class="primary" value="ok">Done</button></div></form></dialog>`);
+  const light = () => { for (const b of $$('.sp-paper', d)) b.setAttribute('aria-pressed', String((b.dataset.paper || '') === sheetOf(n))); };
+  d.addEventListener('click', (e) => {
+    const b = e.target.closest('.sp-paper');
+    if (!b) { if (e.target === d) d.close(); return; }
+    const k = b.dataset.paper || '';
+    if (day) setPref('dayPaper', k); else { pushUndo(); if (k) n.sheet = k; else delete n.sheet; save(); }
+    applyStyle(); light();
+  });
+  d.addEventListener('close', () => d.remove());
+  document.body.append(d); light(); d.showModal();
 }
 /** Open a day's page (made when it's first opened; a day left empty isn't kept). */
 async function openDay(day = J.dayKey()) {
@@ -5451,17 +5513,24 @@ function renderBlocks_() {
 function lineUpBlocks() {
   const box = $('#blocks'), lt = lineHeight();
   const rule = (parseFloat(box.style.getPropertyValue('--b0')) || lt * 0.7) + 4.5;
-  for (const v of $$('.ink-view', box)) {
-    const lp = parseFloat(v.dataset.lp) || lt;
-    v.style.marginTop = (((rule - 0.78 * lp) % lt) + lt) % lt + 'px';
+  const bx = parseFloat($('#note-pane').style.getPropertyValue('--box')) || 0, big = bx > lt + 1, edge = box.getBoundingClientRect().top + box.clientTop;
+  for (const b of $$('.blk-ink, .blk-photo, .blk-file, .tb-past', box)) {
+    const v = b.querySelector('.ink-view');
+    if (v) {
+      const lp = parseFloat(v.dataset.lp) || lt, step = big ? bx : lt, from = big ? Math.round((b.getBoundingClientRect().top - edge) / lt) * lt : 0;      // (boxes bigger than a line: down to the next one)
+      v.style.marginTop = (((rule - from - 0.78 * lp) % step) + step) % step + 'px';
+      const svg = bx && v.querySelector('svg'), d = bx && blockById(b.dataset.id);
+      v.style.marginLeft = svg && d ? ((((svg.viewBox.baseVal.x * lp) / (d.lineHeight || 64) - 4) % bx) + bx) % bx + 'px' : '';
+    }
+    snapBlock(b);
   }
-  for (const b of $$('.blk-ink, .blk-photo, .blk-file, .tb-past', box)) snapBlock(b);
 }
 function snapBlock(node) {
   const lt = lineHeight();
   node.style.paddingBottom = '0px';
-  const h = node.getBoundingClientRect().height;
-  node.style.paddingBottom = Math.max(0, Math.ceil(h / lt - 0.02) * lt - h) + 'px';
+  const h = node.getBoundingClientRect().height, ink = node.classList.contains('blk-ink'), d = Math.ceil(h / lt - (ink ? 0.3 : 0.02)) * lt - h;      // (there's nothing just under a drawing's last line)
+  node.style.paddingBottom = Math.max(0, d) + 'px';
+  if (ink) node.style.marginBottom = d < 0 ? d + 'px' : '';
 }
 
 function focusText(id, s = 0, e = s) {
@@ -5491,6 +5560,7 @@ function insertBlocks(newBlocks, afterId) {
       t.text = before;
       setFmt(t, cutFmt(fmt, 0, before.length));
       after = { id: uid('b'), type: 'text', text: rest };
+      if (t.side) { const side = t.side; PP.setSide(t, PP.cut(side, v, 0, before.length)); PP.setSide(after, PP.cut(side, v, v.length - rest.length)); }
       setFmt(after, cutFmt(fmt, v.length - rest.length));
       cur.blocks.splice(i + 1, 0, ...newBlocks, after);
     } else {
@@ -5685,7 +5755,7 @@ function measureLines() {
 function autosize(ta) {
   // Measuring shrinks the box for a moment; if the page is scrolled down, that would snap it back up.
   // Put the scroll back in the same moment, so nothing moves under the pen.
-  const sc = $('#note-scroll'), keepTop = sc.scrollTop;
+  const sc = $('#note-scroll'), keepTop = sc.scrollTop, was = ta.style.height;
   ta.style.height = 'auto';
   let h = ta.scrollHeight;
   const all = $$(run ? '.blk:not(.run-off) .tb-ta' : '.tb-ta', blocksEl);
@@ -5697,12 +5767,41 @@ function autosize(ta) {
     h = Math.max(h + below, toPageEnd, lt * 4);
   } else {
     const next = ta.closest('.blk') && ta.closest('.blk').nextElementSibling;
-    if (next && next.classList.contains('has-head')) h += lineHeight();     // a line free before the next section
+    const lt = lineHeight(), n = Math.round(h / lt);
+    if (Math.abs(n * lt - h) <= 1) h = n * lt;                               // (the browser rounds it: graph paper's lines can be half a pixel more)
+    if (next && next.classList.contains('has-head')) h += lt;               // a line free before the next section
   }
   ta.style.height = h + 'px';
   if (sc.scrollTop !== keepTop) sc.scrollTop = keepTop;
+  placeCues(ta);
+  // a drawing under it, on boxes bigger than a line
+  if (was && was !== ta.style.height && cur && ['graph1', 'graph2'].includes(noteStyle(cur).paper) && $('.blk-ink', blocksEl)) requestAnimationFrame(() => { if (cur) lineUpBlocks(); });
 }
 
+// ---------- the Meeting pad: a few words in the column on the left of each line ----------
+
+const cuesOn = () => !!cur && noteStyle(cur).paper === 'cue';
+/** The boxes of the column, one beside each line of a text. They're there to write in with the Pencil, or to type in. */
+function placeCues(ta) {
+  const tb = ta.closest('.tb'), blk = ta.closest('.blk'), b = blk && cuesOn() && blockById(blk.dataset.id);
+  let col = tb && tb.querySelector('.cues');
+  if (!b || !tb) { if (col) col.remove(); const h = blk && $('.cue-in.of-head', blk); if (h) h.remove(); return; }
+  if (!col) { col = el('<div class="cues"></div>'); tb.append(col); }
+  let top = $('.cue-in.of-head', blk);
+  if (b.head && !top) { top = el('<input class="cue-in of-head" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="next" maxlength="60">'); setInputMode(top); top.readOnly = ta.readOnly; blk.append(top); }
+  if (top) { if (top !== document.activeElement) top.value = b.sideHead || ''; top.setAttribute('aria-label', `Beside the heading “${b.head}”`); }
+  const lt = lineHeight(), tops = PP.lineTops(ta, lt), side = PP.sideOf(b), rows = ta.value.split('\n');
+  while (col.children.length > tops.length) col.lastChild.remove();
+  while (col.children.length < tops.length) { const i = el('<input class="cue-in" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="next" maxlength="60">'); setInputMode(i); i.readOnly = ta.readOnly; col.append(i); }
+  [...col.children].forEach((c, i) => {
+    c.style.top = tops[i] + 'px';
+    c.dataset.i = i;
+    const v = side[i] || '', line = (rows[i] || '').replace(/^[\s\u00a0•◦▪–-]+/, '').slice(0, 40);
+    if (c.value !== v && c !== document.activeElement) c.value = v;
+    c.setAttribute('aria-label', 'Beside ' + (line ? `“${line}”` : `line ${i + 1}`));
+    c.title = v.length > 14 ? v : '';
+  });
+}
 let blinkT;
 function drawCaret(ta, typing) {
   const caret = ta.parentElement.querySelector('.caret');
@@ -5760,7 +5859,7 @@ const TEXT_FIELDS = '.tb-ta, #note-title, #search';
 function setInputMode(ta) { ta.setAttribute('inputmode', kbdOn() ? 'text' : 'none'); }
 function syncKbdKey() {
   $('#kbd-key').setAttribute('aria-pressed', String(kbdOn()));
-  for (const f of $$('#note-title, #search, .rn-text, .ai-text, .ai-owner-in, .ai-nowner-in, .cs-input, .cs-edit')) setInputMode(f);
+  for (const f of $$('#note-title, #search, .cue-in, .rn-text, .ai-text, .ai-owner-in, .ai-nowner-in, .cs-input, .cs-edit')) setInputMode(f);
   if (side) { renderSide(); sideLayout(); sizeSideIn(); }
 }
 
@@ -5839,6 +5938,7 @@ blocksEl.addEventListener('input', (e) => {
   if (b.text === ta.value && sameFmt(getFmt(b), R.fmtOf(ta))) { autosize(ta); return; }
   pushUndo(!keyStep);
   keyStep = false;
+  if (b.side) PP.setSide(b, PP.follow(b.side, b.text, ta.value));
   b.text = ta.value;
   setFmt(b, R.fmtOf(ta));
   autosize(ta);
@@ -5847,6 +5947,32 @@ blocksEl.addEventListener('input', (e) => {
   if (typingWithKeys()) keepCaretInView(ta); else drawCaret(ta, true);
   save();
 });
+// the Meeting pad's column
+blocksEl.addEventListener('input', (e) => {
+  const c = e.target.closest('.cue-in'), b = c && blockById(c.closest('.blk').dataset.id);
+  if (!b) return;
+  pushUndo(true);
+  if (c.classList.contains('of-head')) { if (c.value.trim()) b.sideHead = c.value.trim(); else delete b.sideHead; save(); return; }
+  const side = [...PP.sideOf(b)];
+  while (side.length <= +c.dataset.i) side.push('');
+  side[+c.dataset.i] = c.value.trim();
+  PP.setSide(b, side);
+  save();
+});
+blocksEl.addEventListener('keydown', (e) => {
+  const c = e.target.closest('.cue-in');
+  if (!c) return;
+  const i = +c.dataset.i || 0, ta = c.closest('.blk').querySelector('.tb-ta'), all = $$('.cue-in', blocksEl).map((x) => [x.getBoundingClientRect().top, x]).sort((x, y) => x[0] - y[0]).map((x) => x[1]), k = all.indexOf(c);
+  if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) {          // on to the line beside it
+    e.preventDefault(); e.stopImmediatePropagation();
+    const at = ta.value.split('\n').slice(0, i + 1).join('\n').length;
+    ta.focus(); ta.setSelectionRange(at, at);
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const to = all[k + (e.key === 'ArrowDown' ? 1 : -1)];
+    if (to) { e.preventDefault(); to.focus(); }
+  }
+});
+
 const rememberFocus = (ta) => {
   const blk = ta.closest('.blk');
   if (blk) lastFocus = { id: blk.dataset.id, s: ta.selectionStart, e: ta.selectionEnd };
@@ -6325,11 +6451,29 @@ function viewPhoto(b) {
 }
 
 // clicks on blocks
+let penDown = false;
+blocksEl.addEventListener('pointerdown', (e) => { penDown = e.pointerType === 'pen'; }, true);
+/** On the field book's squares, beside the writing. */
+function onSquares(e) {
+  if ($('#note-pane').dataset.sheet !== 'field' || innerWidth < 600 || cur.agendaOf) return false;
+  const r = blocksEl.getBoundingClientRect();
+  return e.clientX > r.left + r.width * 0.58;
+}
+/** What's put in next goes after the line that's at this height. */
+function besideLine(y) {
+  const tas = $$('.tb-ta', blocksEl).filter((t) => t.offsetParent), ta = tas.filter((t) => t.getBoundingClientRect().top <= y).pop() || tas[0], blk = ta && ta.closest('.blk'), b = blk && blockById(blk.dataset.id);
+  if (!b) { lastFocus = null; return; }
+  const tops = PP.lineTops(ta, lineHeight()), at = y - ta.getBoundingClientRect().top, rows = ta.value.split('\n');
+  let i = 0; while (i + 1 < tops.length && tops[i + 1] <= at) i++;
+  const s = rows.slice(0, i + 1).join('\n').length;
+  lastFocus = { id: b.id, s, e: s };
+}
 blocksEl.addEventListener('click', async (e) => {
   if (e.target.closest('#ai-wrap')) return;          // the action items, in a section: their own
   const blk = e.target.closest('.blk');
   if (!blk) {
     if (e.target === blocksEl) {
+      if (penDown && onSquares(e)) { besideLine(e.clientY); $('#add-ink').click(); return; }
       const ta = $$('.tb-ta', blocksEl).pop();
       if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); keepCaretInView(ta); }
     }
@@ -6597,6 +6741,7 @@ function placeAt(t, newBlocks) {
     if (isEmptyItem(first)) rest = rest.slice(first.length + 1);
     const fmt = getFmt(tb), after = { id: uid('b'), type: 'text', text: rest };
     tb.text = head;
+    if (tb.side) { const side = tb.side; PP.setSide(tb, PP.cut(side, v, 0, head.length)); PP.setSide(after, PP.cut(side, v, v.length - rest.length)); }
     setFmt(tb, cutFmt(fmt, 0, head.length));
     setFmt(after, cutFmt(fmt, v.length - rest.length));
     const i = cur.blocks.indexOf(tb);
@@ -9741,13 +9886,16 @@ function syncStylePanel() {
     for (const b of $$(sel, stylePanel.panel)) b.setAttribute('aria-pressed', String(Object.values(b.dataset)[0] === (plain(k) ? '' : String(st[k]))));
   }
   $('.sp-size', stylePanel.panel).textContent = st.size + ' pt';
+  $('.sp-lines', stylePanel.panel).hidden = !!PP.kindOf(st.paper);       // (a lined or graph paper has its own)
+  $('.sp-real', stylePanel.panel).hidden = !PP.GRAPH[st.paper];
 }
 
+/** A paper to pick, as it looks. */
+const paperSwatch = (k, pp, c = PP.SHEETS[k] ? PP.colorsOf(k, LK.look(), agedColor) : LK.isPro() ? LK.paperFor(pp) : { bg: agedColor(pp.bg, 'paper'), rule: agedColor(pp.rule, 'rule'), margin: agedColor(pp.margin, 'margin') }) => `<button type="button" class="sp-paper" data-paper="${k}"${PP.kindOf(k) ? ` data-sheet="${PP.kindOf(k)}"` : ''} aria-label="${esc(pp.say || pp.label)}" title="${esc(pp.say || pp.label)}"
+    style="--pbg:${c.bg};--prule:${c.rule};--pmargin:${c.margin};--psmall:${c.small || ''};--pband:${c.band || ''};--pheavy:${c.heavy || ''};--pbox:${pp.box ? pp.box * 40 : 0}px"><span>${esc(pp.label)}</span></button>`;
 function openStylePanel() {
   if (stylePanel) return closeStylePanel();
   const pro = LK.isPro(), its = LK.LOOKS[LK.look()].label, shade = (c) => (pro ? LK.readable(c) : agedColor(c, 'ink'));
-  const paperSwatch = (k, pp, c = pro ? LK.paperFor(pp) : { bg: agedColor(pp.bg, 'paper'), rule: agedColor(pp.rule, 'rule'), margin: agedColor(pp.margin, 'margin') }) => `<button type="button" class="sp-paper" data-paper="${k}" aria-label="${esc(pp.label)}" title="${esc(pp.label)}"
-    style="--pbg:${c.bg};--prule:${c.rule};--pmargin:${c.margin}"><span>${esc(pp.label)}</span></button>`;
   const panel = el(`<div class="style-panel" role="dialog" aria-label="Style">
     <div class="sp-head"><b>Style</b><button type="button" class="sp-close" aria-label="Close">Done</button></div>
     <div class="sp-sec"><h3>Font</h3><div class="sp-fonts">${pro ? `<button type="button" data-font="" style="font-family:${LK.OWN_FONT}">${its}’s own</button>` : ''}${Object.entries(FONTS).map(([k, f]) =>
@@ -9759,8 +9907,10 @@ function openStylePanel() {
       <div class="sp-sizes">${FONT_SIZES.map((n) => `<button type="button" data-fs="${n}">${n}</button>`).join('')}</div></div>
     <div class="sp-sec"><h3>Ink color</h3><div class="sp-inks">${pro ? `<button type="button" class="swatch" data-ink="" style="--c:${LK.ownInk()}" aria-label="${its}’s own" title="${its}’s own"></button>` : ''}${INKS.map(([c, n]) =>
       `<button type="button" class="swatch" data-ink="${c}" style="--c:${shade(c)}" aria-label="${n}" title="${n}"></button>`).join('')}</div></div>
-    <div class="sp-sec"><h3>Paper</h3><div class="sp-papers">${pro ? paperSwatch('', { label: its + '’s own' }, LK.paperFor(null, true)) : ''}${Object.entries(PAPERS).map(([k, pp]) => paperSwatch(k, pp)).join('')}</div></div>
-    <div class="sp-sec"><h3>Lines</h3><div class="sp-seg">${Object.entries(LINES).map(([k, l]) =>
+    <div class="sp-sec"><h3>Lined paper</h3><div class="sp-papers">${Object.keys(PP.LINED).map((k) => paperSwatch(k, PAPERS[k])).join('')}</div></div>
+    <div class="sp-sec"><h3>Graph paper</h3><div class="sp-papers sp-graphs">${Object.keys(PP.GRAPH).map((k) => paperSwatch(k, PAPERS[k])).join('')}</div><p class="sp-real" hidden>The boxes are their real size. <button type="button" class="sp-ruler">Check with a ruler…</button></p></div>
+    <div class="sp-sec"><h3>Colors</h3><div class="sp-papers">${pro ? paperSwatch('', { label: its + '’s own' }, LK.paperFor(null, true)) : ''}${TINTS.map((k) => paperSwatch(k, PAPERS[k])).join('')}</div></div>
+    <div class="sp-sec sp-lines"><h3>Lines</h3><div class="sp-seg">${Object.entries(LINES).map(([k, l]) =>
       `<button type="button" data-lines="${k}">${l}</button>`).join('')}</div></div>
     <div class="sp-sec"><h3>Line spacing</h3><div class="sp-seg">${Object.entries(SPACINGS).map(([k, [l]]) =>
       `<button type="button" data-spacing="${k}">${l}</button>`).join('')}</div></div>
@@ -9781,6 +9931,7 @@ function openStylePanel() {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.classList.contains('sp-close')) return closeStylePanel();
+    if (b.classList.contains('sp-ruler')) { closeStylePanel(); PP.rulerDialog(() => { applyStyle(); renderBlocks(); }); return; }
     const d = b.dataset;
     if ('font' in d) setStyle({ font: d.font || null });
     else if (d.fs) setStyle({ size: Number(d.fs) });
@@ -9904,7 +10055,8 @@ function noteText(n) {
       const here = actLines && actLines.length && b === actionsAnchor(n);
       if (b.head && (agenda || !empty.has(b.id) || here)) out.push('', agenda ? `${++item}. ${b.head}` : b.head.toUpperCase());
       if (here) out.push(...actLines);
-      if (b.text.trim()) out.push(b.text.replace(/ /g, ' '));
+      const side = !isMeeting(n) && noteStyle(n).paper === 'cue' ? PP.sideOf(b) : [];
+      if (b.text.trim()) out.push(b.text.replace(/\u00a0/g, ' ').split('\n').map((l, i) => (side[i] ? `${l}  [${side[i]}]` : l)).join('\n'));
     } else if (b.type === 'ink') out.push(b.recognized ? b.recognized : '[Handwriting]');
     else if (b.type === 'file') out.push(`${(b.pre || '').replace(/[^\t]/g, ' ')}[File: ${b.name}]`);
     else out.push(`[Photo ${++pk}${b.desc ? ': ' + b.desc : ''}]`);
@@ -10118,6 +10270,7 @@ async function noteHTML(n, print = false, embed = false, mail = false) {
   for (const p of J.photosOn(n)) { const r = linePics.has(p.id) ? null : await media.load(p.id); if (r && r.blob) linePics.set(p.id, await blobToDataURL(r.blob)); }
   const anchor = J.isOutline(n) || doc ? null : actionsAnchor(n), acts = doc ? '' : actionsHTML(n, att);
   let item = 0;
+  const onPad = !doc && !isMeeting(n) && PP.kindOf(noteStyle(n).paper) === 'cue';
   for (const b of n.blocks) {
     if (doc && b.type === 'text') {          // a section: its heading (numbered), then its lines, with real bullets
       const show = b.head && (agenda || !empty.has(b.id));
@@ -10128,7 +10281,10 @@ async function noteHTML(n, print = false, embed = false, mail = false) {
     if (b.type === 'text') {
       if (b.head && (agenda || !empty.has(b.id) || (b === anchor && acts))) parts.push(`<h2 class="sec">${agenda ? `${++item}. ` : ''}${esc(b.head)}</h2>`);
       if (b === anchor) parts.push(acts.replace(/<h2>/g, '<h3>').replace(/<\/h2>/g, '</h3>'));
-      if (b.text.trim()) parts.push(`<p class="t">${inlineHTML(b.text, getFmt(b))}</p>`);
+      if (b.text.trim() && onPad && PP.sideOf(b).some(Boolean)) {
+        const side = PP.sideOf(b), fmt = getFmt(b); let at = 0;
+        parts.push(`<div class="t cl">${b.text.split('\n').map((l, i) => { const h = inlineHTML(l, cutFmt(fmt, at, at + l.length)); at += l.length + 1; return `<i>${esc(side[i] || '')}</i><span>${h || '&#8203;'}</span>`; }).join('')}</div>`);
+      } else if (b.text.trim()) parts.push(`<p class="t">${inlineHTML(b.text, getFmt(b))}</p>`);
     }
     else if (b.type === 'ink') {
       parts.push(`<figure class="ink">${inkSVG(b, 30 * (SIZES[b.size] || 1.4))}${b.recognized ? `<figcaption>${esc(b.recognized)}</figcaption>` : ''}</figure>`);
@@ -10164,7 +10320,8 @@ h1{font-size:30px;line-height:1.2;margin:0 0 4px}.d{color:#6b6b70;font-size:14px
 .t{white-space:pre-wrap;margin:0 0 16px}figure{margin:0 0 20px}.ph img{display:block;max-width:100%;height:auto;border-radius:8px}
 .ink svg{max-width:100%;height:auto}figcaption{font-size:16px;margin-top:6px}.att{margin:0 0 12px;font-size:16px;line-height:1.4}.att a{color:#1a56db}.att .clip{text-decoration:none}.att .where{font-size:12px;color:#6b6b70;padding-left:1.6em}.afiles{margin-top:4px}.afiles a{color:#1a56db}.afiles .clip{text-decoration:none}.pl{list-style:none;padding:0;margin:0 0 24px;font-size:16px}.pl li{margin:0 0 6px}.pl span{color:#6b6b70;font-size:14px}
 @media print{body{padding:0 0 0 56px}figure{break-inside:avoid}}
-${print ? 'html,body{background:#fff;background-image:none;color:#1c1c1e}body{padding:0!important;max-width:none;font-size:15px;line-height:1.55}h1{font-size:26px}h2{font-size:17px;margin-top:20px}.ai,.m,.att,.pl{font-size:14px}tr{break-inside:avoid}h2{break-after:avoid}' : ''}
+${PP.kindOf(st.paper) && !J.isOutline(n) ? PP.pageCSS(st.paper, { fs: print ? 15 : 18 }) : ''}
+${print && PP.GRAPH[st.paper] && !J.isOutline(n) ? '.ai,.m,.att,.pl{font-size:14px}' : print ? 'html,body{background:#fff;background-image:none;color:#1c1c1e}body{padding:0!important;max-width:none;font-size:15px;line-height:1.55}h1{font-size:26px}h2{font-size:17px;margin-top:20px}.ai,.m,.att,.pl{font-size:14px}tr{break-inside:avoid}h2{break-after:avoid}' : ''}
 ${J.isOutline(n) ? J.JOURNAL_CSS : ''}</style></head><body><h1>${esc(title)}</h1><p class="d">${esc([typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · '))}</p>${meetingHTML(n)}
 ${J.isOutline(n) ? J.journalHTML(n, (id) => linePics.get(id) || '') : parts.join('\n')}
 ${anchor ? '' : acts}
@@ -10419,7 +10576,7 @@ $('#note-menu').addEventListener('click', async (e) => {
     ...(isMeeting(cur) ? [{ label: aiSideOn() ? '⇤ Action items back on the page' : '⇥ Action items in a side pane', value: 'ai-side' },
       { label: '☕ Brief me for the next one', value: 'brief' }, { label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
     '-',
-    ...(J.isOutline(cur) ? [{ label: '📷 Add a photo…', value: 'line-photo' }, ...(PENCIL ? [{ label: '✏︎ Add a sketch…', value: 'line-sketch' }] : [])] : [{ label: '📎 Add a file…', value: 'file-add' }]),
+    ...(J.isOutline(cur) ? [{ label: '📄 Paper…', value: 'paper' }, { label: '📷 Add a photo…', value: 'line-photo' }, ...(PENCIL ? [{ label: '✏︎ Add a sketch…', value: 'line-sketch' }] : [])] : [{ label: '📎 Add a file…', value: 'file-add' }]),
     ...(!cur.agendaOf ? [{ label: recording() ? '■ Stop recording' : '🎙 Record sound', value: 'rec' }] : []),
     ...(J.isOutline(cur) ? [] : [{ label: typeOf(cur).id === 'agenda' ? '＋ Add an agenda item…' : '＋ Add a section…', value: 'sec-add' }]),
     ...(tpl && tpl.length && !secs.length ? [{ label: `＋ Add the ${tl} sections`, value: 'sec-tpl' }] : []),
@@ -10439,6 +10596,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   ]);
   if (v === 'info') editInfo();
   else if (v === 'md') saveMarkdown(shownDay());
+  else if (v === 'paper') pickPaper();
   else if (v === 'move') moveToFolder($('#note-menu'), cur);
   else if (v === 'project') moveToProject($('#note-menu'), cur);
   else if (v === 'day-project') pickDayProject($('#note-menu'), cur);
