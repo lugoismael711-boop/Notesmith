@@ -232,8 +232,16 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
     - ✎ edits one, and × deletes it (with Undo). The copy and the export include the log.
   - **Players & cards** sets the players, the cards in each hand, and the edition (Classic, since 2016, Cluedo UK, or your own list).
   - **New game** starts a fresh sheet with the same players. The page below is free for notes.
-- **An aged notebook** (the default): a worn leather cover with stitching, yellowed pages with grain, foxing, an old coffee ring and darkened edges, faded rules and ink, and sepia accents. It ages any paper and ink a note uses. Switch to **Classic** in the list's ⋯ menu (Notebook style).
-- **A classic notebook.** Each note is a lined page with a red margin line (and punched holes on iPad). Photos are taped in, and the list of notes is the notebook's cover.
+- **Seven looks.** The list's **⋯ › Look…** shows them, and a tap puts one on. Each device keeps its own, so the laptop can be in one and the iPad in another. Notes, exports and emails don't change with it.
+  - **Office** (what it starts in): light and plain, with one blue.
+  - **Jobsite:** a dark side, tighter rows, and on a project's page its numbers across the top (overdue, open items, RFIs and submittals, days lost) with tabs under them.
+  - **Fine paper:** ivory, a book's type, hairlines and no boxes.
+  - **Night:** dark, with one amber. Ink and colors are shown lighter so they can be read; what's saved is the color you picked.
+  - **Drawing sheet:** square corners, black lines, numbered sections, and a title block along the bottom (the project, the document, its date, who keeps it, and the meeting's number).
+  - **Worn notebook:** a worn leather cover with stitching, yellowed pages with grain, an old coffee ring and faded rules. It ages any paper and ink a note uses.
+  - **Classic notebook:** a cloth cover and cream lined pages with a red margin line. Change the cover's color in the same ⋯ menu.
+
+  In the first five, a phone has **Today, Meetings, ＋, Projects and Pages** along the bottom. A note you never picked a font, ink or paper for takes the look's own; what you did pick stays, in every look.
 - **Fonts and colors.** Tap **Aa Style** in a note to choose:
   - **Font:** Noteworthy, Bradley Hand, Snell Roundhand, Marker Felt, Chalkboard, American Typewriter, Georgia, Times New Roman, Baskerville or Helvetica. All are built into iPhone and iPad, so nothing downloads.
   - **Font size:** 12 to 48 pt (A− / A+ or pick one).
@@ -242,7 +250,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Lines:** ruled, grid, dots or plain.
   - **Line spacing:** Compact (the usual: lines close together, so more fits on the screen), Normal or Roomy.
 
-  New notes start with the last look you picked. Change the cover color in the list's ⋯ menu.
+  The first choice of font, ink and paper is the look's own (*Office's own*). New notes start with what you picked last.
 - **Forms use the keyboard.** In Document info and New document, tapping a field brings up the keyboard (you can still write in it with the Pencil).
 - **Each device its own way.**
   - **iPad: writing with Apple Pencil, always on.** The on-screen keyboard never comes up by itself; write with the Pencil, or tap **⌨** when you want the keyboard. The next time Notesmith opens, it's back to the Pencil.
@@ -376,6 +384,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | File | What's in it |
 |---|---|
 | `index.html`, `css/app.css` | The screens |
+| `css/looks.css`, `js/looks.js` | The looks: their colors and shapes, and putting one on |
+| `css/icons.woff2`, `tools/icons.py` | The line icons of the looks, and the script that makes the font |
 | `js/app.js` | Notes, blocks, text keys, the caret, undo, search, export and backup |
 | `js/lists.js` | Bullets, numbering and indenting |
 | `js/ink.js` | The handwriting pad, palm rejection, stroke smoothing, and drawing ink as SVG |
@@ -447,6 +457,7 @@ node tests/delay.test.js                # the delay log
 node tests/brief.test.js                # the brief before a meeting
 node tests/check.test.js                # checklists you reuse
 node tests/people.test.js               # the project's directory
+node tests/looks.test.js                # every screen in every look, on a computer, an iPad and an iPhone
 node tests/dayview.test.js              # a project's lines of a day, thousands of random edits (no browser)
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
@@ -468,4 +479,5 @@ Scribble can't be automated, so try it by hand on a real iPad before each releas
 
 ## Credits
 
+- The line icons: [Lucide](https://lucide.dev) (ISC license, in `css/icons.LICENSE.txt`).
 - Typing out recordings: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) with NVIDIA's speech model [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted to ONNX and made smaller (int8) by the sherpa-onnx project. Notesmith downloads the model from sherpa-onnx's releases; it isn't part of this repository.

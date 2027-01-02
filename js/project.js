@@ -54,6 +54,11 @@ export const line = (attrs, title, small, date, late = false) => `<button type="
 export const row = (...a) => `<li>${line(...a)}</li>`;
 export const attr = (o) => Object.entries(o).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
 
+/** What a project's page shows at a time, in the look that has tabs: [the cards, what it's called]. */
+export const TABS = [['', 'Overview'], ['items', 'Open items'], ['meetings', 'Meetings'], ['asks changes', 'RFIs and changes'], ['notes pages mails', 'Notes'], ['delays decisions', 'Delays and decisions'], ['checks', 'Checklists'], ['photos', 'Photos'], ['files recs', 'Files'], ['people', 'Directory']];
+/** The cards a tab has (null: all of them). */
+export const tabCards = (t) => (t ? (TABS.find(([ids]) => ids.split(' ').includes(t)) || [t])[0].split(' ') : null);
+
 /**
  * The page's HTML, of what was gathered: { name, sub, next, items, late, photos, photoCount, notes, recordings, kinds (of meetings), logs (js/records.js), people, files,
  * and `all`: the cards that show everything }. Each list has all there is; here it's cut to the newest few.
@@ -87,7 +92,11 @@ export function projectHTML(d) {
     <span class="pp-g"><span class="pp-t">${esc(p.name)}</span><small>${[p.role && esc(p.role), p.company && esc(p.company), p.at && p.at.length && `in ${esc(p.at.length > 1 ? `${p.at.slice(0, -1).join(', ')} and ${p.at[p.at.length - 1]}` : p.at[0])}`, p.you && '<b>You</b>', p.open && `${p.open} open`, p.late && `<b class="wt-late">${p.late} overdue</b>`].filter(Boolean).join(' · ') || 'Nothing open'}</small></span></button>
     ${p.owes ? `<button type="button" class="pp-mail" ${attr({ do: 'mail', who: p.key })} aria-label="Follow up with ${esc(p.name)}" title="Follow up">✉</button>` : ''}</li>`)) + foot('people', d.people, 6) + (d.companies.length ? `<div class="co-on"><span>Companies</span>${d.companies.map((c) => `<button type="button" class="rp-chip" ${attr({ do: 'company', name: c })}>${esc(c)} ›</button>`).join('')}</div>` : '') : '<p class="pp-none">The people on this job: they’re kept from its meetings too.</p>');
   const files = d.files.length ? card('files', 'Files', more('files', d.files, 4), ul(cut('files', d.files, 4).map((f) => row(attr({ do: 'file', i: f.i }), esc(f.name), esc(f.small), f.date)))) : '';
-  return `<div class="pp-top"><h1>${esc(d.name)}</h1><span class="pp-pill">Project</span></div><p class="pp-sub">${esc(d.sub)}</p>
+  // (the Jobsite look: its numbers across the top, and one kind of thing at a time)
+  const n = d.nums, nums = !n ? '' : `<div class="pp-nums">${[['items', n.late, 'Overdue', n.late], ['items', n.open, 'Open items'], ['asks', n.asks, 'RFIs, submittals', n.asksLate], ['delays', n.days, 'Days lost']].map(([to, v, what, bad]) => `<button type="button" data-do="tab:${to}"${bad ? ' class="late"' : ''}><b>${v}</b>${what}</button>`).join('')}</div>`;
+  const has = (ids) => ids.split(' ').some((id) => html.includes(`data-card="${id}"`)), html = [items, ...d.logs, ...d.said, d.checks, photos, pages, notes, mails, meets, recs, people, files].join('');
+  const tabs = !n ? '' : `<div class="pp-tabs" role="group" aria-label="Show">${TABS.filter(([ids]) => !ids || has(ids)).map(([ids, label]) => `<button type="button" data-do="tab:${ids.split(' ')[0]}" aria-pressed="${(d.tab || '') === ids.split(' ')[0]}">${label}</button>`).join('')}</div>`;
+  return `<div class="pp-top"><h1>${esc(d.name)}</h1><span class="pp-pill">Project</span></div><p class="pp-sub">${esc(d.sub)}</p>${tabs}${nums}
     <div class="pp-acts"><button type="button" class="p" data-do="note">＋ New note</button><button type="button" data-do="photos-add">📷 Photo</button><button type="button" data-do="rec">🎙 Record</button><button type="button" data-do="find" aria-label="Search this project">🔍<span> Search this project</span></button></div>
     ${d.left ? `<div class="pp-left" role="status"><span><b>${d.left === 1 ? '1 document' : `${d.left} documents`} may belong here.</b> ${d.left === 1 ? 'It was in this project’s folder, or has' : 'They were in this project’s folder, or have'} its name.</span><button type="button" class="p" data-do="bring">Add ${d.left === 1 ? 'it' : 'them'}…</button><button type="button" data-do="skip">Not now</button></div>` : ''}${next}<div class="pp-grid"><div class="pp-col">${items}${d.logs.length > 1 ? d.logs[0] : ''}${d.said[0] || ''}${d.checks}${photos}${pages}${notes}${mails}</div><div class="pp-col">${meets}${d.logs.length > 1 ? d.logs[1] : ''}${d.said[1] || ''}${recs}${people}${files}${d.logs.length === 1 ? d.logs[0] : ''}</div></div>
     <div class="pp-bare"><button type="button" data-do="bring">＋ Add documents, or restore deleted ones…</button>${d.bare ? '<button type="button" data-do="rename">Rename</button><button type="button" data-do="remove">Remove this project</button>' : ''}</div>`;

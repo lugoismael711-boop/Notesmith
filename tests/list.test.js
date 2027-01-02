@@ -61,6 +61,7 @@ async function computer(browser) {
   await sort('sort:created');
   await p.fill('#search', 'check-in'); l = await lines(p); ok(l.length === 4 && l.every((x) => x.startsWith('Weekly Team Check-In #')), 'found by search: each by itself', l); ok(await p.$eval('#note-list > li', (x) => x.matches('.find-row') && /check-in/.test(x.textContent)), 'with a way to the lines themselves, first');
   await p.fill('#search', 'filed'); l = await lines(p); ok(J(l) === J(['Filed one | Note | 📁 Jobs | Jan 1']), 'with its folder', l); await p.fill('#search', '');
+  await p.setViewportSize({ width: 1400, height: 1300 });      // (both in sight)
   await p.locator('.nd[data-id="n1"]').dragTo(p.locator('.folder-item[data-folder="Jobs"]')); await p.waitForFunction(() => window.__notesmith.notes.find((n) => n.id === 'n1').folder === 'Jobs'); ok(true, 'drag a line onto a folder');
   await p.click('.nd[data-id="g1"]'); await p.waitForFunction(() => window.__notesmith.current.id === 'g1' && document.querySelector('#note-title').value.startsWith('Descope')); await p.fill('#note-title', 'New name'); await p.waitForFunction(() => document.querySelector('.nd[data-id="g1"] b').textContent === 'New name'); ok(true, 'a new title shows in the list');
 

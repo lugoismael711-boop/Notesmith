@@ -220,12 +220,10 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     'style saved with the note: ' + JSON.stringify(n.style));
   const look = await page.evaluate(() => {
     const ta = document.querySelector('.tb-ta'), cs = getComputedStyle(ta);
-    return { font: cs.fontFamily, color: cs.color, paper: getComputedStyle(document.querySelector('#note-scroll')).backgroundColor, lt: cs.lineHeight };
+    return { font: cs.fontFamily, color: cs.color, paper: getComputedStyle(document.querySelector('#blocks')).backgroundColor, lt: cs.lineHeight };
   });
   const rgbOf = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
-  const agedInk = rgbOf(await page.evaluate(() => window.__notesmith.shown('#c62828', 'ink')));
-  const agedPaper = rgbOf(await page.evaluate(() => window.__notesmith.shown('#fdf2a6', 'paper')));
-  ok(/Typewriter|Courier/.test(look.font) && look.color === agedInk && look.paper === agedPaper && look.lt === '39px',
+  ok(/Typewriter|Courier/.test(look.font) && look.color === rgbOf('#c62828') && look.paper === rgbOf('#fdf2a6') && look.lt === '39px',
     'page shows the font, ink color, paper and size (compact lines): ' + JSON.stringify(look));
   const ltNow = () => page.evaluate(() => getComputedStyle(document.querySelector('.tb-ta')).lineHeight);
   await page.click('.style-panel [data-spacing="roomy"]');
@@ -253,18 +251,18 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.goBack();
   await page.waitForFunction(() => window.__notesmith.current && window.__notesmith.current.title === 'Site walk — Level 4');
 
-  console.log('Aged or classic');
-  ok(await page.evaluate(() => document.documentElement.classList.contains('aged')), 'the notebook is aged by default');
+  console.log('The looks');
+  const scrollPaper = () => page.evaluate(() => getComputedStyle(document.querySelector('#note-scroll')).backgroundColor);
+  const wear = async (id) => { await page.click('#app-menu'); await page.click('.menu [data-v="look"]'); await page.click(`[data-look-pick="${id}"]`); await page.click('.lk-dlg .primary'); await page.waitForSelector('.lk-dlg', { state: 'detached' }); };
+  ok(await page.evaluate(() => document.documentElement.dataset.look === 'office' && !document.documentElement.classList.contains('aged')), 'it starts in Office');
+  await wear('aged');
+  const agedPaper = rgbOf(await page.evaluate(() => window.__notesmith.shown('#fdf2a6', 'paper')));
+  ok(await page.evaluate(() => document.documentElement.classList.contains('aged')) && (await scrollPaper()) === agedPaper && agedPaper !== 'rgb(253, 242, 166)', 'Worn notebook: the paper is yellowed: ' + agedPaper);
   ok(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--paper-grain').trim().startsWith('url(')), 'the paper has grain');
-  ok(agedPaper !== 'rgb(253, 242, 166)', 'aged paper is yellowed: ' + agedPaper);
   if (OUT) await page.screenshot({ path: OUT + '/aged.png' });
-  await page.click('#app-menu');
-  await page.click('.menu [data-v="look-classic"]');
-  const classicPaper = await page.evaluate(() => getComputedStyle(document.querySelector('#note-scroll')).backgroundColor);
-  ok(!(await page.evaluate(() => document.documentElement.classList.contains('aged'))) && classicPaper === 'rgb(253, 242, 166)', 'Classic: the paper as chosen');
-  await page.click('#app-menu');
-  await page.click('.menu [data-v="look-aged"]');
-  ok((await page.evaluate(() => getComputedStyle(document.querySelector('#note-scroll')).backgroundColor)) === agedPaper, 'back to aged');
+  await wear('classic');
+  ok(!(await page.evaluate(() => document.documentElement.classList.contains('aged'))) && (await scrollPaper()) === 'rgb(253, 242, 166)', 'Classic notebook: the paper as chosen');
+  await wear('office');
 
   console.log('Hiding the notes list');
   const pageW = async () => (await page.locator('#note-pane').boundingBox()).width;

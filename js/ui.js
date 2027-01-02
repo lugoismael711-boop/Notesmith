@@ -66,12 +66,13 @@ export function toast(message, action, onAction, ms = 5000) {
 }
 
 /** A pop-up menu under `anchor`. items: [{ label, value, checked, danger, disabled }] or '-' */
+const MARK = /^([^\s\p{L}\p{N}“&]{1,3}) /u;          // the sign a choice begins with: they line up (css/looks.css)
 export function menu(anchor, items) {
   return new Promise((resolve) => {
     const m = el(`<div class="menu" role="menu">${items.map((it) => it === '-' ? '<hr>' :
       it.note ? `<div class="menu-note">${esc(it.note)}</div>` :
       `<button type="button" role="menuitem" data-v="${esc(it.value)}" class="${it.danger ? 'danger' : ''}" ${it.disabled ? 'disabled' : ''}>` +
-      `${it.checked === undefined ? '' : `<span class="check">${it.checked ? '✓' : ''}</span>`}${esc(it.label)}</button>`).join('')}</div>`);
+      `${it.checked === undefined ? '' : `<span class="check">${it.checked ? '✓' : ''}</span>`}${esc(it.label).replace(MARK, '<span class="m-i">$1</span> ')}</button>`).join('')}</div>`);
     const scrim = el('<div class="menu-scrim"></div>');
     document.body.append(scrim, m);
     const r = anchor.getBoundingClientRect();
