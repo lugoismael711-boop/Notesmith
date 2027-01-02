@@ -287,17 +287,17 @@ export function drawMarks(g, marks) {
  * Draw on a photo. Marks are kept as data over the original; saving flattens them into a new JPEG.
  * Resolves to { media, orig, marks, w, h } or null when cancelled.
  */
-export async function openPhotoEditor(block) {
+export async function openPhotoEditor(block, { title = 'Draw on photo', width = 0, color: first = '' } = {}) {
   const origId = block.orig || block.media;
   const orec = await media.load(origId);
   if (!orec) return null;
   const img = await decodeImage(orec.blob);
   const iw = img.naturalWidth, ih = img.naturalHeight;
   let marks = JSON.parse(JSON.stringify(block.marks || []));
-  let tool = 'pen', color = MARK_COLORS[0], cur = null;
-  const baseW = Math.max(4, Math.max(iw, ih) / 280);
+  let tool = 'pen', color = MARK_COLORS.includes(first) ? first : MARK_COLORS[0], cur = null, pen = false;
+  const baseW = width || Math.max(4, Math.max(iw, ih) / 280);
 
-  const ed = el(`<div class="photo-editor" role="dialog" aria-label="Draw on photo">
+  const ed = el(`<div class="photo-editor" role="dialog" aria-label="${esc(title)}">
     <div class="pe-bar">
       <button type="button" data-a="cancel">Cancel</button>
       <span class="pe-tools">
@@ -338,6 +338,7 @@ export async function openPhotoEditor(block) {
   const pt = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / k, (e.clientY - r.top) / k]; };
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    if (e.pointerType === 'pen') pen = true; else if (pen && e.pointerType === 'touch') return;          // (the hand on the glass while the Pencil draws)
     try { canvas.setPointerCapture(e.pointerId); } catch {}
     cur = { type: tool, color, width: baseW, points: [pt(e)], id: e.pointerId };
     draw();
