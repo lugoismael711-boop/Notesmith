@@ -44,6 +44,7 @@ function written(list) {
  * Everyone else's lines keep their order and indent; a new line goes after the one it follows in `mine`.
  */
 export function putBack(items, name, mine, known = new Set()) {
+  if (items.every((it) => blank(it.text)) && mine.some((x) => !blank(x.text))) items = items.filter((it) => known.has(it.id));          // (a day with nothing on it yet: no empty line stays over the first one)
   const ids = filedIds(items, name);
   for (const it of items) if (known.has(it.id)) ids.add(it.id);
   const p = pieces(items, ids), others = [], at = new Map(), old = new Map(items.map((it) => [it.id, it]));

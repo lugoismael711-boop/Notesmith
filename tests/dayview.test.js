@@ -24,7 +24,7 @@
   ok(J(go(d, (v) => { v[1].indent = 0; })) === J(['Call the super [[Maple St]]', 'He’s out Friday [[Maple St]]', ...say(d).slice(2)]), 'one moved out from under another is filed by itself');
   ok(J(go(d, (v) => v.splice(0, 3))) === J(['Dentist at 3', '-Bring the form', 'Crane [[Pier 9]]']), 'deleting them all leaves everyone else’s');
   ok(J(go(d, (v) => { v[2].text = ''; })) === J(['Call the super [[Maple St]]', '-He’s out Friday', 'Dentist at 3', '-Bring the form', 'Crane [[Pier 9]]']), 'an empty line isn’t kept');
-  ok(J(go(L(''), (v) => v.push({ id: 'n', text: 'First', indent: 0 }))) === J(['', 'First [[Maple St]]']), 'the first line of an empty day');
+  ok(J(go(L(''), (v) => v.push({ id: 'n', text: 'First', indent: 0 }))) === J(['First [[Maple St]]']), 'the first line of an empty day');
 
   const N = +process.argv[2] || 15000, W = ['flue', 'TODO call', 'DONE pay', '# Head', 'see [[Boilers]]', 'at [[Maple St]] today', '[[Maple St]]', 'x [[Pier 9]]', '#tag', '', 'TODO ', 'two  '];
   let uid = 0, same = null, others = null, ours = null;
@@ -43,7 +43,7 @@
       else if (op === 4) v.splice(i, end(v, i) - i);
       else if (op === 5 && i && !v[i].indent) v.unshift(...v.splice(i, end(v, i) - i));
       for (let q = 0; q < v.length; q++) v[q].indent = Math.min(v[q].indent, q ? v[q - 1].indent + 1 : 0);
-      const was = filedIds(cur, V), before = cur.filter((x) => !was.has(x.id) && !known.has(x.id)).map((x) => [x.id, x.text, x.indent]), theirs = new Set(before.map((x) => x[0]));
+      const was = filedIds(cur, V), before = (cur.every((x) => blank(x.text)) ? [] : cur).filter((x) => !was.has(x.id) && !known.has(x.id)).map((x) => [x.id, x.text, x.indent]), theirs = new Set(before.map((x) => x[0]));
       for (const x of v) known.add(x.id);
       cur = putBack(cur, V, v, known);
       const now = filedIds(cur, V), after = cur.filter((x) => theirs.has(x.id)).map((x) => [x.id, x.text, x.indent]);

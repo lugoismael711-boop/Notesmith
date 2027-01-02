@@ -233,12 +233,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const b = await page.evaluate(() => window.__notesmith.current.blocks.filter((x) => x.type === 'file').pop());
     ok(made.length === 1 && /recording .*\.(m4a|weba)$/.test(made[0]) && fs.statSync(path.join(dir, made[0])).size > 1000 && b && b.name === made[0],
       'stopped: a sound file in Documents › Notesmith › Recordings, linked on the page — ' + made.join(', '));
+    await page.waitForSelector('.blk-file[data-kind="audio"] .fl-path', { timeout: 8000 }).catch(() => {});          // (read from the file's record, a moment later)
     ok(await page.locator('.blk-file[data-kind="audio"] .fl-path').count() > 0 && (await page.locator('.blk-file[data-kind="audio"] .fl-path').last().textContent()).includes('Recordings'), 'it shows where it is, like any file');
   }
   console.log('The journal: links to files and folders, and sync');
   {
     await page.click('#new-day');
     await page.waitForSelector('.jn-today-pill');
+    const its = (await page.textContent('.jn-forb')).replace(/🏗|▾/g, '').trim(), tag = ` [[${its}]]`;          // (the day is for the project last opened: its lines are filed under it)
     await page.click('.jn-items .jn-item');
     await page.waitForSelector('.jn-ta');
     await page.keyboard.type('RFIs for the OAC: ');
@@ -252,7 +254,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     }, at);
     await page.keyboard.press('Escape');
     const text = await page.evaluate(() => window.__notesmith.current.items[0].text);
-    ok(/^RFIs for the OAC: \[RFI log\.xlsx\]\(file:\/\/\/.+RFI%20log\.xlsx\) \[RFI 104 - Roof drain\.docx\]\(file:/.test(text), 'files dropped on the line being written: links to them, by name');
+    ok(/^RFIs for the OAC: \[RFI log\.xlsx\]\(file:\/\/\/.+RFI%20log\.xlsx\) \[RFI 104 - Roof drain\.docx\]\(file:/.test(text) && its && text.endsWith(tag), 'files dropped on the line being written: links to them, by name');
     ok(await page.evaluate(() => [...document.querySelectorAll('.jn-file')].map((a) => a.textContent).join('|')) === '📊RFI log.xlsx|📄RFI 104 - Roof drain.docx', 'shown as links, with what kind of file');
     await main(() => { global.__opened = []; global.__shown = []; });
     await page.click('.jn-file >> nth=0');
@@ -292,11 +294,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(await page.evaluate(() => JSON.parse(localStorage.getItem('msAuth')).name === 'Ismael Test'), 'it knows who signed in');
     // the iPad changed it
     const d = JSON.parse(f.text);
-    d.items.push({ id: 'ipad1', text: 'From the iPad: crane at 7', indent: 0 });
+    d.items.push({ id: 'ipad1', text: 'From the iPad: crane at 7' + tag, indent: 0 });
     d.updated = new Date(Date.now() + 1000).toISOString();
     ms.drive.set(`day-${today}.json`, { text: JSON.stringify(d), etag: '"{iPad},1"' });
     await page.evaluate(() => window.__notesmith.sync());
-    ok((await page.evaluate(() => window.__notesmith.current.items.map((i) => i.text))).includes('From the iPad: crane at 7') && await page.isVisible('.jn-item[data-id="ipad1"]'), 'the iPad’s change comes in, onto the page');
+    ok((await page.evaluate(() => window.__notesmith.current.items.map((i) => i.text))).includes('From the iPad: crane at 7' + tag) && await page.isVisible('.jn-item[data-id="ipad1"]'), 'the iPad’s change comes in, onto the page');
     // the documents and their linked files: a copy in OneDrive, for the tablet and the phone
     await page.evaluate(() => window.__notesmith.filesDone());
     const docs2 = [...ms.drive.keys()].filter((k) => k.startsWith('documents/doc-')).map((k) => JSON.parse(ms.drive.get(k).text)), linked = docs2.flatMap((x) => Object.entries(x.files)).filter(([, x]) => x.path);
@@ -325,7 +327,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     if (await page.isVisible('#add-rec')) await page.click('#add-rec'); else { await page.click('#note-menu'); await page.click('.menu [data-v="rec"]'); }
     await page.waitForSelector('#rec-bar', { timeout: 8000 }); await wait(1600); await page.click('#rec-bar .rec-stop');
     await page.waitForSelector('.jn-items .jn-sound audio[src]', { state: 'attached', timeout: 10000 }).catch(() => {});
-    const line = await page.evaluate(() => window.__notesmith.current.items.slice(-1)[0].text), sid = (/\(sound:([\w-]+)\)$/.exec(line) || [])[1];
+    const line = await page.evaluate(() => window.__notesmith.current.items.slice(-1)[0].text), sid = (/\(sound:([\w-]+)\)(?: \[\[[^\]]+\]\])?$/.exec(line) || [])[1];
     await page.evaluate(async () => { await window.__notesmith.flush(); for (let k = 0; k < 2; k++) { await window.__notesmith.sync(); await window.__notesmith.filesDone(); } });
     const recs = fs.readdirSync(path.join(docs, 'Notesmith', 'Recordings')).filter((x) => /2027|20\d\d-/.test(x)), sent = [...g.drive.keys()].find((k) => sid && k.startsWith(`files/${sid}.`)), dayIs = JSON.parse(g.drive.get(`day-${today}.json`).text);
     ok(await page.evaluate(() => window.__notesmith.current.items.length) === k0 + 1 && recs.length === 2 && sent && recs.some((x) => fs.readFileSync(path.join(docs, 'Notesmith', 'Recordings', x)).equals(g.drive.get(sent).data)) && dayIs.files[sid], 'recorded on today’s page: saved in Documents › Notesmith › Recordings, on its line, and up for the phone and the tablet', [line, recs, sent]);
