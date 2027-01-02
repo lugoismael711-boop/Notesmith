@@ -11,6 +11,7 @@
 
 import { syncStore, media } from './db.js';
 import { mergeDocs, mergeValues, canon } from './merge.js';
+import { mergeSaid } from './said.js';
 import { cloud, load, store, who, words, random, signedIn, needsSignInAgain, forgetAccount } from './cloud.js';
 export * from './cloud.js';
 
@@ -31,8 +32,10 @@ export { mergeDocs };
 const marks = (n) => ({ ...(n.star ? { star: 1 } : {}), ...(n.kept ? { kept: 1 } : {}) });
 /** What's synced of a journal day or a page. */
 export function content(n) {
-  return { title: n.title || '', folder: n.folder || '', ...(n.project ? { project: n.project } : {}), ...marks(n), items: (n.items || []).map((x) => ({ id: x.id, text: x.text, indent: x.indent | 0 })) };
+  return { title: n.title || '', folder: n.folder || '', ...(n.project ? { project: n.project } : {}), ...marks(n), items: (n.items || []).map((x) => ({ id: x.id, text: x.text, indent: x.indent | 0 })), ...saidOf(n) };
 }
+/** What was said in its recordings, and written during them. */
+const saidOf = (n) => (n.said && typeof n.said === 'object' && Object.keys(n.said).length ? { said: n.said } : {});
 const same = (a, b) => canon(a) === canon(b);
 const sameItem = (a, b) => !!a && !!b && a.text === b.text && a.indent === b.indent;
 
@@ -74,7 +77,8 @@ export function mergeItems(base, mine, theirs, mineNewer) {
 export function merge(base, mine, theirs, mineNewer) {
   const pick = (k) => (base && mine[k] !== base[k] ? mine[k] : base && theirs[k] !== base[k] ? theirs[k] : mineNewer ? mine[k] : theirs[k]);
   const project = pick('project');
-  return { title: pick('title'), folder: pick('folder'), ...(project ? { project } : {}), ...marks({ star: pick('star'), kept: pick('kept') }), items: mergeItems(base && base.items, mine.items, theirs.items, mineNewer) };
+  return { title: pick('title'), folder: pick('folder'), ...(project ? { project } : {}), ...marks({ star: pick('star'), kept: pick('kept') }), items: mergeItems(base && base.items, mine.items, theirs.items, mineNewer),
+    ...saidOf({ said: mergeSaid(base && base.said, mine.said, theirs.said, (b, m, t) => mergeValues(b, m, t, mineNewer).result) }) };
 }
 
 // ---------- what's synced, and how ----------
@@ -85,7 +89,7 @@ function docContent(n) { const { updated, ...rest } = n; return clone(rest); }
 const KINDS = {
   line: {                       // a journal day, a page: lines
     dir: 'notes', content,
-    unpack: (d) => ({ title: d.title || '', folder: d.folder || '', ...(d.project ? { project: String(d.project) } : {}), ...marks(d), items: (d.items || []).map((x) => ({ id: String(x.id), text: String(x.text || ''), indent: x.indent | 0 })) }),
+    unpack: (d) => ({ title: d.title || '', folder: d.folder || '', ...(d.project ? { project: String(d.project) } : {}), ...marks(d), items: (d.items || []).map((x) => ({ id: String(x.id), text: String(x.text || ''), indent: x.indent | 0 })), ...saidOf(d) }),
     pack: (n, c, files) => ({ v: 1, type: n.type, ...(n.day ? { day: n.day } : {}), id: n.id, ...c, created: n.created, updated: n.updated, ...(files ? { files } : {}) }),
     written: (n) => (n.items || []).some((x) => x.text.trim()) || !!(n.type === 'page' && (n.kept || n.star) && (n.title || '').trim()),
     merge(base, mine, theirs, newer) {

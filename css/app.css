@@ -2281,3 +2281,20 @@ html:not(.desktop) .jn-projb { display: none; }                     /* (it's one
 html:not(.desktop) .jn-ac-i { padding: 11px 10px; }
 /* a link in a note: opened by the button under it */
 .ln-go { position: fixed; z-index: 60; max-width: 80vw; min-height: 38px; padding: 0 14px; border-radius: 999px; background: #2c2c2e; color: #fff; font: 600 14px var(--font); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ln-go[hidden] { display: none; }
+/* what was said in a recording, under its player; and ▶ 4:12 by a line written while one was made */
+.sd { flex: 1 1 100%; width: 100%; min-width: 0; font: 14px/1.4 var(--font); color: #2c2c2e; cursor: default; text-indent: 0; } .sd[hidden] { display: none; }
+.jn-sound:has(.sd-top, .sd-say) { max-width: 640px; } .fl-card:has(> .sd:not([hidden])) .fl-audio { margin: 8px 12px 2px; } .fl-card > .sd { padding: 0 12px 8px; background: #f1efe8; border-radius: 0 0 8px 8px; }
+.sd-top { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 34px; padding: 6px 2px; text-align: left; color: inherit; font: inherit; } .sd-top b { flex: none; font-weight: 600; } .sd-top b::before { content: '▸'; display: inline-block; width: 1em; color: var(--muted); } .sd-top[aria-expanded="true"] b::before { content: '▾'; }
+.sd-peek { flex: 1; min-width: 0; color: #6b6b70; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-list { position: relative; max-height: min(300px, 42vh); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; border-radius: 8px; background: #fffefb; border: 1px solid rgba(0, 0, 0, 0.1); }
+.sd-l { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 0 6px; width: 100%; padding: 5px 10px; font: 15px/1.4 var(--font); color: #1c1c1e; text-align: left; } .sd-t { font: 13px/1.6 var(--font); font-variant-numeric: tabular-nums; color: #6b6b70; } .sd-w { overflow-wrap: anywhere; }
+.sd-mine .sd-w { color: #1746a2; } .sd-mine .sd-w i { font-style: normal; } .sd-l.now { background: #f0efe9; } .sd-l.on { background: #e4ecfd; } .sd-l.sd-flash { box-shadow: inset 0 0 0 2px #1746a2; }
+.sd-foot { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 4px 2px 0; } .sd-foot .sd-t { min-width: 34px; font-weight: 600; } .sd-tip { flex: 1; color: #6b6b70; }
+.sd-foot button, .sd-say button { flex: none; min-height: 32px; padding: 0 12px; border-radius: 8px; background: #fffefb; border: 1px solid rgba(0, 0, 0, 0.14); color: #1746a2; font: 600 13.5px var(--font); } .sd-foot button[data-do="more"] { margin-left: auto; padding: 0 11px; color: #3a3a3c; }
+.sd-say { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 2px 0 0; padding: 4px 2px 0; color: #6b6b70; font-size: 13.5px; } .sd-say span:empty { display: none; }
+@media (hover: hover) { .sd-l:not(.on):hover, .sd-foot button:hover, .sd-say button:hover { background: #f4f3ee; } }
+html:not(.desktop) .sd-l { padding: 8px 10px; } html:not(.desktop) .sd-top { min-height: 42px; } html:not(.desktop) .sd-foot button, html:not(.desktop) .sd-say button { min-height: 38px; }
+.fx-text { height: auto; min-height: 96px; line-height: 1.4; resize: vertical; } .fx-all { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 15px; }
+.jn-mom { flex: none; align-self: flex-start; min-height: 26px; margin-top: 4px; padding: 0 8px; border-radius: 13px; color: #6b6b70; font: 500 12.5px/26px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; } .jn-mom:hover { background: rgba(0, 0, 0, 0.06); color: var(--accent); }
+.mom-go { min-height: 32px; padding: 0 12px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+body.frozen #blocks .sd { pointer-events: auto; }

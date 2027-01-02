@@ -7,8 +7,8 @@ export const wordsOf = (q) => [...String(q).toLowerCase().replace(/\[\[|\]\]/g, 
 
 /** What can be shown on its own: [id, name, is a passage of it]. */
 export const KINDS = [
-  ['meet', 'Meetings', (p, d) => d.meeting], ['item', 'Action items', (p) => p.kind === 'item'], ['note', 'Notes & pages', (p, d) => !d.meeting && !d.record && p.kind !== 'file'],
-  ['file', 'Photos & files', (p) => p.kind === 'file'], ['log', 'RFIs, submittals & changes', (p, d) => d.record],
+  ['meet', 'Meetings', (p, d) => d.meeting], ['item', 'Action items', (p) => p.kind === 'item'], ['note', 'Notes & pages', (p, d) => !d.meeting && !d.record && p.kind !== 'file' && p.kind !== 'said'],
+  ['file', 'Photos & files', (p) => p.kind === 'file'], ['said', 'Recordings', (p) => p.kind === 'said'], ['log', 'RFIs, submittals & changes', (p, d) => d.record],
 ];
 
 /**
@@ -56,7 +56,7 @@ export function mentions(docs, names, { kind = '', skip = () => false } = {}) {
     const all = [], topics = new Set();
     let under = null;
     for (const p of d.passages) {
-      if (p.weak) continue;
+      if (p.weak || p.kind === 'said') continue;      // (what was said is found by searching: here, it's what was written)
       if (p.topic) { under = null; if (re.test(p.text)) topics.add(p.at.blk); continue; }
       const same = under && p.lvl !== undefined && p.lvl > under.lvl && (p.at && p.at.blk) === under.blk;
       const yes = re.test(p.text) || (p.owner && re.test(p.owner)) || (p.to && p.to.some((x) => links.has(x))) || (p.at && p.at.blk && p.lvl !== undefined && topics.has(p.at.blk));

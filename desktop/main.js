@@ -59,10 +59,15 @@ function createWindow() {
   win.loadURL(ORIGIN + '/index.html');
 }
 
+// ---------- recordings, typed out on this computer ----------
+const speech = require('./speech.js')((m) => { if (win && !win.isDestroyed()) win.webContents.send('speech', m); });
+
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.on('window-all-closed', () => app.quit());
 
+const CHECK = process.argv.indexOf('--check-speech');
 app.whenReady().then(() => {
+  if (CHECK > 0) { const [dir, wav, out] = process.argv.slice(CHECK + 1), say = (t, code) => { fs.writeFileSync(out, t); app.exit(code); }; speech.check(dir, wav).then((t) => say(t, 0), (e) => say('It failed: ' + ((e && e.stack) || e), 1)); return; }
   protocol.handle('app', (req) => {
     const u = new URL(req.url);
     const rel = decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname);

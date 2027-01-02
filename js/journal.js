@@ -129,6 +129,9 @@ export const soundsOf = (n) => (isOutline(n) ? (n.items || []).flatMap((it) => [
 export const soundName = (text, id) => { for (const m of text.matchAll(SOUND_RE)) if (m[2] === id) return m[1]; return ''; };
 /** A line with a recording called something else, or (name null) without it. */
 export const renameSound = (text, id, name) => { const t = text.replace(SOUND_RE, (all, _, x) => (x !== id ? all : name === null ? '' : soundLink(id, name))); return name === null ? t.trim() : t; };
+let underSound = () => null, whenWritten = () => null;
+/** What goes under a recording's player (js/said.js), and when a line was written while one was made: { rec, sec }, or null. */
+export function setSaid(box, when) { underSound = box; whenWritten = when; }
 const players = new Map();          // id → its player: the same one when the page is drawn again, so it goes on playing
 function showSounds(li) {
   for (const s of li.querySelectorAll('.jn-sound')) {
@@ -143,6 +146,8 @@ function showSounds(li) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'jn-smore'; b.textContent = '⋯'; b.setAttribute('aria-label', 'Rename, save or delete this recording');
     s.append(b, p);
+    const u = underSound(id);
+    if (u) s.append(u);
     if (!p.src) loadSound(id, p);
   }
 }
@@ -378,14 +383,15 @@ function itemEl(it, only, page = false) {
   return li;
 }
 function fillItem(li, it, only = false, page = false) {
-  const t = taskOf(it.text), l = mdLine(it.text), k = counts.get(it.id) || 0;
+  const t = taskOf(it.text), l = mdLine(it.text), k = counts.get(it.id) || 0, w = it.text.trim() ? whenWritten(it.id) : null;
   li.style.setProperty('--ind', it.indent);
   li.classList.toggle('jn-task', !!t);
   li.classList.toggle('jn-isdone', !!(t && t.done));
   li.innerHTML = `<button type="button" class="jn-fold" tabindex="-1" aria-expanded="true"></button><span class="jn-dot" aria-hidden="true"></span>${t ? `<button type="button" class="jn-box" aria-pressed="${t.done}" aria-label="${t.done ? 'Done' : 'To do'}"></button>` : ''}` +
     (it.text.trim() ? `<div class="jn-md ${l.cls}" tabindex="0">${l.html}</div>`
       : `<div class="jn-md jn-empty" tabindex="0">${only ? (page ? 'Write on this page…' : hint || 'Write today’s notes and tasks here…') : ''}</div>`) +
-    (k ? `<button type="button" class="jn-refn" title="Referred to ${k} time${k === 1 ? '' : 's'}: show where" data-ref="${esc(it.id)}">${k}</button>` : '');
+    (k ? `<button type="button" class="jn-refn" title="Referred to ${k} time${k === 1 ? '' : 's'}: show where" data-ref="${esc(it.id)}">${k}</button>` : '') +
+    (w ? `<button type="button" class="jn-mom" data-rec="${esc(w.rec)}" data-sec="${w.sec}" aria-label="Hear when this was written" title="Hear the recording when this was written">${esc(w.say)}</button>` : '');
   showSounds(li);
 }
 
@@ -789,6 +795,8 @@ export function wireJournal(box, getCtx) {
     if (br) { e.preventDefault(); c.openLine(null, br.dataset.ref); return; }
     const rn = e.target.closest('.jn-refn');
     if (rn) { c.showRefs(rn.dataset.ref); return; }
+    const mo = e.target.closest('.jn-mom');
+    if (mo) { c.hear(mo.dataset.rec, +mo.dataset.sec); return; }
     const rl = e.target.closest('.jn-rl');
     if (rl) { c.openLine(rl.dataset.note, rl.dataset.item); return; }
     if (e.target.closest('.jn-prev')) return c.openDay(addDays(c.note.day, -1));
@@ -850,6 +858,8 @@ export function wireJournal(box, getCtx) {
     done() { commit(); },
     /** A recording is playing here. */
     get playing() { return [...box.querySelectorAll('.jn-sound audio')].some((p) => !p.paused && !p.ended); },
+    /** A recording's player on this day or page, or null. */
+    player(id) { const p = players.get(id); return p && p.isConnected && !p.hidden ? p : null; },
     /** A recording's sound came from another device. */
     gotSound(id) { const p = players.get(id); if (p && p.isConnected && !p.src) loadSound(id, p); },
     /** A recording, on a line of its own after the last one. */
