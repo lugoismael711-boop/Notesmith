@@ -37,14 +37,14 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, recordingNote, recSeconds, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.70.0';
+export const VERSION = '1.70.1';
 
 // ---------- state ----------
 
 let all = [];            // every note, newest first
 let cur = null;          // the open note
 let hist = { undo: [], redo: [], lastT: 0 };
-let saveT = null, listT = null;
+let saveT = null, listT = null, saveT0 = 0;
 let lastFocus = null;    // { id, s, e }: where the caret was in a text block
 let kbdPref = false;     // the iPad: its on-screen keyboard, turned on with ⌨ (until Notesmith is next opened)
 let keyStep = false;     // the next change comes from a key (lists, ⇥…): its own undo step
@@ -792,6 +792,7 @@ function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, 
 /** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
 function pushUndo(coalesce = false) {
   if (!cur) return;
+  if (!$('#toast').hidden && $('#toast').act === undo) $('#toast').hidden = true;          // (“Recording deleted · Undo”: from here on, it would undo this instead)
   const t = Date.now();
   if (coalesce && t - hist.lastT < 1200 && hist.undo.length) { hist.lastT = t; return; }
   hist.undo.push(snapshot());
@@ -845,9 +846,10 @@ function save() {
   cur.updated = now();
   delete cur.early;
   keepMoments();
+  if (!saveT) saveT0 = Date.now();
   clearTimeout(saveT);
   const n = cur;
-  saveT = setTimeout(() => flush(n), 400);
+  saveT = setTimeout(() => flush(n), Date.now() - saveT0 > 2500 ? 0 : 400);          // (at a pause, and every few seconds while there isn't one)
   clearTimeout(listT);
   listT = setTimeout(renderList, 1500);
   if (J.isOutline(n)) syncSoon();
@@ -1556,8 +1558,9 @@ function openLinePhoto(itemId, id) {
 async function soundMenu(btn, itemId, id) {
   const n = cur, it = n && J.itemsOf(n).find((x) => x.id === itemId), rec = await media.load(id).catch(() => null);
   if (!it) return;
-  const v = await menu(btn, [{ label: 'Rename…', value: 'name' }, ...(allProjects().some(PR.canTag) ? [{ label: 'File under a project…', value: 'proj' }] : []), { label: 'Save or share a copy', value: 'copy', disabled: !rec }, ...(F.IN_PROGRAM && rec && rec.path ? [{ label: 'Show in its folder', value: 'show' }] : []), '-', { label: 'Delete', value: 'del', danger: true }]);
+  const v = await menu(btn, [{ label: 'Rename…', value: 'name' }, ...(allProjects().some(PR.canTag) ? [{ label: 'File under a project…', value: 'proj' }] : []), { label: 'Save or share a copy', value: 'copy', disabled: !rec }, ...(F.IN_PROGRAM && rec && rec.path ? [{ label: 'Show in its folder', value: 'show' }] : []), { label: 'Move up', value: 'up' }, { label: 'Move down', value: 'down' }, '-', { label: 'Delete', value: 'del', danger: true }]);
   if (!v || cur !== n || !n.items.includes(it)) return;
+  if (v === 'up' || v === 'down') return journalUI.move(itemId, v);
   if (v === 'show') return window.notesmithDesktop.reveal(rec.path);
   if (v === 'proj') return tagLine(btn, itemId);
   if (v === 'copy') {
@@ -1572,8 +1575,16 @@ async function soundMenu(btn, itemId, id) {
     if (!name || cur !== n || !n.items.includes(it)) return;
   }
   pushUndo();
+  const p = name === null ? PR.lineProject(it.text, allProjects().filter(PR.canTag)) : '';
   it.text = J.renameSound(it.text, id, name);
-  if (name === null && !it.text && n.items.length > 1) n.items = n.items.filter((x) => x !== it);
+  // nothing said on its line: the line goes too, and not just its words (the project it was filed by was still on it, as a line of its own).
+  // What was under it stays, filed as it was.
+  if (name === null && (!it.text || (p && rosterKey(it.text.replace(/[#[\]]/g, ' ')) === rosterKey(p)))) {
+    const i = n.items.indexOf(it);
+    let k = i + 1;
+    for (; k < n.items.length && n.items[k].indent > it.indent; k++) { const x = n.items[k]; x.indent--; if (p && x.indent <= it.indent && x.text.trim() && !PR.lineProject(x.text, [p])) x.text = PR.tagged(x.text, p); }
+    if (n.items.length > 1) n.items.splice(i, 1); else it.text = '';
+  }
   renderDay();
   save();
   if (name === null) toast('Recording deleted', 'Undo', undo);
@@ -6700,7 +6711,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bigFile)
 $('#add-file').addEventListener('click', async () => { if (cur) addFiles(await F.pickFiles()); });
 
 // ---------- recording sound: it goes on the page as an audio file that plays there ----------
-for (const b of $$('#add-rec, #rec-top')) b.addEventListener('click', () => (recording() ? stopRecording() : startRec()));
+for (const b of $$('#add-rec, #rec-top')) b.addEventListener('click', (e) => { if (e.detail) b.blur(); if (recording()) stopRecording(); else startRec(); });          // (not left on it: Enter would start another)
 async function startRec() {
   if (!cur && !curProject) { toast('Open a note, then record: the recording goes on its page'); return; }
   if (cur && cur.agendaOf) return;

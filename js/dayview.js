@@ -5,9 +5,13 @@ import { linkedRefs, taskOf } from './journal.js';
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const lastTag = (name) => new RegExp(`(\\S\\s*) \\[\\[${esc(name)}\\]\\]$`, 'i');
+// its name right up against a line's words (a recording deleted before 1.70.1 left it there, and the words were written on it)
+const glued = (name) => new RegExp(`^\\[\\[${esc(name)}\\]\\](?=[\\p{L}\\p{N}])`, 'iu');
+/** Only the name on it. */
+const bare = (text, name) => text.trim().toLowerCase() === `[[${name}]]`.toLowerCase();
 export const blank = (text) => { const t = taskOf(text); return !(t ? t.rest : text).trim(); };
 /** What a line says without the name it's filed by, at its end (one that says nothing else is left as it is). */
-export const plain = (text, name) => { const t = text.replace(lastTag(name), '$1'); return blank(t) ? text : t; };
+export const plain = (text, name) => { const t = text.replace(lastTag(name), '$1'), g = t.replace(glued(name), ''); return blank(t) ? text : g; };
 /** The lines filed under a project, of a day's or a page's: a Set of ids. */
 export const filedIds = (items, name) => new Set(linkedRefs([{ type: 'journal', day: '', items }], name, null).flatMap((g) => g.lines.flatMap((l) => [l.item, ...l.sub])).map((x) => x.id));
 
@@ -27,7 +31,9 @@ function pieces(items, ids) {
 /** The project's lines: [{ id, text, indent }], copies, without its name where a line only has it to be filed. */
 export function take(items, name) {
   const p = pieces(items, filedIds(items, name));
-  return items.filter((it) => p.has(it.id)).map((it) => ({ id: it.id, text: plain(it.text, name), indent: it.indent - p.get(it.id).base }));
+  const mine = items.filter((it) => p.has(it.id));
+  // (only its name, and nothing under it: an empty line)
+  return mine.map((it, i) => ({ id: it.id, text: bare(plain(it.text, name), name) && !(mine[i + 1] && !p.get(mine[i + 1].id).root && mine[i + 1].indent > it.indent) ? '' : plain(it.text, name), indent: it.indent - p.get(it.id).base }));
 }
 
 /** Lines with nothing on them go, unless there's something under them. */

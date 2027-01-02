@@ -60,6 +60,7 @@ export function toast(message, action, onAction, ms = 5000) {
   t.hidden = false;
   clearTimeout(toastT);
   const hide = () => { t.hidden = true; };
+  t.act = action ? onAction : null;
   if (action) t.querySelector('button').onclick = () => { hide(); onAction(); };
   toastT = setTimeout(hide, ms);
 }
