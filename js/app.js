@@ -43,7 +43,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, recordingNote, recSeconds, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.74.0';
+export const VERSION = '1.75.0';
 
 // ---------- state ----------
 
@@ -857,7 +857,7 @@ function searchText(n) {
   return [n.title, typeOf(n).label, ...(r ? [RL.label(n), r.ref, r.result, ...r.moves.map((x) => x.who), r.from ? r.from.label : ''] : []), ...(n.mail ? ML.mailWords(n.mail, mailDay).map(([, v]) => v) : []), n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
     ...(n.clue ? clueTexts(n.clue) : []), ...(CK.isCheck(n) ? CK.checkOf(n).items.map((x) => `${x.text} ${x.note || ''}`) : []),
-    ...(J.isOutline(n) ? J.journalLines(n) : []), ...(n.blocks || []).flatMap((b) => [b.sideHead || '', ...PP.sideOf(b)]), ...(n.said ? Object.values(n.said).flatMap((s) => (s.words || []).map((w) => w[1])) : []),
+    ...(J.isOutline(n) ? J.journalLines(n) : []), ...(n.blocks || []).flatMap((b) => [b.sideHead || '', ...PP.sideOf(b)]), ...(n.said ? Object.values(n.said).flatMap((s) => [...(s.words || []).map((w) => w[1]), ...Object.values(s.names || {})]) : []),
     ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
@@ -2093,10 +2093,12 @@ async function setSynced() {
 
 const lineText = (t) => t.replace(/\[\[(\d{4}-\d\d-\d\d)\]\]/g, (m, d) => (J.isDayName(d) ? J.dayWords(d) : m)).replace(J.REF_RE, (_, id) => { const r = lineById(id); return r ? '“' + r.item.text + '”' : '…'; })
   .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|__|~~|==/g, '');
+/** What was said, with who said it, if that voice has a name. */
+const byName = (text, who) => (who && who.name ? `${who.name}: ${text}` : text);
 /** What a document says, a line at a time, for searching (js/find.js): `only`, on a day or page, the lines filed under a project. */
 function passagesOf(n, only = null, project = '') {
   const out = [], put = (text, o) => { if (String(text || '').trim()) out.push({ text: String(text).replace(/\u00a0/g, ' ').trim(), kind: 'text', label: '', ctx: o.label || '', at: null, ...o }); };
-  const heard = (id, at) => { for (const [sec, text] of SD.wordsOf((n.said && n.said[id] && n.said[id].words && n.said[id]) || SD.saidIn(all, id)) || []) put(text, { kind: 'said', label: `🎙 ${SD.clockOf(sec)}`, ctx: 'Recording', at: { ...at, said: id, sec } }); };
+  const heard = (id, at) => { const s = (n.said && n.said[id] && n.said[id].words && n.said[id]) || SD.saidIn(all, id), voices = SD.voicesOf(s); for (const [sec, text] of SD.wordsOf(s) || []) put(byName(text, SD.whoAt(s, sec, voices)), { kind: 'said', label: `🎙 ${SD.clockOf(sec)}`, ctx: 'Recording', at: { ...at, said: id, sec } }); };
   if (J.isOutline(n)) {
     const up = [];
     for (const it of J.itemsOf(n)) {
@@ -7023,20 +7025,36 @@ function recordings() {
   }
   return out;
 }
-const typeAsked = new Set(), typesOn = () => pref('typeOut', '') === 'on';
+const typeAsked = new Set(), whoAsked = new Set(), typesOn = () => pref('typeOut', '') === 'on';
+/** The document that keeps what was said in a recording (a saved agenda has a copy of it: not that one, if there's another). */
+function saidNote(id) {
+  const has = (n) => !!(n && n.said && n.said[id] && n.said[id].words);
+  return has(cur) && !cur.agendaOf ? cur : all.find((n) => !n.agendaOf && has(n)) || (has(cur) ? cur : all.find(has)) || null;
+}
+/** Something about what's kept of a recording, changed by you. */
+function saidPut(id, change) {
+  const n = saidNote(id);
+  if (!n) return;
+  n.said = { ...n.said, [id]: { ...n.said[id], ...change } };
+  if (n === cur) save(); else { noteStore.put(JSON.parse(JSON.stringify(n))); syncSoon(); }
+  SD.drawSaid(id);
+}
 const hearing = {
   on: typesOn, hold: () => recording(),
   next(skip) {
-    const x = recordings().filter((r) => (r.ours || typeAsked.has(r.id)) && !skip(r.id) && (typeAsked.has(r.id) || !SD.wordsOf(SD.saidIn(all, r.id)))).sort((a, b) => typeAsked.has(b.id) - typeAsked.has(a.id) || (a.at < b.at ? 1 : -1))[0];
+    const asked = (id) => typeAsked.has(id) || whoAsked.has(id), x = recordings().filter((r) => (r.ours || asked(r.id)) && !skip(r.id) && (asked(r.id) || !SD.wordsOf(SD.saidIn(all, r.id)))).sort((a, b) => asked(b.id) - asked(a.id) || (a.at < b.at ? 1 : -1))[0];
     return x && { id: x.id, blob: async () => { const rec = await media.load(x.id).catch(() => null); return rec ? (await F.latest(rec)).file || null : null; } };
   },
-  words(id, words) {
-    typeAsked.delete(id);
-    const r = recordings().find((x) => x.id === id);
+  words(id, lines, parts) {
+    const again = typeAsked.delete(id), asked = whoAsked.delete(id), r = recordings().find((x) => x.id === id);
     if (!r) return;                                // deleted meanwhile
-    r.n.said = { ...(r.n.said || {}), [id]: { ...((r.n.said || {})[id] || {}), words, at: now() } };
-    noteStore.put(JSON.parse(JSON.stringify(r.n))).catch((e) => toast('Could not save: ' + e.message));
+    const n = (asked && saidNote(id)) || r.n, was = (n.said || {})[id] || {}, keep = asked && !again && !!was.words, told = !!parts && parts.length > 0;
+    if (keep && !told) return toast('The voices in it couldn’t be told apart');
+    const { who, names, ...rest } = was, got = told ? SD.withVoices(parts, was, keep) : { words: lines };
+    n.said = { ...(n.said || {}), [id]: { ...rest, ...got, at: now() } };
+    noteStore.put(JSON.parse(JSON.stringify(n))).catch((e) => toast('Could not save: ' + e.message));
     syncSoon();
+    if (asked) { const k = new Set(got.who.map((x) => x[1])).size; toast(k > 1 ? `${k} voices: tap one to say who it is` : 'Only one voice is heard in it'); }
   },
   say: (id) => SD.drawSaid(id),
 };
@@ -7087,7 +7105,7 @@ momGo.addEventListener('pointerdown', (e) => e.preventDefault());
 momGo.addEventListener('click', () => hearAt(momGo.m.rec, momGo.m.sec));
 
 SD.wireSaid({
-  said: (id) => (cur && cur.said && cur.said[id] && cur.said[id].words ? cur.said[id] : SD.saidIn(all, id)),
+  said: (id) => { const n = saidNote(id); return n ? n.said[id] : SD.saidIn(all, id); },
   wrote(id) {
     const names = allProjects().filter(PR.canTag), untag = (t) => { const p = PR.lineProject(t, names); return p ? PR.untag(t, p) : t; };
     const plain = (t) => lineText(untag(t)).replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/`|<\/?u>/g, ''), got = moments && moments.all()[id];
@@ -7098,12 +7116,13 @@ SD.wireSaid({
     if (!r) return null;
     if (!F.IN_PROGRAM) return has || !S.signedIn() || !r.ours ? null : { say: 'Notesmith on your laptop can type this out: the words come here by themselves.' };
     if (!e.can) return null;
-    if (H.now && H.now.id === id) return { say: `Typing it out… ${H.now.long ? Math.min(99, Math.round((H.now.upTo / H.now.long) * 100)) : 0}%` };
-    if (has && !typeAsked.has(id)) return null;
-    if (e.getting) { const p = Math.floor((e.getting.done / (e.getting.total || 1)) * 100); return e.getting.step === 'unpack' ? { say: `Unpacking the speech files… ${p}%` } : { say: `Getting the speech files… ${p}% of ${Math.round(e.size / 1e6)} MB`, btn: [['stopget', 'Stop']] }; }
+    if (H.now && H.now.id === id) return { say: H.now.step === 'voices' || (whoAsked.has(id) && !typeAsked.has(id)) ? `Telling the voices apart… ${H.now.step !== 'voices' && H.now.long ? Math.min(90, Math.round((H.now.upTo / H.now.long) * 90)) : 90}%` : `Typing it out… ${H.now.long ? Math.min(99, Math.round((H.now.upTo / H.now.long) * 100)) : 0}%` };
+    const asked = typeAsked.has(id) || whoAsked.has(id);
+    if (has && !asked) return e.tells && e.ready && typesOn() && !(SD.saidIn(all, id) || {}).who ? { btn: [['who', '👥 Tell who said what']] } : null;
+    if (e.getting) { const p = Math.floor((e.getting.done / (e.getting.total || 1)) * 100); return e.getting.step === 'unpack' ? { say: `Unpacking the speech files… ${p}%` } : { say: `${e.ready ? 'Getting what tells voices apart' : 'Getting the speech files'}… ${p}% of ${Math.round((e.getting.total || e.size) / 1e6)} MB`, btn: [['stopget', 'Stop']] }; }
     if (!e.ready || !typesOn()) return { btn: [['setup', '📝 Type out what was said']] };
     if (H.whyNot(id)) return { say: `It couldn’t be typed out: ${H.whyNot(id)}.`, btn: [['type', 'Try again']] };
-    return r.ours || typeAsked.has(id) ? { say: recording() ? 'It’s typed out when this recording is over.' : 'It’s typed out next.' } : { btn: [['type', '📝 Type out what was said']] };
+    return r.ours || asked ? { say: has ? 'It’s next.' : recording() ? 'It’s typed out when this recording is over.' : 'It’s typed out next.' } : { btn: [['type', '📝 Type out what was said']] };
   },
   acts(id, box) {
     const more = ['more', '⋯', 'More'];
@@ -7121,11 +7140,14 @@ async function saidAct(what, id, l, btn, box) {
   if (what === 'setup') return typeOutSetup();
   if (what === 'stopget') return H.stopGetting();
   if (what === 'type') { typeAsked.add(id); H.typeSoon(id); return SD.drawSaid(id); }
+  if (what === 'who') return tellWho(id);
+  if (what === 'name') return nameVoice(id, l, btn, box);
   if (what === 'copyall') return copyText(SD.asText(id), 'Copied, with the times');
   if (!l) return;
-  if (what === 'copy') return copyText(l.text, 'Copied');
+  if (what === 'copy') return copyText(byName(l.text, l.who), 'Copied');
+  if (what === 'whose') return saidByOther(id, l, btn);
   if (what === 'more') {
-    const own = !l.mine && cur && box.closest('#note-proj') === null, v = await menu(btn, [{ label: 'Copy this line', value: 'copy' }, { label: 'Copy it all', value: 'copyall' }, ...(own ? [{ label: 'Fix the words…', value: 'fix' }] : []), ...(F.IN_PROGRAM && H.engine.ready ? ['-', { label: 'Type it out again', value: 'again' }, { label: 'Stop typing out recordings on this computer…', value: 'off' }] : [])]);
+    const own = !l.mine && cur && box.closest('#note-proj') === null, v = await menu(btn, [{ label: 'Copy this line', value: 'copy' }, { label: 'Copy it all', value: 'copyall' }, ...(own ? [{ label: 'Fix the words…', value: 'fix' }] : []), ...(own && l.who ? [{ label: 'Someone else said this…', value: 'whose' }] : []), ...(F.IN_PROGRAM && H.engine.ready ? ['-', { label: 'Type it out again', value: 'again' }, { label: 'Stop typing out recordings on this computer…', value: 'off' }] : [])]);
     if (v === 'fix') return fixWords(id, l);
     if (v === 'again') { setPref('typeOut', 'on'); return saidAct('type', id, l, btn, box); }
     if (v === 'off') return typeOutOff();
@@ -7137,7 +7159,7 @@ async function saidAct(what, id, l, btn, box) {
     let k = i + 1;
     while (k < n.items.length && n.items[k].indent > n.items[i].indent) k++;
     pushUndo();
-    n.items.splice(k, 0, J.newItem((what === 'todo' ? 'TODO ' : '') + l.text, n.items[i].indent + 1));
+    n.items.splice(k, 0, J.newItem(what === 'todo' ? 'TODO ' + l.text : byName(l.text, l.who), n.items[i].indent + 1));
     stayPut(box, () => renderDay());
     save();
     return toast(what === 'todo' ? 'A to-do, under the recording' : 'A note, under the recording', 'Undo', undo);
@@ -7158,7 +7180,7 @@ async function saidAct(what, id, l, btn, box) {
     pushUndo();
     const end = b.text.replace(/[\s\u00a0•]+$/, '');
     if (end !== b.text) setFmt(b, cutFmt(getFmt(b), 0, end.length));
-    b.text = `${end}${end ? '\n' : ''}${tops.length || /^[\u00a0 ]*•/m.test(end) ? BULLET : ''}${l.text}`;
+    b.text = `${end}${end ? '\n' : ''}${tops.length || /^[\u00a0 ]*•/m.test(end) ? BULLET : ''}${byName(l.text, l.who)}`;
     stayPut(box, () => renderBlocks());
     save();
     return toast(b.head ? `Added to ${b.head}` : 'Added to the notes', 'Undo', undo);
@@ -7177,7 +7199,7 @@ async function fixWords(id, l) {
       <label class="fx-all"><input type="checkbox" id="fx-all" checked> Fix the same mistake in the rest of this recording</label>`,
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Fix', value: 'ok', primary: true }], onOpen: (d) => d.querySelector('#fx-text').focus() });
   const t = r.value === 'ok' ? r.form.querySelector('#fx-text').value.replace(/\s+/g, ' ').trim() : l.text, every = r.value === 'ok' && r.form.querySelector('#fx-all').checked;
-  const n = all.find((x) => x.said && x.said[id] && x.said[id].words);
+  const n = saidNote(id);
   if (t === l.text || !n) return;
   const [was, put] = SD.changedWords(l.text, t), re = every && was.length > 2 && put ? new RegExp(`(^|[^\\p{L}\\p{N}])${was.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu') : null;
   let k = 0;
@@ -7187,16 +7209,73 @@ async function fixWords(id, l) {
   SD.drawSaid(id);
   toast(k ? `Fixed here and in ${k} other line${k === 1 ? '' : 's'}` : 'Fixed');
 }
+/** People who could be talking: who came to the meeting, then the project's, and you. → [{ name, company }] */
+function couldBe(id) {
+  const r = recordings().find((x) => x.id === id), n = r ? r.n : cur, it = n && J.isOutline(n) && (n.items || []).find((x) => J.soundsIn(x.text).some((s) => s.id === id));
+  const project = (n && n.project) || (it && PR.lineProject(it.text, allProjects().filter(PR.canTag))) || '', me = ownerName(), out = [];
+  for (const p of [...(n && isMeeting(n) ? meetingOf(n).attendees : []), ...(me ? [{ name: me, company: '' }] : []), ...(project ? projectPeople(project) : [])]) if (p.name && !out.some((x) => nameKey(x.name) === nameKey(p.name))) out.push(p);
+  return out;
+}
+/** Another person's name, typed. → '' if not */
+async function whoElse(title) {
+  const r = await dialog({ title, body: '<input id="who-name" class="info-input" type="text" autocapitalize="words" autocomplete="off" placeholder="Name" aria-label="Name">',
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }], onOpen: (d) => d.querySelector('#who-name').focus() });
+  return r.value === 'ok' ? r.form.querySelector('#who-name').value.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+}
+/** A voice was tapped: who it is, in all of this recording. */
+async function nameVoice(id, v, btn, box) {
+  const s = (saidNote(id) || { said: {} }).said[id], voices = SD.voicesOf(s), x = voices.find((y) => y.v === v);
+  if (!x) return;
+  const taken = new Set(voices.filter((y) => y.v !== v && y.name).map((y) => nameKey(y.name))), people = couldBe(id).sort((a, b) => taken.has(nameKey(a.name)) - taken.has(nameKey(b.name))).slice(0, 12);
+  const at = btn.getBoundingClientRect(), pick = await menu({ getBoundingClientRect: () => ({ top: at.top, bottom: at.bottom, right: at.left + 280 }) }, [{ note: x.name ? `${x.name}, in all of this recording` : `Who’s ${x.label}?` }, { label: '▶ Hear them', value: 'hear' }, '-',
+    ...people.map((p, i) => ({ label: p.name + (p.company ? ` · ${p.company}` : ''), value: 'p' + i, checked: !!x.name && nameKey(p.name) === nameKey(x.name) })), ...(people.length ? ['-'] : []),
+    { label: '✎ Someone else…', value: 'else' }, ...(x.name ? [{ label: '✕ Take the name off', value: 'none' }] : [])]);
+  if (!pick) return;
+  if (pick === 'hear') return hearAt(id, x.best[0], { box, toggle: false, wrote: false });
+  const name = pick === 'none' ? '' : pick === 'else' ? await whoElse(`Who’s ${x.label}?`) : people[+pick.slice(1)].name;
+  if (!name && pick !== 'none') return;
+  const names = { ...(s.names || {}) };
+  if (name) names[v] = name; else delete names[v];
+  saidPut(id, { names });
+  if (name) toast(`${name}, in all of this recording`);
+}
+/** One line that was put down to the wrong person. */
+async function saidByOther(id, l, btn) {
+  const s = (saidNote(id) || { said: {} }).said[id], voices = SD.voicesOf(s).filter((x) => !l.who || x.label !== l.who.label), names = new Set(SD.voicesOf(s).map((x) => nameKey(x.label)));
+  const people = couldBe(id).filter((p) => !names.has(nameKey(p.name))).slice(0, 10), seen = new Set();
+  const pick = await menu(btn, [{ note: 'Who said this line?' }, ...voices.filter((x) => !seen.has(x.label) && seen.add(x.label)).map((x) => ({ label: x.label, value: 'v' + x.v })), ...(people.length ? ['-'] : []), ...people.map((p, i) => ({ label: p.name + (p.company ? ` · ${p.company}` : ''), value: 'p' + i })), '-', { label: '✎ Someone else…', value: 'else' }]);
+  if (!pick) return;
+  const name = pick[0] === 'v' ? '' : pick === 'else' ? await whoElse('Who said this line?') : people[+pick.slice(1)].name;
+  if (pick[0] !== 'v' && !name) return;
+  const same = name && SD.voicesOf(s).find((x) => nameKey(x.name) === nameKey(name)), v = pick[0] === 'v' ? +pick.slice(1) : same ? same.v : SD.nextVoice(s);
+  saidPut(id, { who: SD.nowSaidBy(s, l.sec, v), ...(name && !same ? { names: { ...(s.names || {}), [v]: name } } : {}) });
+}
+/** A recording that was typed out before voices could be told apart (or without their files): who said what in it. */
+async function tellWho(id) {
+  if (!H.engine.voices) {
+    const r = await dialog({ title: 'Tell who said what?', body: `<p>Notesmith tells the voices in a recording apart, here on this computer: the sound isn’t sent anywhere. You name each voice once, and the whole recording shows who was talking.</p>
+        <p>It needs one more download, ${Math.round(H.engine.size / 1e6)} MB. After that, new recordings have it by themselves.</p><p class="dlg-hint">It can mix people up when they talk over each other.</p>`,
+      buttons: [{ label: 'Not now', value: 'cancel' }, { label: 'Download', value: 'ok', primary: true }] });
+    if (r.value !== 'ok') return;
+    whoAsked.add(id);
+    const why = await H.getFiles();
+    if (why) { whoAsked.delete(id); SD.drawSaid(id); if (why !== 'stopped') toast(`It couldn’t be downloaded: ${why}.`, 'Try again', () => tellWho(id), 15000); }
+    return;
+  }
+  whoAsked.add(id);
+  H.typeSoon(id);
+  SD.drawSaid(id);
+}
 /** Asked once on each computer: then recordings are typed out by themselves. */
 async function typeOutSetup() {
   const mb = Math.round(H.engine.size / 1e6), r = H.engine.ready ? { value: 'ok' } : await dialog({ title: 'Type out recordings on this computer?',
-    body: `<p>Notesmith types out what’s said in your recordings, here on this computer: the sound isn’t sent anywhere. It does the ones from your phone and tablet too, as they arrive, and the words show under each recording on every device.</p>
+    body: `<p>Notesmith types out what’s said in your recordings, ${H.engine.tells ? 'and tells the voices apart, ' : ''}here on this computer: the sound isn’t sent anywhere. It does the ones from your phone and tablet too, as they arrive, and the words show under each recording on every device.</p>
       <p>It needs one download, ${mb} MB, and about 700 MB of disk space.</p><p class="dlg-hint">It can get names and trade terms wrong: check it before it goes in the minutes.</p>`,
     buttons: [{ label: 'Not now', value: 'cancel' }, { label: 'Download', value: 'ok', primary: true }] });
   if (r.value !== 'ok') return;
   setPref('typeOut', 'on');
   const why = await H.getFiles();
-  if (why) { if (why !== 'stopped') toast(`The speech files couldn’t be downloaded: ${why}.`, 'Try again', typeOutSetup, 15000); } else toast('Ready: recordings are typed out here from now on');
+  if (why) { if (why !== 'stopped') toast(`${H.engine.ready ? 'What tells voices apart' : 'The speech files'} couldn’t be downloaded: ${why}.`, 'Try again', typeOutSetup, 15000); } else toast('Ready: recordings are typed out here from now on');
 }
 async function typeOutOff() {
   if (!(await confirmBox('Stop typing out recordings on this computer, and delete the speech files (about 700 MB)? The words that are typed out stay.', 'Stop'))) return;

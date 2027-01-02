@@ -13,9 +13,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   fs.mkdirSync(docs); fs.mkdirSync(path.join(src, 'test_wavs'), { recursive: true });
   fs.writeFileSync(path.join(src, 'encoder.int8.onnx'), crypto.randomBytes(3_000_000)); fs.writeFileSync(path.join(src, 'tokens.txt'), 'a 1\n'); fs.writeFileSync(path.join(src, 'test_wavs', 'en.wav'), 'x'.repeat(900));
   execFileSync('tar', ['cjf', path.join(tmp, 'm.tar.bz2'), '-C', tmp, 'speech-model']);
-  const file = fs.readFileSync(path.join(tmp, 'm.tar.bz2')), sum = crypto.createHash('sha256').update(file).digest('hex'), asked = [];
+  const file = fs.readFileSync(path.join(tmp, 'm.tar.bz2')), sum = crypto.createHash('sha256').update(file).digest('hex'), asked = [], voicesAsked = [], sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+  // the two that tell voices apart: one file of a .tar.bz2, and one as it is
+  fs.mkdirSync(path.join(tmp, 'turns')); fs.writeFileSync(path.join(tmp, 'turns', 'model.int8.onnx'), crypto.randomBytes(200_000)); fs.writeFileSync(path.join(tmp, 'turns', 'model.onnx'), 'not this one'); execFileSync('tar', ['cjf', path.join(tmp, 't.tar.bz2'), '-C', tmp, 'turns']);
+  const V = { '/t.tar.bz2': fs.readFileSync(path.join(tmp, 't.tar.bz2')), '/v.onnx': crypto.randomBytes(500_000) };
+  let noVoices = true;
   let spoil = true, cut = true;
   const server = http.createServer((req, res) => {
+    if (V[req.url]) { voicesAsked.push(req.url); const b = noVoices && req.url === '/v.onnx' ? Buffer.concat([V[req.url].subarray(0, -4), Buffer.from('oops')]) : V[req.url]; res.writeHead(200, { 'content-length': b.length }); res.end(b); return; }
     const from = +((/bytes=(\d+)-/.exec(req.headers.range || '') || [])[1] || 0), body = spoil ? Buffer.concat([file.subarray(0, -4), Buffer.from('oops')]) : file;
     asked.push(from);
     res.writeHead(from ? 206 : 200, { 'content-length': body.length - from });
@@ -24,7 +29,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const open = () => electron.launch({ executablePath: require(path.join(ROOT, 'desktop', 'node_modules', 'electron')), args: [path.join(ROOT, 'desktop'), '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
-    env: { ...process.env, NOTESMITH_DATA: path.join(tmp, 'data'), NOTESMITH_NO_OUTLOOK: '1', NOTESMITH_SPEECH: 'pretend', NOTESMITH_SPEECH_FILES: JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/m.tar.bz2`, sum, size: file.length }) } });
+    env: { ...process.env, NOTESMITH_DATA: path.join(tmp, 'data'), NOTESMITH_NO_OUTLOOK: '1', NOTESMITH_SPEECH: 'pretend', NOTESMITH_VOICE_FILES: JSON.stringify([{ url: `http://127.0.0.1:${server.address().port}/t.tar.bz2`, sum: sha(V['/t.tar.bz2']), size: V['/t.tar.bz2'].length, take: 'model.int8.onnx', as: 'turns.onnx' }, { url: `http://127.0.0.1:${server.address().port}/v.onnx`, sum: sha(V['/v.onnx']), size: V['/v.onnx'].length, as: 'voices.onnx' }]), NOTESMITH_SPEECH_FILES: JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/m.tar.bz2`, sum, size: file.length }) } });
   const app = await open(), page = await app.firstWindow(), errs = [];
   await app.evaluate(({ app: a }, d) => a.setPath('documents', d), docs);
   page.setDefaultTimeout(15000); page.on('pageerror', (e) => errs.push(e.stack));
@@ -45,7 +50,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log('Asked first');
   ok(await until('Type out what was said'), 'a recording offers to be typed out');
   await page.click('.sd [data-do="setup"]'); await page.waitForSelector('.dlg');
-  ok(/isn’t sent anywhere/.test(await page.textContent('.dlg')) && new RegExp(`${Math.round(file.length / 1e6)} MB`).test(await page.textContent('.dlg')), 'it says what it does, and how big the download is', await page.textContent('.dlg'));
+  ok(/isn’t sent anywhere/.test(await page.textContent('.dlg')) && new RegExp(` ${Math.round((file.length + V['/t.tar.bz2'].length + V['/v.onnx'].length) / 1e6)} MB`).test(await page.textContent('.dlg')), 'it says what it does, and how big the download is', await page.textContent('.dlg'));
   await page.click('.dlg button[value="cancel"]'); await wait(200); ok(!asked.length && /Type out/.test(await box()), 'Not now: nothing’s downloaded');
 
   console.log('The speech files');
@@ -56,9 +61,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(!here().some((x) => /ready|part/.test(x)) && !(await said('r1')), 'and nothing of it is kept', here());
   spoil = false; asked.length = 0;
   await page.click('#toast button'); await page.click('.dlg button[value="ok"]');
-  ok(await until('^Ready: recordings are typed out here', '#toast'), 'downloaded again: ready', [await page.textContent('#toast'), asked]);
+  ok(await until('What tells voices apart couldn’t be downloaded: the download was damaged', '#toast'), 'downloaded again: it’s here; what tells voices apart isn’t what it should be, so it isn’t used', [await page.textContent('#toast'), asked]);
   ok(asked.length === 2 && asked[0] === 0 && asked[1] > 0, 'the connection dropped on the way: it went on from there', asked);
-  ok(here().filter((x) => /\./.test(path.basename(x))).map((x) => path.basename(x)).sort().join() === 'encoder.int8.onnx,tokens.txt', 'only what’s needed is kept, and the download isn’t', here());
+  ok(here().filter((x) => /\./.test(path.basename(x))).map((x) => path.basename(x)).sort().join() === 'encoder.int8.onnx,tokens.txt,turns.onnx', 'only what’s needed is kept, and the download isn’t', here());
 
   console.log('Typed out');
   ok(await until('“This is \\d+ seconds of pretend speech'), 'then by itself: the words under the recording', await box());
@@ -66,11 +71,23 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.click('.sd-top'); await page.click('.sd-l >> nth=2'); await wait(400); ok(await page.evaluate((t) => { const a = document.querySelector('.jn-sound audio'); return !a.paused && a.currentTime >= t - 0.1 && a.currentTime < t + 3; }, w[2][0]), 'tapped: it plays from there'); await page.evaluate(() => document.querySelector('.jn-sound audio').pause());
   if (OUT) await page.screenshot({ path: OUT + '/typeout.png' });
 
+  console.log('Who said it');
+  const kept = (id) => page.evaluate((id) => window.__notesmith.notes.map((n) => n.said && n.said[id]).find((s) => s && s.words), id);
+  ok(!(await kept('r1')).who && /Tell who said what/.test(await box()), 'typed out without it: it can be told after', await box());
+  await page.click('.sd-l >> nth=1'); await page.click('.sd [data-do="more"]'); await page.click('.menu [data-v="fix"]'); await page.fill('#fx-text', 'We’ll price the other door by Friday.'); await page.click('#fx-all'); await page.click('.dlg button[value="ok"]'); await wait(300); const fixed = (await kept('r1')).words;
+  noVoices = false; voicesAsked.length = 0; await page.click('.sd [data-do="who"]'); await page.waitForSelector('.dlg'); ok(/isn’t sent anywhere/.test(await page.textContent('.dlg')) && / 1 MB/.test(await page.textContent('.dlg')), 'asked first, with how big it is', await page.textContent('.dlg'));
+  await page.click('.dlg button[value="cancel"]'); await wait(200); ok(!voicesAsked.length, 'Not now: nothing’s downloaded'); await page.click('.sd [data-do="who"]'); await page.click('.dlg button[value="ok"]');
+  ok(await until('^2 voices: tap one to say who it is', '#toast'), 'downloaded, and told', [await page.textContent('#toast'), await box(), voicesAsked]);
+  const k = await kept('r1'); ok(JSON.stringify(k.words) === JSON.stringify(fixed) && k.words[1][1] === 'We’ll price the other door by Friday.' && k.who.length === 2 && k.who[0].join() === '0,0' && k.who[1][0] === k.words[2][0] && k.who[1][1] === 1, 'the words are as they were, the one put right too; and whose each is', [k, fixed]);
+  ok((await page.$$eval('.sd-v', (l) => l.map((x) => x.textContent))).join() === 'Voice 1Who’s this?,Voice 2Who’s this?' && !/Tell who said what/.test(await box()), 'over the lines', await box());
+  ok(here().filter((x) => /\./.test(path.basename(x))).map((x) => path.basename(x)).sort().join() === 'encoder.int8.onnx,tokens.txt,turns.onnx,voices.onnx' && !here().some((x) => /part|unpacked/.test(x)), 'only what’s needed is kept of it', here());
+  if (OUT) await page.screenshot({ path: OUT + '/typeout-who.png' });
+
   console.log('A new recording');
   await page.click('#note-menu'); await page.click('.menu [data-v="rec"]'); await page.waitForSelector('#rec-bar'); await wait(3200); await page.click('#rec-bar .rec-stop');
   await page.waitForFunction(() => document.querySelectorAll('.jn-sound').length === 2); const id = await page.evaluate(() => document.querySelectorAll('.jn-sound')[1].dataset.sound);
   await page.waitForFunction((id) => window.__notesmith.notes.some((n) => n.said && n.said[id] && n.said[id].words), id).catch(() => {});
-  const w2 = await said(id); ok(w2 && w2.length === 2 && /^This is [23] seconds/.test(w2[0][1]), 'made here: typed out by itself', w2);
+  const w2 = await said(id); ok(w2 && w2.length === 2 && /^This is [23] seconds/.test(w2[0][1]), 'made here: typed out by itself', w2); const k2 = await kept(id); ok(k2.who && k2.who.length === 1 && (await page.$$('.sd-v')).length <= 2, 'and with who says it; one voice alone has no name over it', k2);
 
   console.log('What can’t be');
   await page.evaluate(() => { location.hash = '#/n/n1'; }); ok(await until('Type out what was said', '.blk-file .sd'), 'a sound file that was added: only if you ask');
