@@ -21,6 +21,8 @@ import * as S from './sync.js';
 import * as FU from './follow.js';
 import * as K from './kinds.js';
 import * as RL from './records.js';
+import * as CK from './check.js';
+import * as PD from './people.js';
 import * as RN from './run.js';
 import * as CO from './company.js';
 import * as F_ from './find.js';
@@ -39,7 +41,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, recordingNote, recSeconds, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.71.0';
+export const VERSION = '1.72.0';
 
 // ---------- state ----------
 
@@ -210,6 +212,7 @@ export const TYPES = [
   { id: 'journal', label: 'Daily journal', hidden: true },     // a day's page: opened from 📅 Today, not ＋ New
   { id: 'email', label: 'Email', hidden: true },               // dropped on a project (js/mail.js)
   { id: 'rfi', label: 'RFI', hidden: true }, { id: 'submittal', label: 'Submittal', hidden: true }, { id: 'change', label: 'Change', hidden: true },      // in a project's logs (js/records.js)
+  { id: 'checklist', label: 'Checklist', hidden: true },       // a list you reuse, run once (js/check.js)
 ];
 const CUSTOM = 'custom:';                 // a type you added: 'custom:Punch list'
 function savedTypes() {
@@ -622,6 +625,7 @@ function nextMeetingOf(project, exceptId, series = '') {
 }
 function meetingHTML(n) {
   if (RL.isRecord(n)) return `<table class="m">${[...RL.facts(n, recordWords()), ...RL.history(RL.recOf(n), isMe, fmtDue).map((x, i) => [i ? '' : 'History', x])].map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>`;
+  if (CK.isCheck(n)) return CK.table(CK.checkOf(n), wentTo);
   if (n.mail) return `<table class="m">${ML.mailWords(n.mail, mailDay).map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table>`;
   if (!isMeeting(n)) return '';
   const m = meetingOf(n), rows = [];
@@ -646,13 +650,21 @@ function saveRosters(r) { setPref('projectPeople', JSON.stringify(r)); }
 /** A project's people, the most recently saved first. */
 function projectPeople(project) {
   const e = (loadRosters() || {})[rosterKey(project)];
-  return e && Array.isArray(e.people) ? e.people.filter((a) => a && a.name).map((a) => ({ name: String(a.name), company: String(a.company || '') })) : [];
+  return e && Array.isArray(e.people) ? e.people.filter((a) => a && a.name).map(onRoster) : [];
+}
+/** One of them, as kept: `company` is what minutes show after the name; `role` and `co` are its parts; `was` is how it was written before. */
+const onRoster = (a) => ({ name: String(a.name), company: String(a.company || ''), ...(a.role !== undefined || a.co !== undefined ? { role: String(a.role || ''), co: String(a.co || '') } : {}), ...(Array.isArray(a.was) && a.was.length ? { was: a.was.filter((x) => typeof x === 'string') } : {}) });
+/** Someone at a meeting, as the project's directory has them now. */
+function asKnown(people, a) {
+  const k = personKey({ name: a.name, company: a.company || '' }), e = people.find((b) => personKey(b) === k) || people.find((b) => b.was && b.was.includes(k));
+  return e ? { ...a, name: e.name, company: e.company } : a;
 }
 function rememberProjectPeople(project, people) {
   const k = rosterKey(project);
   if (!k || !people || !people.length) return;
   const r = loadRosters() || {};
-  const merged = [...people.map((a) => ({ name: a.name, company: a.company || '' })), ...projectPeople(project)].filter((a, i, list) => list.findIndex((b) => personKey(b) === personKey(a)) === i);
+  const had = projectPeople(project), kept = (a) => { const b = asKnown(had, onRoster(a)); return had.find((x) => personKey(x) === personKey(b)) || b; };
+  const merged = [...people.map(kept), ...had].filter((a, i, list) => list.findIndex((b) => personKey(b) === personKey(a)) === i);
   r[k] = { name: String(project).replace(/\s+/g, ' ').trim(), people: merged };
   saveRosters(r);
 }
@@ -759,6 +771,7 @@ function noteTitle(n) {
 const plainLine = (s) => s.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
 
 function snippet(n) {
+  if (CK.isCheck(n)) { const c = CK.checkOf(n), t = CK.tally(c.items); return [t.text, ...c.items.filter((x) => x.st === 'bad').map((x) => `✕ ${x.text}`)].join(' · ').slice(0, 160); }
   if (J.isOutline(n)) return J.journalLines(n).map((l) => lineText(l.trim().replace(/^- /, ''))).join(' · ').slice(0, 160);
   const parts = [];
   let skip = !(n.title && n.title.trim());
@@ -781,7 +794,7 @@ function searchText(n) {
   const r = RL.isRecord(n) ? RL.recOf(n) : null;
   return [n.title, typeOf(n).label, ...(r ? [RL.label(n), r.ref, r.result, ...r.moves.map((x) => x.who), r.from ? r.from.label : ''] : []), ...(n.mail ? ML.mailWords(n.mail, mailDay).map(([, v]) => v) : []), n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
-    ...(n.clue ? clueTexts(n.clue) : []),
+    ...(n.clue ? clueTexts(n.clue) : []), ...(CK.isCheck(n) ? CK.checkOf(n).items.map((x) => `${x.text} ${x.note || ''}`) : []),
     ...(J.isOutline(n) ? J.journalLines(n) : []), ...(n.said ? Object.values(n.said).flatMap((s) => (s.words || []).map((w) => w[1])) : []),
     ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
@@ -789,7 +802,7 @@ function searchText(n) {
 
 // ---------- saving and undo ----------
 
-function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, meeting: cur.meeting, clue: cur.clue, style: cur.style, blocks: cur.blocks, items: cur.items, rec: cur.rec }); }
+function snapshot() { return JSON.stringify({ title: cur.title, type: cur.type, project: cur.project, created: cur.created, meeting: cur.meeting, clue: cur.clue, style: cur.style, blocks: cur.blocks, items: cur.items, rec: cur.rec, check: cur.check }); }
 
 /** Remember the note before a change. Typing within 1.2 s of the last change is one step. */
 function pushUndo(coalesce = false) {
@@ -811,6 +824,7 @@ function restore(snap) {
   cur.meeting = s.meeting;
   cur.clue = s.clue;
   if (s.rec) cur.rec = s.rec; else delete cur.rec;
+  if (s.check) cur.check = s.check; else delete cur.check;
   if (s.created) cur.created = s.created;
   cur.style = s.style;
   cur.blocks = s.blocks;
@@ -1299,6 +1313,7 @@ $('#new-note').addEventListener('click', async (e) => {
     '-',
     { label: '＋ New type…', value: 'add' },
     { label: '＋ New project…', value: 'project' },
+    { label: '☑ Checklist…', value: 'check' },
     { label: '＋ RFI, submittal or change…', value: 'record' },
     { label: '✉ Email, from a file…', value: 'mail' },
     '-',
@@ -1310,6 +1325,7 @@ $('#new-note').addEventListener('click', async (e) => {
   if (v === 'add') { const id = await askTypeName(); if (id) newDocument(id); }
   else if (v === 'project') addProject();
   else if (v === 'record') recordDialog(null, { project: curProject || (cur ? projectOf(cur) : '') });
+  else if (v === 'check') runCheck({ project: curProject || (cur ? projectOf(cur) : '') || focusProject() });
   else newDocument(v.slice(2));
 });
 
@@ -1769,7 +1785,7 @@ function tidyDoc(doc, theirs) {
 }
 const abc = (l) => [...l].sort((a, b) => a.localeCompare(b));
 /** What's kept beside the documents, the same on each device: whose notebook it is, projects and their people, folders, types, sections. */
-const sharedSettings = () => JSON.parse(JSON.stringify({ owner: { name: ownerName(), also: pref('ownerAlso', '') }, projects: abc(savedProjects()), folders: savedFolders(), types: abc(savedTypes()), people: loadRosters() || {}, templates: savedTemplates(), contacts: contacts(), chased: chased(), meetKinds: readMap('meetKinds'), factKinds: readMap('factKinds'), calPut: readMap('calPut') }));
+const sharedSettings = () => JSON.parse(JSON.stringify({ owner: { name: ownerName(), also: pref('ownerAlso', '') }, projects: abc(savedProjects()), folders: savedFolders(), types: abc(savedTypes()), people: loadRosters() || {}, templates: savedTemplates(), contacts: contacts(), chased: chased(), meetKinds: readMap('meetKinds'), factKinds: readMap('factKinds'), calPut: readMap('calPut'), checklists: readMap('checklists') }));
 function takeSettings(s) {
   const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()) : []), mix = (have, l) => [...have.filter((x) => l.includes(x)), ...l.filter((x) => !have.includes(x))];
   if (s.owner && typeof s.owner.name === 'string' && (s.owner.name !== ownerName() || (s.owner.also || '') !== pref('ownerAlso', ''))) setOwner(s.owner.name, String(s.owner.also || ''));
@@ -1779,7 +1795,7 @@ function takeSettings(s) {
   if (s.people && typeof s.people === 'object') saveRosters(Object.fromEntries(Object.entries(s.people).filter(([, e]) => e && Array.isArray(e.people))));
   if (s.templates && typeof s.templates === 'object') setPref('templates', JSON.stringify(s.templates));
   // (a device with an older Notesmith sends settings without these: what's here stays)
-  for (const k of ['contacts', 'chased', 'meetKinds', 'factKinds', 'calPut']) if (s[k] && typeof s[k] === 'object' && !Array.isArray(s[k])) setPref(k, JSON.stringify(s[k]));
+  for (const k of ['contacts', 'chased', 'meetKinds', 'factKinds', 'calPut', 'checklists']) if (s[k] && typeof s[k] === 'object' && !Array.isArray(s[k])) setPref(k, JSON.stringify(s[k]));
   listSoon();
 }
 S.initSync({
@@ -2061,6 +2077,7 @@ function passagesOf(n, only = null, project = '') {
   put(m.attendees.map(personLabel).join(', '), { label: 'Who came', weak: true });
   if (RL.isRecord(n)) { const r = RL.recOf(n); put([r.ref, r.result].filter(Boolean).join(' · '), { label: RL.label(n) }); for (const x of r.moves) put([x.who, x.note].filter(Boolean).join(': '), { label: `${RL.label(n)} · ${fmtDue(x.at)}` }); }
   if (n.clue) for (const t of clueTexts(n.clue)) put(t, { label: 'Clue' });
+  if (CK.isCheck(n)) for (const x of CK.checkOf(n).items) if (!x.head) put(x.note ? `${x.text}: ${x.note}` : x.text, { label: CK.STATES[x.st] || 'Not checked', at: { ck: x.id }, done: x.st === 'ok' });
   for (const b of n.blocks || []) if (b.type === 'file' && F.kindOf(b.name) === 'audio') heard(b.media, { blk: b.id });
   return out;
 }
@@ -2070,7 +2087,7 @@ const clip = (t, k) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); 
 function findDocs(project = '', test = () => true) {
   const doc = (n, only = null) => {
     const meet = isMeeting(n), rec = RL.isRecord(n), day = J.isJournal(n), at = meet ? meetingDate(n) : day ? n.day + 'T12' : J.isPage(n) ? n.updated || '' : rec ? n.updated || n.created : n.created || '', title = noteTitle(n), p = projectOf(n);
-    return { id: n.id, title, project: p, at: String(at), meeting: meet, record: rec, icon: day ? '📅' : J.isPage(n) ? '📄' : meet ? '👥' : rec ? '🗂' : '🗒', passages: passagesOf(n, only, project),
+    return { id: n.id, title, project: p, at: String(at), meeting: meet, record: rec, icon: day ? '📅' : J.isPage(n) ? '📄' : meet ? '👥' : rec ? '🗂' : CK.isCheck(n) ? '☑' : '🗒', passages: passagesOf(n, only, project),
       small: [day ? 'Journal' : rec ? '' : typeOf(n).label, !project && p && !title.toLowerCase().includes(p.toLowerCase()) && p, !day && numDate(at)].filter(Boolean).join(' · ') };
   };
   if (!project) return all.filter((n) => test(n) && !(n.agendaOf && all.some((x) => x.id === n.agendaOf))).map((n) => doc(n));
@@ -2086,6 +2103,7 @@ function openAt(id, at) {
   if (at && at.item) return openLine(id, at.item);
   if (at && at.ai) return openAction(id, at.ai);
   location.hash = '#/n/' + id;
+  if (at && at.ck) requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => flashCheck(id, at.ck), 60)));
   if (at && at.blk) requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => flashAt(id, at), 60)));
 }
 /** What was said then, in its recording (unfolded, if only its name shows). */
@@ -7412,7 +7430,8 @@ function startWith(key, last) {
     const topics = list.length ? seriesTopics(list) : [], off = (h) => topics.some((t) => t.match.heads.has(headKey(h)) && t.entries.length && t.entries[t.entries.length - 1].closed);
     blocks = K.withStandard(blocks.map((b) => b.head), su.agenda, (a, b) => headKey(a) === headKey(b), off).map(([h, i]) => (i >= 0 ? ns.blocks[i] : sectionBlocks([[h]])[0]));
   }
-  return { blocks, closed: ns.closed, location: su.where || lm.location, attendees: (su.who || lm.attendees).map((a) => ({ name: a.name, company: a.company || '' })) };
+  const people = projectPeople(last ? last.project : key.split('|')[0]);
+  return { blocks, closed: ns.closed, location: su.where || lm.location, attendees: (su.who || lm.attendees).map((a) => asKnown(people, { name: a.name, company: a.company || '' })) };
 }
 /** Who a meeting's minutes go to: { to: the addresses, none: the names of those with no address yet }. */
 function recipients(n) {
@@ -8270,7 +8289,7 @@ function companyBook() {
     const nk = nameKey(a && a.name), k = root.get(nk) || nk;
     if (!k || me.has(k) || me.has(nk)) return;
     const e = who.get(k) || who.set(k, { name: (c[k] && c[k].name) || tidy(a.name), co: '', projects: new Set(), keys: new Set([k, ...alsoKeys(c[k])]) }).get(k);
-    e.co = tidy((c[k] || {}).company) || tidy(a.company) || e.co;      // the last one written
+    e.co = tidy((c[k] || {}).company) || PD.personOf(a).co || e.co;      // the last one written
     e.keys.add(nk);
     if (project) e.projects.add(project);
   };
@@ -8320,7 +8339,7 @@ function companyData(b) {
   const items = companyItems(b), today = todayISO(), done = chased(), groups = new Map(), c = contacts();
   for (const x of items) { const p = tidy(x.n.project), k = rosterKey(p), g = groups.get(k) || groups.set(k, { project: projectNamed(p) || p, items: [], late: 0 }).get(k); if (isLate(x)) g.late++;
     g.items.push({ note: x.n.id, ai: x.a.id, num: x.num, text: x.only ? x.next : tidy(x.a.text), owner: x.only ? nextOwnerOf(x.a) : tidy(x.a.owner), hold: x.a.status === 'hold', next: x.only ? '' : x.next, due: fmtDue(x.due), late: isLate(x), done: done[x.a.id] ? FU.shortDay(done[x.a.id], today) : '' }); }
-  const theirs = (a) => { const k = nameKey(a.name), co = tidy((c[k] || {}).company) || tidy(a.company); return co ? CO.coKey(co) === b.key : b.keys.has(k); };
+  const theirs = (a) => { const k = nameKey(a.name), co = tidy((c[k] || {}).company) || PD.personOf(a).co; return co ? CO.coKey(co) === b.key : b.keys.has(k); };
   const meets = [], files = new Map(), put = (f, n, small, at) => files.set(f.media, { f, n, small, at });
   for (const n of all.filter((x) => isMeeting(x) && !x.agendaOf).sort(meetingOrder)) {
     const came = meetingOf(n).attendees.filter((a) => a.at !== 'absent' && theirs(a)).map((a) => a.name), held = dayOf(meetingDate(n)) <= today && (typeOf(n).id !== 'agenda' || runLive(n));
@@ -8390,7 +8409,8 @@ const recordChips = (aid) => all.filter((n) => RL.isRecord(n) && n.rec && n.rec.
 /** On its page, under the title: how it stands. A tap changes it. */
 function renderRecord() {
   const box = $('#note-record');
-  box.classList.toggle('is-mail', !!(cur && cur.mail));
+  box.classList.toggle('is-mail', !!(cur && cur.mail)); box.classList.toggle('is-check', CK.isCheck(cur));
+  if (CK.isCheck(cur)) return drawCheck(box);
   if (cur && cur.mail) { box.innerHTML = ML.mailHTML(cur.mail, mailDay); box.hidden = !box.innerHTML; return; }
   if (!cur || !RL.isRecord(cur)) { box.hidden = true; box.innerHTML = ''; return; }
   const r = RL.recOf(cur), row = (k, v) => `<div class="mt-row"><span class="mt-k">${esc(k)}</span><span class="mt-v">${v}</span></div>`, past = RL.history(r, isMe, fmtDue);
@@ -8398,7 +8418,7 @@ function renderRecord() {
     (past.length > 1 ? row('History', `<span class="rl-h">${past.map(esc).join('<br>')}</span>`) : '') + '<button type="button" class="mt-all rl-edit">✎ Change</button>';
   box.hidden = false;
 }
-$('#note-record').addEventListener('click', (e) => { if (!cur || !RL.isRecord(cur)) return; if (e.target.closest('.rl-from')) openSource(RL.recOf(cur)); else recordDialog(cur); });
+$('#note-record').addEventListener('click', (e) => { if (CK.isCheck(cur)) return tapCheck(e.target.closest('button')); if (!cur || !RL.isRecord(cur)) return; if (e.target.closest('.rl-from')) openSource(RL.recOf(cur)); else recordDialog(cur); });
 /** Where it came from, opened: the meeting (at the item), the RFI, the note. */
 function openSource(r) {
   const n = r.from && all.find((x) => x.id === (r.from.rec || r.from.note));
@@ -8572,7 +8592,7 @@ function projectPersons(name, items, meets = []) {
     const ak = nameKey(a.name), p = owing.find((x) => x.keys.has(ak)), id = p ? p.key : me.has(ak) ? '·me' : ak;
     if (used.has(id)) continue;
     used.add(id);
-    out.push(p ? { ...who(p), company: a.company || p.company } : me.has(ak) ? { key: ak, name: a.name, company: a.company, you: true, open: mine.length, late: late(mine), at: inAt([ak]) } : { key: ak, name: a.name, company: a.company, open: 0, late: 0, at: inAt([ak]) });
+    out.push(p ? { ...who(p), on: PD.personOf(a), company: a.company || p.company } : me.has(ak) ? { on: PD.personOf(a), key: ak, name: a.name, company: a.company, you: true, open: mine.length, late: late(mine), at: inAt([ak]) } : { on: PD.personOf(a), key: ak, name: a.name, company: a.company, open: 0, late: 0, at: inAt([ak]) });
   }
   for (const p of owing) if (!used.has(p.key)) out.push(who(p));
   return out.sort((a, b) => b.open - a.open);
@@ -8608,7 +8628,7 @@ function projectData(name) {
   }
   projPhotos = newest(photos); projFiles = newest(files);
   const pics = (n) => n.blocks.filter((b) => b.type === 'photo').length, dated = (l) => newest(l).map((x) => ({ ...x, date: numDate(x.at) }));
-  const notes = [...docs.filter((n) => !isMeeting(n) && !RL.isRecord(n) && !J.isPage(n) && !n.mail).map((n) => ({ note: n.id, title: noteTitle(n), small: [typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: n.created })),
+  const notes = [...docs.filter((n) => !isMeeting(n) && !RL.isRecord(n) && !J.isPage(n) && !n.mail && !CK.isCheck(n)).map((n) => ({ note: n.id, title: noteTitle(n), small: [typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: n.created })),
     ...filed.lines.map((l) => ({ note: l.note.id, line: l.item.id, title: lineText(l.text), done: l.done, small: fromWhere(l.note), at: dayIn(l.note) }))];
   const came = (n) => { const p = meetingOf(n).attendees, m = p.filter((a) => a.at); return m.length ? `${m.filter((a) => a.at !== 'absent').length} attended` : p.length ? many(p.length, 'person').replace('persons', 'people') : ''; };
   const held = (n) => { const c = openActions(n); return { note: n.id, title: noteTitle(n), small: [typeOf(n).id === 'agenda' ? 'Agenda' : 'Minutes', came(n), typeOf(n).id === 'agenda' && c && `${c} open`, sentOn(n) && `sent ${fmtDue(sentOn(n))}`].filter(Boolean).join(' · '), at: meetingDate(n), copy: (agendaCopyOf(n) || {}).id || '' }; };
@@ -8620,7 +8640,7 @@ function projectData(name) {
   });
   const series = new Set(meets.map(seriesKey)).size, last = [...docs.map((n) => n.updated || n.created), ...filed.lines.map((l) => dayIn(l.note))].sort().pop();
   const people = projectPersons(name, items, kinds.length > 1 ? meets : []), book = contacts();
-  for (const p of people) p.company = tidy((book[p.key] || {}).company) || p.company;
+  for (const p of people) { const x = p.on || PD.split(p.company); p.role = x.role; p.company = tidy((book[p.key] || {}).company) || x.co; }
   const count = docs.length + filed.lines.length, plain = docs.filter((n) => !RL.isRecord(n)).length;
   return {
     logs: count ? [...RL.cards(docs.filter(RL.isRecord), { all: projAll, ...recordWords() })] : [], said: count ? [DC.card(projDecided = decisionsOf(name), { all: projAll.has('decisions'), fmt: fmtDue }), DL.card(projDelays = delaysOf(name), { all: projAll.has('delays'), fmt: fmtDue })] : [],
@@ -8630,6 +8650,7 @@ function projectData(name) {
     items: items.map((x) => { const names = partiesOf(noBrackets(x.a.owner)); return { note: x.n.id, ai: x.a.id, num: x.num, text: x.a.text.trim(), owner: tidy(x.a.owner) || 'Nobody yet', you: names.length > 0 && names.every((p) => me.has(nameKey(p))), hold: x.a.status === 'hold',
       where: several ? tidy(meetingOf(x.n).series) || noteTitle(x.n) : '', next: pendingNext(x.n, x.a), due: fmtDue(x.due), late: isLate(x) }; }),
     photoCount: photos.length, photos: projPhotos.slice(0, projAll.has('photos') ? photoMax : 4).map((p, i) => ({ i, media: p.b.media, desc: p.b.desc || (p.line && lineText(wordsFor(((p.n.items || []).find((x) => x.id === p.line) || {}).text || '', name).text)) || '' })),
+    checks: count ? CK.card(docs.filter(CK.isCheck).sort((p, q) => (q.created > p.created ? 1 : -1)).map((n) => ({ note: n.id, title: noteTitle(n), items: CK.checkOf(n).items, date: numDate(n.created) })), projAll.has('checks')) : '',
     pages: count && dated(docs.filter(J.isPage).map((n) => ({ note: n.id, title: noteTitle(n), small: clip(J.journalLines(n).map((l) => lineText(l.trim().replace(/^- /, ''))).filter(FS.notFact).join(' · ').replace(/\[\[|\]\]/g, ''), 90) || 'Nothing written yet', at: n.updated || n.created }))), notes: dated(notes), canDrop: F.IN_PROGRAM,
     mails: dated(docs.filter((n) => n.mail).map((n) => { const k = n.blocks.filter((b) => b.type === 'file' || b.type === 'photo').length; return { note: n.id, title: noteTitle(n), small: [mailFrom(n), k && many(k, 'file')].filter(Boolean).join(' · '), at: n.created }; })), recordings: dated(recs), kinds, people, companies: [...new Map(people.filter((p) => !p.you && p.company).sort((a, b) => b.company.length - a.company.length).map((p) => [CO.coKey(p.company), p.company])).values()].sort((a, b) => a.localeCompare(b)),
     files: projFiles.map((x, i) => ({ i, name: x.f.name || 'File', small: x.small, date: numDate(x.at) })),
@@ -8695,27 +8716,84 @@ function showBlock(n, b) {
   location.hash = '#/n/' + n.id;
   requestAnimationFrame(() => requestAnimationFrame(() => { const x = $(`#blocks > .blk[data-id="${CSS.escape(b.id)}"]`); if (x) x.scrollIntoView({ block: 'center' }); }));
 }
-/** The people kept for a project: added and taken off. */
-async function peopleDialog(project) {
-  const list = projectPeople(project), rows = () => list.map((a, i) => `<li><span>${esc(personLabel(a))}</span><button type="button" data-off="${i}" aria-label="Take ${esc(a.name)} off">✕</button></li>`).join('');
+/** The project's directory: who's on it, changed in place (`open`: the one to start with, by name). Phone, email and other names are kept with the contacts. */
+async function peopleDialog(project, open = '') {
+  const book = contacts(), me = ownerKeys(), at = (name) => { const k = nameKey(name); return book[k] ? k : Object.keys(book).find((x) => alsoKeys(book[x]).includes(k)) || k; }, blank = () => ({ name: '', role: '', co: '', phone: '', email: '', also: '', was: [], from: null, isNew: true });
+  const full = (a) => { const x = PD.personOf(a), c = book[at(a.name)] || {}; return { ...x, co: x.co || tidy(c.company), phone: c.phone || '', email: c.email || '', also: c.also || '' }; };
+  const list = projectPeople(project).map((a) => ({ ...full(a), was: a.was || [], from: { ...full(a), key: personKey(a) } })), isYou = (p) => me.has(nameKey(p.name));
+  // who else there is: at its meetings or with something to do here (offered), and anyone in the notebook (found by name)
+  const known = new Map(), near = new Map(), put = (m, a) => { const k = nameKey(a && a.name); if (k && !NOBODY.test(k) && !m.has(k)) m.set(k, full(a)); };
+  for (const n of projectDocs(project).filter(isMeeting).sort(meetingOrder).reverse()) for (const a of meetingOf(n).attendees) put(near, a);
+  for (const p of waitingOn(true)) if (p.items.some((x) => rosterKey(x.n.project) === rosterKey(project))) put(near, { name: p.name, company: p.company });
+  for (const a of near.values()) known.set(nameKey(a.name), a);
+  for (const e of Object.values(loadRosters() || {})) if (e && Array.isArray(e.people)) for (const a of e.people) put(known, a);
+  for (const c of Object.values(book)) put(known, { name: c.name, company: c.company || '' });
+  const rest = () => [...near.values()].filter((a) => !list.some((p) => [p.name, ...String(p.also).split(/[,;]/), ...(p.from ? [p.from.name] : [])].some((x) => nameKey(x) === nameKey(a.name)))).slice(0, 12);
+  const cos = [...new Map([...[...known.values()].map((a) => a.co), ...list.map((p) => p.co)].map(tidy).filter(Boolean).map((x) => [x.toLowerCase(), x])).values()].sort((a, b) => a.localeCompare(b));
+  let on = open ? list.findIndex((p) => nameKey(p.name) === nameKey(open)) : -1;
   const r = await dialog({
-    title: `People on ${project}`, cls: 'owner-dlg pe-dlg',
-    body: `<ul class="pe-list" role="list">${rows()}</ul><label class="own-l" for="pe-name">Add someone</label><div class="pe-add"><input id="pe-name" name="person" class="info-input" placeholder="Name" autocomplete="off" inputmode="text">
-      <input name="co" class="info-input" placeholder="Company (optional)" aria-label="Company" autocomplete="off" inputmode="text"><button type="button" class="pe-plus">＋ Add</button></div>
-      <p class="dlg-hint">They’re offered as attendees at this project’s next meeting.</p>`,
-    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }],
+    title: 'Project directory', cls: 'owner-dlg pd-dlg',
+    body: `<p class="pd-sub">${esc(project)}<span></span></p><ul class="pd-l" role="list"></ul><button type="button" class="pd-add" data-pd="add">＋ Add someone</button><div class="pd-near"></div>
+      <p class="dlg-hint">To add a whole list, copy it from Excel or an email, tap ＋ Add someone, and paste it in the name box. They’re offered as attendees at this project’s meetings.</p>
+      <datalist id="pd-names">${[...known.values()].map((a) => `<option value="${esc(a.name)}">`).join('')}</datalist><datalist id="pd-cos">${cos.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`,
+    buttons: [{ label: '⧉ Copy', value: 'copy' }, { label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }],
     onOpen: (d) => {
-      const name = d.querySelector('[name="person"]'), co = d.querySelector('[name="co"]'), ul = d.querySelector('.pe-list');
-      const add = () => { const a = { name: tidy(name.value), company: tidy(co.value) }; if (!a.name) return; if (!list.some((b) => personKey(b) === personKey(a))) list.push(a); name.value = co.value = ''; ul.innerHTML = rows(); };
-      d.addEventListener('click', (e) => { const x = e.target.closest('[data-off]'); if (x) { list.splice(+x.dataset.off, 1); ul.innerHTML = rows(); } else if (e.target.closest('.pe-plus')) { add(); name.focus(); } });
-      for (const i of [name, co]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); name.focus(); } });
-      d.querySelector('form').addEventListener('submit', (e) => { if (!e.submitter || e.submitter.value === 'ok') add(); });       // a name typed and not added yet, too
+      const ul = d.querySelector('.pd-l'), near_ = d.querySelector('.pd-near'), f = d.querySelector('form'), box = () => ul.querySelector('.pd-e');
+      const draw = (focus = '') => {
+        ul.innerHTML = PD.rows(list, on, isYou); const k = list.filter((p) => tidy(p.name)).length, more = rest();
+        d.querySelector('.pd-sub span').textContent = k ? ` · ${k === 1 ? '1 person' : `${k} people`}` : ''; d.querySelector('button[value="copy"]').hidden = !k;
+        near_.innerHTML = more.length ? `<span class="own-l">Also in this project’s meetings and items</span><div class="rp-chips">${more.map((a) => `<button type="button" class="rp-chip" data-near="${esc(nameKey(a.name))}">＋ ${esc(a.name)}</button>`).join('')}</div>` : '';
+        const x = focus && ul.querySelector(`[data-k="${focus}"]`); if (x) x.focus();
+      };
+      // the one that's open is put away (what has no name isn't kept); false: its email address isn't one
+      const shut = () => { const p = list[on]; if (!p) return true; if (tidy(p.email) && !FU.isEmail(p.email)) { const x = box(); x.querySelector('.kd-err').textContent = 'That doesn’t look like an email address.'; x.querySelector('[data-k="email"]').focus(); return false; } delete p.isNew; if (!tidy(p.name)) { if (p.from) p.name = p.from.name; else list.splice(on, 1); } on = -1; return true; };
+      const join = (p) => { const i = list.findIndex((x) => x !== list[on] && nameKey(x.name) === nameKey(p.name)); if (i < 0) list.push({ ...blank(), ...p, isNew: undefined }); else for (const k of ['role', 'co', 'phone', 'email']) if (p[k]) list[i][k] = p[k]; };
+      const fill = (p) => { const a = known.get(nameKey(p.name)); if (a && !p.from && !['role', 'co', 'phone', 'email', 'also'].some((k) => tidy(p[k]))) { Object.assign(p, { ...a, name: p.name }); for (const k of ['role', 'co', 'phone', 'email', 'also']) box().querySelector(`[data-k="${k}"]`).value = p[k]; } };
+      d.addEventListener('input', (e) => { const k = e.target.dataset.k, p = list[on]; if (!k || !p) return; p[k] = e.target.value; box().querySelector('.kd-err').textContent = ''; if (k === 'name' && e.inputType !== 'insertText' && e.inputType !== 'deleteContentBackward') fill(p); });
+      d.addEventListener('change', (e) => { if (e.target.dataset.k === 'name' && list[on]) fill(list[on]); });
+      d.addEventListener('paste', (e) => {
+        const t = e.target.dataset && e.target.dataset.k === 'name' && e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+        if (!/[\n\t]/.test(t.trim())) return;
+        const got = PD.parse(t); if (!got.length) return;
+        e.preventDefault();
+        if (got.length === 1 && !tidy(list[on].name)) { Object.assign(list[on], { ...got[0] }); return draw('name'); }
+        if (!shut()) return;
+        got.forEach(join); draw(); toast(`${got.length} people from what you pasted. Save keeps them`);
+      });
+      d.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-pd], [data-near]'); if (!b) return;
+        const li = b.closest('li'), to = li && list[+li.dataset.i], what = b.dataset.pd;
+        if (what === 'off') { const p = list[on]; on = -1; list.splice(list.indexOf(p), 1); return draw(); }
+        if (b.dataset.near) { const p = near.get(b.dataset.near); if (shut()) { join(p); draw(); } return; }
+        if (!shut()) return;
+        if (what === 'add') { list.push(blank()); on = list.length - 1; draw('name'); box().scrollIntoView({ block: 'nearest' }); }
+        else if (what === 'open') { on = list.indexOf(to); draw(); const x = box(); if (IS_DESKTOP) x.querySelector(`[data-k="${to.role ? 'name' : 'role'}"]`).focus(); x.scrollIntoView({ block: 'nearest' }); }
+        else draw();
+      });
+      d.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || e.isComposing || !e.target.dataset.k) return; e.preventDefault(); const was = list[on]; if (shut()) { draw(); if (was && !was.from && list.includes(was)) ul.parentElement.querySelector('.pd-add').focus(); } });
+      f.addEventListener('submit', (e) => { const v = e.submitter && e.submitter.value; if (v === 'cancel') return; if (!shut()) { e.preventDefault(); e.stopImmediatePropagation(); } else if (v === 'copy') { e.preventDefault(); e.stopImmediatePropagation(); draw(); copyTable(PD.table(list, project)); } }, true);
+      draw(); const x = box(); if (x) x.scrollIntoView({ block: 'nearest' });
     },
   });
   if (r.value !== 'ok') return;
-  const all_ = loadRosters() || {};
-  all_[rosterKey(project)] = { name: project, people: list };
+  const all_ = loadRosters() || {}, c = contacts(), people = [], had = JSON.stringify(c);
+  for (const p of list) {
+    for (const k of ['name', 'role', 'co', 'phone', 'email', 'also']) p[k] = tidy(p[k]);
+    const a = { name: p.name, company: PD.label(p.role, p.co), role: p.role, co: p.co }, f = p.from, was = [...new Set([...p.was, ...(f && f.key !== personKey(a) ? [f.key] : [])])].filter((x) => x !== personKey(a));
+    if (people.some((b) => personKey(b) === personKey(a))) continue;
+    people.push({ ...a, ...(was.length ? { was } : {}) });
+    // how to reach them, by name, wherever they are; a name that's changed is still found on what's been written
+    const key = at(p.name), old = f ? at(f.name) : key, e = { ...(c[old] || {}), ...(c[key] || {}) };
+    if (old !== key) { p.also = [...new Set([...p.also.split(/[,;]/).map(tidy), f.name].filter((x) => x && nameKey(x) !== key))].join(', '); delete c[old]; }
+    if (f && old === key && ['role', 'co', 'phone', 'email', 'also'].every((k) => p[k] === f[k])) continue;
+    Object.assign(e, { name: key === nameKey(p.name) ? p.name : e.name || p.name, email: p.email, also: p.also }); for (const [k, v] of [['phone', p.phone], ['company', p.co]]) if (v) e[k] = v; else delete e[k];
+    if (hasContact(e)) c[key] = e; else delete c[key];
+  }
+  all_[rosterKey(project)] = { name: project, people };
   saveRosters(all_);
+  if (JSON.stringify(c) !== had) saveContacts(c);
+  // agendas for meetings still to come show them as they are now; minutes stay as they were written
+  for (const n of projectDocs(project)) if (typeOf(n).id === 'agenda' && !n.agendaOf) { const m = meetingOf(n), l = m.attendees.map((a) => asKnown(people, a)); if (JSON.stringify(l) !== JSON.stringify(m.attendees)) { n.meeting = { ...m, attendees: l }; putNote(n); } }
   syncSoon();
   drawProject();
 }
@@ -8743,6 +8821,7 @@ projBox.addEventListener('click', async (e) => {
   else if (what === 'record-copy') copyLog(name, arg);
   else if (what === 'decide') newMark('decision', name);
   else if (what === 'delay-new') newMark('delay', name);
+  else if (what === 'check-run') runCheck({ project: name });
   else if (what === 'decision' || what === 'delay') { const x = (what === 'delay' ? projDelays : projDecided)[+b.dataset.i]; if (x) openAt(x.id, x.at); }
   else if (what === 'delay-copy') copyTable(DL.table(projDelays, name, { fmt: fmtDue, today: todayISO() }));
   else if (what === 'decision-copy') copyTable(DC.table(projDecided, name, { fmt: fmtDue, today: todayISO() }));
@@ -8758,6 +8837,7 @@ projBox.addEventListener('click', async (e) => {
   else if (what === 'company') goCompany(b.dataset.name);
   else if (what === 'mail') followUp(b.dataset.who, name, false);
   else if (what === 'people') peopleDialog(name);
+  else if (what === 'person') peopleDialog(name, b.dataset.who);
   else if (what === 'photos') { photoMax += 24; drawProject(); }
   else if (what === 'all') { if (projAll.delete(arg)) { b.closest('.pp-c').scrollIntoView({ block: 'nearest' }); } else projAll.add(arg); photoMax = projAll.has('photos') ? Math.max(photoMax, 24) : 4; drawProject(); }
 });
@@ -9041,14 +9121,10 @@ async function sendLine(btn, itemId) {
   for (let k = at; k < its.length && (k === at || its[k].indent > its[at].indent); k++) pics.push(...J.photosIn(its[k].text));
   const meta = await Promise.all(pics.map((p) => media.load(p.id).catch(() => null)));
   const w = wordsFor(its[at].text, project), bullets = under.map((x) => L.listItem(Math.min(2, Math.max(0, x.lvl)), 'bullet', 1, '') + x.text).join('\n'), src = { n: n.id, i: itemId };
-  let t = to.n && all.includes(to.n) ? to.n : seriesMeetings(to.key).find((x) => x.early) || null, made = null;
-  if (!t) { await flush(); t = made = buildNext(to.key).n; made.early = 1; all.unshift(made); }
+  const { t, made } = await agendaFor(to);
   let undoIt;
-  if (as === 'item') {
-    const m = meetingOf(t), a = { id: uid('a'), text: w.text, owner: '', created: todayISO(), due: w.due, status: 'open', done: false, nextAct: '', nextDue: '', nextOwner: '', files: pics.map((p, k) => ({ id: uid('f'), media: p.id, name: `${p.desc || 'Photo'}${k && !p.desc ? ' ' + (k + 1) : ''}.jpg` })), note: bullets, seq: Math.max(0, ...m.actions.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1, src };
-    t.meeting = { ...m, actions: [...m.actions, a] };
-    undoIt = () => { const x = meetingOf(t); t.meeting = { ...x, actions: x.actions.filter((y) => y.id !== a.id) }; };
-  } else {
+  if (as === 'item') undoIt = putItem(t, { text: w.text, due: w.due, files: pics.map((p, k) => ({ id: uid('f'), media: p.id, name: `${p.desc || 'Photo'}${k && !p.desc ? ' ' + (k + 1) : ''}.jpg` })), note: bullets, src });
+  else {
     const text = [w.text, w.due && fmtDue(w.due)].filter(Boolean).join(' '), long = text.length > 100, b = { id: uid('b'), type: 'text', head: long ? clip(text, 80) : text, text: [...(long ? [BULLET + text] : []), ...(bullets ? [bullets] : [])].join('\n'), src };
     const last = t.blocks.findIndex((x) => x.type === 'text' && x.head && /^(next meeting|adjourn|closing)/i.test(x.head));          // (these stay last)
     const ph = pics.map((p, k) => { const r = meta[k] || {}; return { id: uid('b'), type: 'photo', media: p.id, name: r.name || 'Photo.jpg', desc: p.desc, taken: photoAt(p) || r.taken, added: r.added || now(), w: r.w || Math.round(p.ratio * 1000), h: r.h || 1000, ...(p.orig && r.marks ? { orig: p.orig, marks: r.marks } : {}) }; }), made = new Set([b, ...ph].map((x) => x.id));
@@ -9059,10 +9135,208 @@ async function sendLine(btn, itemId) {
   journalUI.done(); renderDay();
   toast(`${as === 'item' ? 'An action item' : 'A topic'} on ${cameOf(t)}${made ? ', and its agenda is started' : ''}`, 'Undo', async () => {
     if (!all.includes(t)) return;
-    undoIt();
-    if (made && t === made && t.early && !meetingOf(t).actions.some((a) => !a.carried) && !t.blocks.some((b) => b.src)) { all = all.filter((x) => x !== t); await noteStore.delete(t.id); renderList(); syncSoon(); } else putNote(t);
+    await takeBack(t, made, undoIt);
     if (cur === n) renderDay();
   }, 8000);
+}
+/** The agenda a line goes on: the one there is, or the series' next one, started (`made`). */
+async function agendaFor(to) {
+  let t = to.n && all.includes(to.n) ? to.n : seriesMeetings(to.key).find((x) => x.early) || null, made = null;
+  if (!t) { await flush(); t = made = buildNext(to.key).n; made.early = 1; all.unshift(made); }
+  return { t, made };
+}
+/** A new action item, last on a meeting. Returns what takes it off again. */
+function putItem(t, o) {
+  const m = meetingOf(t), a = { id: uid('a'), text: '', owner: '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '', nextDue: '', nextOwner: '', files: [], note: '', seq: Math.max(0, ...m.actions.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1, ...o };
+  t.meeting = { ...m, actions: [...m.actions, a] };
+  return () => { const x = meetingOf(t); t.meeting = { ...x, actions: x.actions.filter((y) => y.id !== a.id) }; };
+}
+/** Undo of a line sent: off again, and the agenda it started goes if nothing else is on it. */
+async function takeBack(t, made, undoIt) {
+  undoIt();
+  if (made && t === made && t.early && !meetingOf(t).actions.some((a) => !a.carried) && !t.blocks.some((b) => b.src)) { all = all.filter((x) => x !== t); await noteStore.delete(t.id); renderList(); syncSoon(); } else putNote(t);
+}
+
+// ---------- checklists you reuse ----------
+// A list is written once and kept with the settings (checklists: key → { name, text }, the same on each device), with three to
+// start with. Each time one is run, a document of its own is made, with the list as it is that day: n.check (js/check.js).
+// ✓ or ✕ on each line; what didn't pass becomes an action item on a meeting, or a to-do on Today.
+
+/** Your lists, the last one used first: [{ key, name, text }]. */
+function checklists() {
+  const used = new Map(), map = { ...Object.fromEntries(CK.STARTERS.map((s) => ['s:' + rosterKey(s.name), s])), ...readMap('checklists') };
+  for (const n of all) if (CK.isCheck(n)) { const k = CK.checkOf(n).list; if (!(used.get(k) > n.created)) used.set(k, n.created); }
+  return Object.entries(map).filter(([, v]) => v && !v.gone && tidy(v.name)).map(([key, v]) => ({ key, name: tidy(v.name), text: String(v.text || '') })).sort((a, b) => (used.get(b.key) || '').localeCompare(used.get(a.key) || ''));
+}
+function setChecklist(key, v) { const map = readMap('checklists'); if (v) map[key] = v; else if (key.startsWith('s:')) map[key] = { gone: 1 }; else delete map[key]; setPref('checklists', JSON.stringify(map)); syncSoon(); }
+/** A list, written or changed (`key`). Returns its key, 'gone' when it's removed, or null. */
+async function checklistDialog(key = '') {
+  const was = checklists().find((x) => x.key === key) || { name: '', text: '' };
+  const r = await dialog({
+    title: key ? 'Change the list' : 'New checklist', cls: 'owner-dlg rl-dlg ck-dlg',
+    body: `<label class="own-l" for="cl-name">What it’s called</label><input id="cl-name" name="name" class="info-input" value="${esc(was.name)}" placeholder="e.g. Roof walk" autocomplete="off" inputmode="text" maxlength="60">
+      <label class="own-l" for="cl-text">What to check, a line each</label><textarea id="cl-text" name="text" class="info-input" rows="11" autocapitalize="sentences" placeholder="Before:&#10;Drains clear&#10;Flashing in place">${esc(was.text)}</textarea>
+      <p class="ck-hint">End a line with : to make it a heading.${key ? ' Lists you’ve already run stay as they were.' : ''}</p><p class="kd-err" role="alert"></p>${key ? '<div class="rl-more"><button value="off" class="danger" formnovalidate>Remove this list</button></div>' : ''}`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const name = d.querySelector('#cl-name'), text = d.querySelector('#cl-text'), err = d.querySelector('.kd-err');
+      for (const x of [name, text]) setInputMode(x);
+      d.addEventListener('input', () => { err.textContent = ''; });
+      d.querySelector('form').addEventListener('submit', (e) => {
+        if (!e.submitter || e.submitter.value !== 'ok') return;
+        const no = !tidy(name.value) ? [name, 'What is it called?'] : !CK.readList(text.value).some((x) => !x.head) ? [text, 'Write at least one line to check.'] : checklists().some((x) => x.key !== key && rosterKey(x.name) === rosterKey(name.value)) ? [name, 'There’s a list with that name already.'] : null;
+        if (no) { e.preventDefault(); e.stopImmediatePropagation(); err.textContent = no[1]; no[0].focus(); }
+      }, true);
+      (key ? text : name).focus(); text.setSelectionRange(0, 0); text.scrollTop = 0;
+    },
+  });
+  if (r.value === 'off') { setChecklist(key, null); toast(`“${was.name}” is removed. What you’ve run stays`, 'Undo', () => setChecklist(key, { name: was.name, text: was.text })); return 'gone'; }
+  if (r.value !== 'ok') return null;
+  const k = key || uid('l');
+  setChecklist(k, { name: tidy(r.form.elements.namedItem('name').value), text: r.form.elements.namedItem('text').value.trim() });
+  return k;
+}
+/** ☑ Run a checklist: which, on which project, and for what. Makes it, open. o: { project, list (its key) } */
+async function runCheck({ project = '', list = '' } = {}) {
+  let p = projectNamed(project) || tidy(project), pick = list, what = '';
+  for (;;) {
+    const lists = checklists();
+    if (!lists.some((x) => x.key === pick)) pick = lists.length ? lists[0].key : '';
+    const r = await dialog({
+      title: 'Run a checklist', cls: 'owner-dlg rl-dlg ck-dlg',
+      body: `<div class="ck-pick" role="radiogroup" aria-label="Which list">${lists.map((x) => { const k = CK.readList(x.text).filter((y) => !y.head).length; return `<div class="ck-l"><label><input type="radio" name="list" value="${esc(x.key)}"${x.key === pick ? ' checked' : ''}><span><b>${esc(x.name)}</b><small>${k} line${k === 1 ? '' : 's'}</small></span></label><button value="edit:${esc(x.key)}" formnovalidate aria-label="Change ${esc(x.name)}">✎</button></div>`; }).join('')}<button value="new" class="ck-new" formnovalidate>＋ Write a new list</button></div>
+        <label class="own-l" for="cr-what">What it’s for <i>optional</i></label><input id="cr-what" name="what" class="info-input" value="${esc(what)}" placeholder="e.g. 3rd floor slab" autocomplete="off" inputmode="text" maxlength="80">
+        <label class="own-l" for="cr-project">Project</label><input id="cr-project" name="project" class="info-input" value="${esc(p)}" autocomplete="off" inputmode="text" placeholder="Which project?"><div class="rp-chips">${allProjects().slice(0, 8).map((x) => `<button type="button" class="rp-chip" data-p="${esc(x)}">${esc(x)}</button>`).join('')}</div>`,
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Start', value: 'ok', primary: true }],
+      onOpen: (d) => {
+        const at = d.querySelector('#cr-project'), light = () => { for (const b of d.querySelectorAll('[data-p]')) b.classList.toggle('on', rosterKey(b.dataset.p) === rosterKey(at.value)); };
+        for (const x of [at, d.querySelector('#cr-what')]) setInputMode(x);
+        d.addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (b) { at.value = rosterKey(at.value) === rosterKey(b.dataset.p) ? '' : b.dataset.p; light(); } });
+        at.addEventListener('input', light); light();
+        d.querySelector('button.primary').disabled = !lists.length; d.querySelector('button.primary').focus();
+      },
+    });
+    const g = (k) => r.form.elements.namedItem(k), v = r.value || '';
+    what = tidy(g('what').value); p = tidy(g('project').value); pick = lists.length ? new FormData(r.form).get('list') || pick : '';
+    if (v === 'new' || v.startsWith('edit:')) { const k = await checklistDialog(v.slice(5)); if (k && k !== 'gone') pick = k; continue; }
+    const l = lists.find((x) => x.key === pick);
+    if (v !== 'ok' || !l) return;
+    return startCheck({ list: l.key, name: l.name, items: CK.readList(l.text) }, p, what);
+  }
+}
+async function startCheck(c, project, what = '') {
+  const n = newNote('checklist');
+  n.title = [c.name, what].filter(Boolean).join(', '); n.project = project ? rememberProject(project) : '';
+  n.check = { list: c.list, name: c.name, items: c.items.map((x) => ({ id: uid('k'), text: x.text, ...(x.head ? { head: true } : { st: '' }) })) };
+  all.unshift(n);
+  openNote(n.id);
+  location.hash = '#/n/' + n.id;
+  await flush(n); syncSoon();
+}
+/** Where the action item made from a line is: { text, done, n, at }, the latest meeting it's on, or its line on a day. */
+function wentTo(x) {
+  let hit = null;
+  for (const n of all) if (n.meeting && !n.agendaOf) for (const a of n.meeting.actions || []) if (a && a.src && a.src.i === x.id && (!hit || meetingDate(n) > meetingDate(hit.n))) hit = { n, a };
+  if (hit) { const a = meetingOf(hit.n).actions.find((y) => y.id === hit.a.id) || hit.a, done = a.status === 'closed'; return { done, n: hit.n, at: { ai: a.id }, text: [done ? '✓ Closed' : `Action item${a.owner ? ` for ${a.owner}` : ''}${a.due ? `, due ${fmtDue(a.due)}` : ''}`, cameOf(hit.n)].join(' · ') }; }
+  const l = x.go && lineById(x.go), tk = l && J.taskOf(l.item.text);
+  return tk ? { done: tk.done, n: l.note, at: { item: l.item.id }, text: tk.done ? '✓ Done' : `To-do on ${J.isJournal(l.note) ? J.dayWords(l.note.day) : noteTitle(l.note)}` } : null;
+}
+function drawCheck(box = $('#note-record')) {
+  const f = document.activeElement, was = f && box.contains(f) && f.closest('li') && [f.closest('li').dataset.id, f.dataset.st ? `[data-st="${f.dataset.st}"]` : '.ck-m'];
+  box.innerHTML = CK.pageHTML(CK.checkOf(cur), wentTo); box.hidden = false;
+  const b = was && $(`li[data-id="${CSS.escape(was[0])}"] ${was[1]}`, box);
+  if (b) b.focus({ preventScroll: true });
+}
+/** A line of the list that's open, changed (null: taken off). */
+function setCheck(id, change) {
+  const c = CK.checkOf(cur);
+  pushUndo();
+  cur.check = { ...c, items: change ? c.items.map((x) => (x.id === id ? { ...x, ...change } : x)) : c.items.filter((x) => x.id !== id) };
+  drawCheck(); save(); renderList();
+}
+function flashCheck(id, ck) {
+  const li = cur && cur.id === id && $(`#note-record li[data-id="${CSS.escape(ck)}"]`);
+  if (!li) return;
+  li.scrollIntoView({ block: 'center' }); li.classList.add('ck-lit'); setTimeout(() => li.classList.remove('ck-lit'), 2200);
+}
+async function tapCheck(b) {
+  if (!b) return;
+  const n = cur, c = CK.checkOf(n), li = b.closest('li'), x = li && c.items.find((y) => y.id === li.dataset.id), here = () => cur === n && CK.checkOf(n).items.find((y) => y.id === x.id);
+  if (b.dataset.ck === 'add') return addCheckLine();
+  if (b.dataset.ck === 'again') return runCheck({ project: projectOf(n), list: c.list });
+  if (b.dataset.ck === 'edit') { if (!checklists().some((y) => y.key === c.list)) return toast('That list has been removed. This one stays as it is'); if (await checklistDialog(c.list)) toast('Changed for the next time it’s run'); return; }
+  if (!x) return;
+  if (b.dataset.st) { const st = x.st === b.dataset.st ? '' : b.dataset.st; setCheck(x.id, { st }); if (st === 'bad' && !wentTo(x)) failDialog(n, x.id); return; }
+  if (b.matches('.ck-add')) return failDialog(n, x.id);
+  if (b.matches('.ck-go')) { const w = wentTo(x); if (w) openAt(w.n.id, w.at); return; }
+  const v = await menu(b, [...(x.head ? [] : [{ label: x.st === 'na' ? 'It does apply' : 'Doesn’t apply here', value: 'na' }, { label: x.note ? '✎ Change the note…' : '✎ Add a note…', value: 'note' }]), { label: 'Change the words…', value: 'text' }, '-', { label: 'Take it off this one', value: 'off', danger: true }]);
+  if (!v || !here()) return;
+  if (v === 'na') setCheck(x.id, { st: x.st === 'na' ? '' : 'na' });
+  else if (v === 'off') { setCheck(x.id, null); toast('Taken off', 'Undo', undo); }
+  else { const t = await askLine(v === 'note' ? 'Note' : 'The line', (v === 'note' ? x.note : x.text) || '', v === 'note'); if (t !== null && here() && (t || v === 'note')) setCheck(x.id, { [v]: t }); }
+}
+async function askLine(title, value, empty = false) {
+  const r = await dialog({ title, cls: 'owner-dlg', body: `<textarea name="t" class="info-input" rows="2" aria-label="${esc(title)}" autocapitalize="sentences">${esc(value)}</textarea>`, buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'ok', primary: true }],
+    onOpen: (d) => { const t = d.querySelector('textarea'); setInputMode(t); t.focus(); t.setSelectionRange(t.value.length, t.value.length); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); d.querySelector('button[value="ok"]').click(); } }); } });
+  const t = r.value === 'ok' ? tidy(r.form.elements.namedItem('t').value) : null;
+  return t || (empty ? t : null);
+}
+/** ＋ Add a line: to this one, and to the list for next time if that's ticked. */
+async function addCheckLine() {
+  const n = cur, c = CK.checkOf(n), l = checklists().find((x) => x.key === c.list);
+  const r = await dialog({ title: 'Add a line', cls: 'owner-dlg ck-dlg', body: `<input name="t" class="info-input" aria-label="What to check" placeholder="What to check" autocomplete="off" inputmode="text" maxlength="200">${l ? `<label class="ck-keep"><input type="checkbox" name="keep"> Keep it on “${esc(l.name)}” for next time</label>` : ''}`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Add', value: 'ok', primary: true }], onOpen: (d) => { const t = d.querySelector('[name="t"]'); setInputMode(t); t.focus(); } });
+  const [x] = r.value === 'ok' ? CK.readList(r.form.elements.namedItem('t').value) : [], keep = r.form.elements.namedItem('keep');
+  if (!x || cur !== n) return;
+  pushUndo();
+  const now_ = CK.checkOf(n); cur.check = { ...now_, items: [...now_.items, { id: uid('k'), ...x, ...(x.head ? {} : { st: '' }) }] };
+  drawCheck(); save(); renderList();
+  if (keep && keep.checked) setChecklist(l.key, { name: l.name, text: `${l.text.trim()}\n${x.text}${x.head ? ':' : ''}` });
+}
+/** What didn't pass: what's wrong, who puts it right and by when, and which meeting it goes on (or your to-do list). */
+async function failDialog(n, id) {
+  const find = () => CK.checkOf(n).items.find((y) => y.id === id), x = find(), project = projectOf(n), meets = meetsAhead(project), names = ['You', ...(project ? approvers(null, project) : [])].filter((w, i, l) => l.findIndex((y) => nameKey(y) === nameKey(w)) === i && (w === 'You' || !isMe(w))).slice(0, 9);
+  let to = meets.length ? '0' : 'day';
+  const r = await dialog({
+    title: 'Didn’t pass', cls: 'owner-dlg rl-dlg ck-dlg',
+    body: `<p class="ck-what">${esc(x.text)}</p>
+      <label class="own-l" for="cf-note">What’s wrong</label><textarea id="cf-note" name="note" class="info-input" rows="2" autocapitalize="sentences" placeholder="e.g. Missing at stair B">${esc(x.note || '')}</textarea>
+      <label class="own-l" for="cf-who">Who puts it right</label><input id="cf-who" name="who" class="info-input" autocomplete="off" inputmode="text" maxlength="80"><div class="rp-chips">${names.map((w) => `<button type="button" class="rp-chip" data-who="${esc(w)}">${esc(w)}</button>`).join('')}</div>
+      <label class="own-l" for="cf-due">By when</label><div class="ck-due"><input type="date" id="cf-due" name="due" class="info-input">${[[0, 'Today'], [1, 'Tomorrow'], [7, '1 week']].map(([k, w]) => `<button type="button" class="rp-chip" data-in="${k}">${w}</button>`).join('')}</div>
+      <span class="own-l">Where it goes</span><div class="rp-chips">${meets.slice(0, 5).map((m, i) => `<button type="button" class="rp-chip" data-to="${i}">${esc(m.label)}</button>`).join('')}<button type="button" class="rp-chip" data-to="day">My to-dos, on Today</button></div>`,
+    buttons: [{ label: 'Not now', value: 'later' }, { label: 'Add action item', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const q = (s) => d.querySelector(s), who = q('#cf-who'), due = q('#cf-due'), me = (w) => w === 'You';
+      for (const y of [q('#cf-note'), who]) setInputMode(y);
+      const on = (s, f) => { for (const b of d.querySelectorAll(s)) { const v = f(b.dataset); b.classList.toggle('on', v); b.setAttribute('aria-pressed', String(v)); } };
+      const light = () => { on('[data-who]', (y) => (me(y.who) ? isMe(who.value) : nameKey(y.who) === nameKey(who.value))); on('[data-in]', (y) => due.value === plusDays(todayISO(), +y.in)); on('[data-to]', (y) => y.to === to); q('button[value="ok"]').textContent = to === 'day' ? 'Add to-do' : 'Add action item'; };
+      d.addEventListener('click', (e) => {
+        const b = e.target.closest('button[type="button"]'); if (!b) return;
+        const y = b.dataset, had = b.classList.contains('on');
+        if (y.who) who.value = had ? '' : me(y.who) ? ownerName() || 'You' : y.who; else if (y.in) due.value = had ? '' : plusDays(todayISO(), +y.in); else if (y.to) to = y.to;
+        light();
+      });
+      d.addEventListener('input', light);
+      q('#cf-note').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); who.focus(); } });
+      light(); q('#cf-note').focus();
+    },
+  });
+  const g = (k) => tidy(r.form.elements.namedItem(k).value), note = g('note'), who = g('who'), due = isISODay(g('due')) ? g('due') : '';
+  if (!all.includes(n) || !find()) return;
+  const keep = (o) => { if (cur === n) setCheck(id, o); else { const c = CK.checkOf(n); n.check = { ...c, items: c.items.map((y) => (y.id === id ? { ...y, ...o } : y)) }; putNote(n); } };
+  if (note !== (x.note || '')) keep({ note });
+  if (r.value !== 'ok') return;
+  const text = note ? `${x.text}: ${note}` : `${x.text}: didn’t pass`, came = `${noteTitle(n)}, ${numDate(n.created)}`;
+  if (to === 'day') {
+    const it = addToday(`TODO ${text}${who && !isMe(who) ? ` (${who})` : ''}${due ? ` [[${due}]]` : ''}`, project);
+    keep({ go: it.id });
+    toast('It’s on Today, as a to-do');
+    return;
+  }
+  const { t, made } = await agendaFor(meets[+to]), off = putItem(t, { text, owner: who, due, note: `${BULLET}From ${came}`, src: { n: n.id, i: id } });
+  putNote(t);
+  if (cur === n) drawCheck();
+  toast(`An action item on ${cameOf(t)}${made ? ', and its agenda is started' : ''}`, 'Undo', async () => { if (!all.includes(t)) return; await takeBack(t, made, off); if (cur === n) drawCheck(); }, 8000);
 }
 
 // ---------- decisions ----------
@@ -9531,6 +9805,7 @@ function noteText(n) {
   const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · ')];
   if (RL.isRecord(n)) out.push(...RL.facts(n, recordWords()).map(([k, v]) => `${k}: ${v}`));
   if (n.mail) out.push(...ML.mailWords(n.mail, mailDay).map(([k, v]) => `${k}: ${v}`));
+  if (CK.isCheck(n)) { const c = CK.checkOf(n); out.push(CK.tally(c.items).text, ...CK.words(c, wentTo).map((w) => w.head || `  ${w.mark} ${w.text}${w.more ? ` (${w.more})` : ''}`)); }
   if (isMeeting(n)) {
     const m = meetingOf(n), no = meetingNo(n), sl = seriesLabel(n);
     if (sl) out.push('Meeting: ' + sl);
@@ -9904,6 +10179,7 @@ async function copyNote(n) {
   const font = clipFont(), p = (h, st = 'margin:0') => `<p style="${st}">${h}</p>`, m = isMeeting(n) ? meetingOf(n) : null, out = [p(`<b>${esc(noteTitle(n))}</b>`)];
   if (m) for (const x of [m.when ? fmtCreated(m.when) : '', m.location, m.purpose, m.attendees.map((a) => a.name + (a.company ? ` (${a.company})` : '')).join(', ')]) if (x) out.push(p(esc(x)));
   for (const [k, v] of RL.isRecord(n) ? RL.facts(n, recordWords()) : n.mail ? ML.mailWords(n.mail, mailDay) : []) out.push(p(`${esc(k)}: ${esc(v)}`));
+  if (CK.isCheck(n)) { const c = CK.checkOf(n); out.push(p(esc(CK.tally(c.items).text)), ...CK.words(c, wentTo).map((w) => (w.head ? p(`<b>${esc(w.head)}</b>`, 'margin:10pt 0 2pt') : p(`${esc(w.mark)}&nbsp; ${esc(w.text)}${w.more ? ` <i>(${esc(w.more)})</i>` : ''}`)))); }
   for (const b of n.blocks) {
     if (b.head) out.push(p(`<b>${esc(b.head)}</b>`, 'margin:10pt 0 2pt'));
     const t = b.type === 'text' ? b.text.replace(/\s+$/, '') : '';
@@ -9931,7 +10207,7 @@ async function backupAll() {
       ...(r.kind === 'file' ? { kind: 'file', size: r.size, modified: r.modified, linked: !!(r.handle || r.linked || r.path), ...(r.path ? { path: r.path } : {}) } : {}),
       data: r.blob ? await blobToDataURL(r.blob) : null, thumb: r.thumb ? await blobToDataURL(r.thumb) : null });
   }
-  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), folders: savedFolders(), projectPeople: loadRosters() || {}, templates: savedTemplates(), owner: { name: ownerName(), also: pref('ownerAlso', '') }, contacts: contacts(), chased: chased(), meetKinds: readMap('meetKinds'), factKinds: readMap('factKinds'), calPut: readMap('calPut'), media: list };
+  const data = { app: 'Notesmith', format: 1, version: VERSION, exported: now(), notes: all, types: savedTypes(), projects: savedProjects(), folders: savedFolders(), projectPeople: loadRosters() || {}, templates: savedTemplates(), owner: { name: ownerName(), also: pref('ownerAlso', '') }, contacts: contacts(), chased: chased(), meetKinds: readMap('meetKinds'), factKinds: readMap('factKinds'), calPut: readMap('calPut'), checklists: readMap('checklists'), media: list };
   const d = new Date(), z = (v) => String(v).padStart(2, '0');
   const file = new File([JSON.stringify(data)], `Notesmith backup ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
   $('#toast').hidden = true;
@@ -9988,7 +10264,7 @@ async function restoreFrom(file) {
   if (data.projectPeople && typeof data.projectPeople === 'object') {
     for (const [k, e] of Object.entries(data.projectPeople)) if (e && Array.isArray(e.people)) rememberProjectPeople(e.name || k, e.people.filter((a) => a && a.name));
   }
-  for (const k of ['contacts', 'chased', 'meetKinds', 'factKinds', 'calPut']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) setPref(k, JSON.stringify({ ...data[k], ...readMap(k) }));
+  for (const k of ['contacts', 'chased', 'meetKinds', 'factKinds', 'calPut', 'checklists']) if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) setPref(k, JSON.stringify({ ...data[k], ...readMap(k) }));
   if (data.owner && typeof data.owner.name === 'string' && !ownerName()) setOwner(data.owner.name, String(data.owner.also || ''));
   if (Array.isArray(data.projects)) setSavedProjects([...savedProjects(), ...data.projects.filter((x) => typeof x === 'string' && x.trim())]);
   if (Array.isArray(data.folders)) setSavedFolders([...savedFolders(), ...data.folders.map(cleanFolderPath).filter(Boolean)]);

@@ -85,7 +85,14 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Open items** of all its meetings, the latest first, whoever they're for. Tap one to open it in its meeting.
   - **Photos, notes, meetings, recordings and files:** the newest few of each, and all of them when you ask. ▶ plays a recording there. A file on an action item shows once, however many meetings it's been carried through.
   - **Meetings** are sorted by kind, each with how many there were, when the next one is, and what's open. Tap one for its latest minutes, then **All … meetings, items and topics** for the whole series.
-  - **People:** who's on the job, which meetings they're in, and what each one owes. **✉** follows up on this project only. **Edit** adds people and takes them off.
+  - **Project directory:** who's on the job, what they do, who they're with, which meetings they're in, and what each one owes. **✉** follows up on this project only. **Edit** (or a tap on someone) opens the directory, by company:
+    - Tap a person to change them in place: name, role, company, phone, email, and other ways their name is written. **📞** and **✉** call or email them. **Take off this project** leaves what's been written about them.
+    - **＋ Add someone** adds one. Someone who's on another project comes with what's known about them, and people from this project's meetings and action items are offered to tap. To add a whole list, copy it from Excel or an email and paste it in the name box: names, titles, companies, phones and emails are told apart.
+    - **⧉ Copy** puts the directory on the clipboard as a table for Word, Excel or an email.
+    - A title that was typed as the company (*Project Manager*) is read as their role. Agendas for meetings still to come show people as they are now (*Principal, LWCC*); minutes already written stay as they were.
+  - **Checklists:** lists you write once and run on any project. **＋ Run one** (or ＋ New › **☑ Checklist…**), pick the list, say what it's for (*3rd floor slab*), **Start**. There are three to begin with: a concrete pour, a pre-installation meeting and a safety walk. **✎** changes one, **＋ Write a new list** makes your own (a line each; end a line with **:** for a heading).
+    - **✓** or **✕** each line. **✕** asks what's wrong, who puts it right and by when, and makes an action item on the next meeting (its agenda is started if it isn't yet), or a to-do on Today. The line says where it went, and **✓ Closed** once it's closed.
+    - **⋯** on a line: a note, *doesn't apply here*, change its words, take it off. **＋ Add a line** can keep it on the list for next time. Each one is a document of its own, with room for notes and photos under the list; it's copied, exported and searched like the others.
   - **＋ New note, 📷 Photo** and **🎙 Record** make things that are the project's already. Photos go on one note for the day; a recording gets a note of its own. **🔍** searches just this project (see *Search*, below).
   - **File a line under a project:** writing on a day or page, tap **＋ Project** by the line (or type `[[Maple St]]`). It shows in the project's notes, and a recording on it in the project's recordings. With only the project's name on a line, the lines under it are what's filed.
   - **Send a line to a meeting:** writing on a day or page, tap **→ Meeting** by the line (on a phone or iPad, **＋** in the bar › **Send to a meeting**) and pick the meeting. It's on that project's next agenda as an **action item** (a day on the line, like *by 1/6*, is its target) or a **topic**, with the lines under it as its notes. If the agenda isn't started yet, it is now, and it keeps up with the last minutes until you write on it. The line shows where it went: **→ OAC #15**, which opens it there.
@@ -385,6 +392,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/graph.js` | The map of your pages: laying it out and drawing it |
 | `js/decide.js` | Decisions: reading them from a line (who, when), and the log |
 | `js/delay.js` | Delays: reading them from a line (the cause, the days, when), adding them up, and the log |
+| `js/check.js` | Checklists: the lists to begin with, reading one that's typed, how it stands, and its page |
+| `js/people.js` | The project's directory: roles and companies, reading a pasted list, and how it's shown and copied |
 | `js/brief.js` | The brief before a meeting: its page, and its words to copy |
 | `js/find.js` | Search: which lines have the words, and how they're shown; and every line that says a page's name |
 | `js/dayview.js` | A day as one project sees it: its lines, and putting what's written back among the others |
@@ -436,6 +445,8 @@ xvfb-run -a node tests/mail.test.js     # emails dropped on a project, read and 
 node tests/send.test.js                 # a line sent to a meeting's agenda, and decisions
 node tests/delay.test.js                # the delay log
 node tests/brief.test.js                # the brief before a meeting
+node tests/check.test.js                # checklists you reuse
+node tests/people.test.js               # the project's directory
 node tests/dayview.test.js              # a project's lines of a day, thousands of random edits (no browser)
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
