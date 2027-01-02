@@ -1621,10 +1621,17 @@ html.phone .jn-today-pill { margin-left: 0; padding-block: 0; } html.phone .jn-n
 /* a line filed under a project, and the button that files the one being written (over what's below: nothing moves) */
 .jn-page.jn-proj { padding: 2px 9px; border: 0; border-radius: 999px; background: #d9ecd9; color: #23582f; font: 600 13px/1.4 var(--font); white-space: nowrap; }
 .jn-page.jn-proj::before, .jn-page.jn-proj::after { content: none; }
-.jn-projb { position: absolute; top: calc(100% + 2px); right: 0; z-index: 3; max-width: 60%; padding: 6px 12px; border-radius: 999px; background: #d9ecd9; color: #23582f; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+.jn-lineb { position: absolute; top: calc(100% + 2px); right: 0; z-index: 3; max-width: 75%; display: flex; gap: 6px; }
+.jn-projb, .jn-meetb { min-width: 0; padding: 6px 12px; border-radius: 999px; background: #d9ecd9; color: #23582f; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
   font: 600 13px/1.3 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jn-meetb { flex: none; background: #dfe7f5; color: #2b4a80; }
 .jn-projb[hidden] { display: none; }
-@media (pointer: coarse) { .jn-projb { padding: 9px 14px; } }
+@media (pointer: coarse) { .jn-projb, .jn-meetb { padding: 9px 14px; } }
+/* where a line went: → OAC #15; and a decision, with who approved it */
+.jn-sent { flex: none; align-self: flex-start; margin: 3px 0 0 6px; padding: 2px 9px; border-radius: 999px; background: #dfe7f5; color: #2b4a80; font: 600 12px/1.5 var(--font); white-space: nowrap; }
+.jn-decb { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #6a4b8a; color: #fff; font: 600 12px/1.5 var(--font); vertical-align: 1px; }
+.jn-items .jn-decb { cursor: pointer; }
+.jn-decby { color: #6b6b70; font: 13px/1.4 var(--font); white-space: nowrap; }
 .jn-help { margin: 18px 0 0; font: 12px/1.5 var(--font); color: #6b6b70; }
 .jn-help code { font-size: 11px !important; }
 .jn-carry { margin: 22px 0 0; padding: 10px 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.55); border: 1px solid rgba(0, 0, 0, 0.1); }
@@ -2264,7 +2271,7 @@ html.kbd-up #jn-bar { padding-bottom: 6px; } #jn-bar[hidden] { display: none; }
 #jn-bar button { flex: 1 1 0; min-width: 0; height: 44px; border-radius: 9px; background: #fffdf6; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); color: #3a3a3c; font: 600 17px/1 var(--font); white-space: nowrap; } #jn-bar button:active { background: #e8efff; }
 #jn-bar [data-jn="page"] { font-size: 15px; letter-spacing: -1px; } html.phone .jb-pad { display: none; } #jn-bar button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); } #jn-bar .jb-enter { flex-grow: 2; color: var(--accent); }
 html.aged #jn-bar { background: #dccfae; } html.aged #jn-bar button { background: #f3e8cb; color: #4a2f16; }
-html:not(.desktop) .jn-projb { display: none; }                     /* (it's one of the buttons there) */
+html:not(.desktop) .jn-lineb { display: none; }                     /* (it's one of the buttons there) */
 /* under a page: what says its name */
 .bn-say { margin: 10px 0 0; font: 13px/1.5 var(--font); color: #5f5f64; } .bn-say .pp-l { padding-left: 4px; }
 .jn-brain .qs-ks { padding: 0 0 8px; } .jn-brain .qs-list { padding: 4px 6px; border-radius: 10px; background: rgba(255, 255, 255, 0.5); border: 1px solid rgba(0, 0, 0, 0.08); overflow: visible; }
@@ -2298,3 +2305,11 @@ html:not(.desktop) .sd-l { padding: 8px 10px; } html:not(.desktop) .sd-top { min
 .jn-mom { flex: none; align-self: flex-start; min-height: 26px; margin-top: 4px; padding: 0 8px; border-radius: 13px; color: #6b6b70; font: 500 12.5px/26px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; } .jn-mom:hover { background: rgba(0, 0, 0, 0.06); color: var(--accent); }
 .mom-go { min-height: 32px; padding: 0 12px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 body.frozen #blocks .sd { pointer-events: auto; }
+
+/* who approved a decision; the quick note's settings */
+.rn-by { margin: 10px 0 0; font: 600 13px/1.4 var(--font); color: #6b6b70; }
+.dc-on { max-width: 190px; }
+.dc-dlg textarea { resize: vertical; }
+.qn-stay { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 4px; cursor: pointer; }
+.qn-stay input { flex: none; width: 20px; height: 20px; margin-top: 1px; }
+.qn-stay small { display: block; margin-top: 2px; color: #6b6b70; font: 13px/1.4 var(--font); }

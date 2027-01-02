@@ -29,6 +29,8 @@ const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
 function savedBounds() {
   try { return JSON.parse(fs.readFileSync(boundsFile(), 'utf8')); } catch { return null; }
 }
+let quick = null;              // a quick note from any program (quick.js)
+function showWindow() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 function createWindow() {
   const b = savedBounds() || {};
   win = new BrowserWindow({
@@ -38,8 +40,10 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, spellcheck: true },
   });
   if (b.max) win.maximize();
-  win.once('ready-to-show', () => win.show());
-  win.on('close', () => {
+  win.once('ready-to-show', () => { if (!(quick && quick.started)) win.show(); });
+  win.on('session-end', () => { if (quick) quick.leave(); });
+  win.on('close', (e) => {
+    if (quick && quick.keep()) { e.preventDefault(); win.hide(); }          // (it stays, for quick notes)
     try { fs.writeFileSync(boundsFile(), JSON.stringify({ ...win.getNormalBounds(), max: win.isMaximized() })); } catch {}
   });
   // links to web pages open in the browser; the window itself only ever shows the app
@@ -62,8 +66,9 @@ function createWindow() {
 // ---------- recordings, typed out on this computer ----------
 const speech = require('./speech.js')((m) => { if (win && !win.isDestroyed()) win.webContents.send('speech', m); });
 
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', showWindow);
 app.on('window-all-closed', () => app.quit());
+app.on('browser-window-created', (_e, w) => w.once('closed', () => { if (w === win) app.quit(); }));          // (the quick note's box doesn't keep it going)
 
 const CHECK = process.argv.indexOf('--check-speech');
 app.whenReady().then(() => {
@@ -76,6 +81,7 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(file).toString());
   });
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
+  quick = require('./quick.js')({ main: () => (win && !win.isDestroyed() ? win : null), show: showWindow });
   createWindow();
   checkForUpdates();
 });
@@ -388,5 +394,5 @@ function checkForUpdates() {
   look();
   setInterval(look, 4 * 60 * 60 * 1000);
 }
-ipcMain.handle('install-update', () => { if (updater) setImmediate(() => updater.quitAndInstall(false, true)); });
+ipcMain.handle('install-update', () => { if (quick) quick.leave(); if (updater) setImmediate(() => updater.quitAndInstall(false, true)); });
 ipcMain.handle('info', () => ({ version: app.getVersion(), platform: process.platform, minutesFolder: outFolder() }));

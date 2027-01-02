@@ -49,7 +49,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 - **▶ Run the meeting.** A clean screen, one topic at a time, with big buttons for what you need to catch.
   - It's on the page of today's meetings, and of an agenda that isn't minutes yet. For any other meeting: ⋯ › *Run the meeting*. An agenda becomes the minutes, with a copy kept as it was.
   - **Before you start:** mark who's here, and see what's open from earlier meetings. Put an item under its **topic**, and it comes up when you get there, at this meeting and the next ones.
-  - **On a topic:** its open items (tap the circle to close one, or its words for everything on it), and its notes. **＋ Action item** asks what, who and when. **＋ Decision** goes in the topic's notes, with *Decision* in bold. **＋ Note** starts a new bullet.
+  - **On a topic:** its open items (tap the circle to close one, or its words for everything on it), and its notes. **＋ Action item** asks what, who and when. **＋ Decision** asks what was decided and who approved it, and goes in the topic's notes, with *Decision* in bold. **＋ Note** starts a new bullet.
   - **On an iPad** you write with the Pencil as on any page: the paper under *Notes* is the topic's, and Enter and the handwriting pad are at the bottom.
   - Tap *Topic 2 of 6* to go straight to another, or to add one. **Wrap up** shows what's new and sets the next meeting. **✓ Finish** opens the minutes.
   - **✕ Close** goes back to the page, and **▶ Back to the meeting** picks it up again.
@@ -84,6 +84,9 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **People:** who's on the job, which meetings they're in, and what each one owes. **✉** follows up on this project only. **Edit** adds people and takes them off.
   - **＋ New note, 📷 Photo** and **🎙 Record** make things that are the project's already. Photos go on one note for the day; a recording gets a note of its own. **🔍** searches just this project (see *Search*, below).
   - **File a line under a project:** writing on a day or page, tap **＋ Project** by the line (or type `[[Maple St]]`). It shows in the project's notes, and a recording on it in the project's recordings. With only the project's name on a line, the lines under it are what's filed.
+  - **Send a line to a meeting:** writing on a day or page, tap **→ Meeting** by the line (on a phone or iPad, **＋** in the bar › **Send to a meeting**) and pick the meeting. It's on that project's next agenda as an **action item** (a day on the line, like *by 1/6*, is its target) or a **topic**, with the lines under it as its notes. If the agenda isn't started yet, it is now, and it keeps up with the last minutes until you write on it. The line shows where it went: **→ OAC #15**, which opens it there.
+  - **Decisions:** a line that starts with **Decision:** in any of the project's notes (a day, a page, minutes, an action item) is in the **Decisions** list on its page, the latest first, with who approved it, when, and where it was said. To fill those in: **＋** or `/` › **Decision** on a line of a day or page, **⋯ › ◆ Mark a decision** in a document, **＋ Decision** while running a meeting. **⧉ Copy the log** pastes it in Excel, Word or an email. The list is read from the notes: change the line and the list changes.
+- **⚡ Quick note from any program** (the Windows program): in Bluebeam, Outlook or on a call, press **Ctrl+Alt+N**. A small box opens on the project you were last in: type one line, press Enter, and it's on Today. **Make it a task** (or Ctrl+Enter) makes it a to-do; Esc closes the box. Notesmith has to be open, minimized is fine. To use it with Notesmith closed, or change the shortcut: ⋯ (at the top left) › **⚡ Quick note from any program**.
 - **A knowledge base, like Logseq.** A page for each thing worth remembering (a system, a trade, a product, a lesson). Pages link to each other, and each gathers everything said about it.
   - **Pages belong to a project.** One you make goes in the project you're working in (from its Today, its notes, its page). **🏗** under a page's title moves it, or makes it *a page for every project*. Two projects can each have a *Boiler* page: a link leads to the one in its own project, then to one for every project.
   - **📄 Pages**, beside Meetings, has the project's pages and those for every project (**🏗** there shows another project's, or all): type a name to find one or make it (Enter). In order of the latest, A to Z or the most linked, with your **favorites** (☆, at a page's top) first, and the names you've linked to that have no page yet: tap one to make it.
@@ -359,6 +362,7 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
 | `js/said.js` | What was said in a recording and what was written during it: the list under the player, and which line was written when |
 | `js/hear.js` | Reading the sound of a recording, and handing it to the Windows program to type out |
+| `js/decide.js` | Decisions: reading them from a line (who, when), and the log |
 | `js/find.js` | Search: which lines have the words, and how they're shown; and every line that says a page's name |
 | `js/dayview.js` | A day as one project sees it: its lines, and putting what's written back among the others |
 | `js/pages.js` | 📄 Pages: all of them on one screen, and what a page shows under it |
@@ -366,7 +370,7 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
 | `js/ui.js` | Dialogs, menus, the Undo note |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline use and the Home Screen icon |
-| `desktop/` | The Windows program: its window, files by where they are, opening them in their own program, PDFs, email through Outlook, updates; `speech.js` (the speech files) and `typist.js` (typing out a recording), `check.js` (run before each release) |
+| `desktop/` | The Windows program: its window, files by where they are, opening them in their own program, PDFs, email through Outlook, updates; `speech.js` (the speech files) and `typist.js` (typing out a recording), `quick.js` (a quick note from any program: its box is `quick.html`), `check.js` (run before each release) |
 
 ## How notes are stored
 
@@ -403,6 +407,7 @@ node tests/find.test.js                 # searching
 node tests/pages.test.js                # pages, links and Markdown in notes
 node tests/today.test.js                # Today, pages and what they gather, by project
 node tests/said.test.js                 # what was said in a recording, and what was written during it
+node tests/send.test.js                 # a line sent to a meeting's agenda, and decisions
 node tests/dayview.test.js              # a project's lines of a day, thousands of random edits (no browser)
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
@@ -416,6 +421,7 @@ The Windows program has its own tests, run in the real program (Electron) with r
 ```sh
 (cd desktop && npm install)
 xvfb-run node tests/program.test.js     # on Windows or a Mac: node tests/program.test.js
+xvfb-run node tests/quick.test.js        # a quick note from any program
 xvfb-run node tests/typeout.test.js      # typing recordings out in the program (with stand-ins for the speech files)
 ```
 

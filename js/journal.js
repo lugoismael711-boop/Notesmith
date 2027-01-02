@@ -12,6 +12,7 @@
 import { esc } from './ui.js';
 import { clipLines, OWN } from './rich.js';
 import { toMarkdown } from './format.js';
+import { decisionOf } from './decide.js';
 
 export const isJournal = (n) => !!n && n.type === 'journal';
 export const isPage = (n) => !!n && n.type === 'page';
@@ -210,6 +211,9 @@ export function markLine(ta, what) {
   put(v.slice(0, s) + o + v.slice(s, e) + c + v.slice(e), s + o.length, e + o.length);
 }
 const safeURL = (u) => /^(https?:|mailto:|file:)/i.test(u);
+// Where a line went (js/app.js): id → '→ OAC #15', when it was sent to a meeting.
+let sentTo = () => '';
+export function setSent(fn) { sentTo = fn; }
 /** A whole line: a heading, a quote, a rule, or text (a task's mark is shown as its box, not here). */
 export function mdLine(text) {
   const t = taskOf(text), body = t ? t.rest : text;
@@ -218,11 +222,14 @@ export function mdLine(text) {
   if (h) return { cls: 'jn-h' + h[1].length, html: mdInline(h[2]) };
   const q = /^>\s?(.*)$/s.exec(body);
   if (q) return { cls: 'jn-quote', html: mdInline(q[1]) };
+  const d = decisionOf(body);
+  if (d) return { cls: 'jn-dec', html: `<b class="jn-decb" title="Who approved it, and when">Decision</b> ${mdInline(d.text)}${d.who || d.on ? ` <span class="jn-decby">${esc([d.who, d.on && shortDay(d.on)].filter(Boolean).join(' · '))}</span>` : ''}${mdInline(d.tags)}` };
   const p = PROP_RE.exec(body);
   if (p) return { cls: 'jn-prop', html: `<b>${esc(/^alias$/i.test(p[1]) ? 'Also called' : p[1])}</b> ${mdInline(p[2])}` };
   return { cls: '', html: mdInline(body) };
 }
 
+const shortDay = (iso) => dayDate(iso).toLocaleDateString([], { month: 'numeric', day: 'numeric', year: '2-digit' });
 const PROP_RE = /^([A-Za-z][\w-]{0,30})::\s*(.*)$/s;
 /** A page's other names (alias:: a, b). */
 export function aliasesOf(n) {
@@ -336,7 +343,7 @@ export function renderJournal(box, ctx) {
       <label class="jn-cal" title="Go to a day">📅<input type="date" class="jn-pick" value="${esc(n.day)}" aria-label="Go to a day"></label>
     </div>${ctx.head ? ctx.head(n) : ''}
     <ul class="jn-items" role="list"></ul>${padHTML(ctx, false)}
-    <p class="jn-help">${ctx.phone ? 'Return: a new line' : 'Enter: a new line · Tab: indent · Ctrl+Enter: make it a task, then done'} · <code>TODO</code> or <code>[ ]</code> a task · <code>#</code> heading · <code>**bold**</code> · <code>[[</code> a page · <code>((</code> a line from another day · <code>#tag</code> · <code>/</code> everything else${ctx.phone ? '' : ' · Ctrl+K search'}</p>
+    <p class="jn-help">${ctx.phone ? 'Return: a new line' : 'Enter: a new line · Tab: indent · Ctrl+Enter: make it a task, then done'} · <code>TODO</code> or <code>[ ]</code> a task · <code>#</code> heading · <code>**bold**</code> · <code>[[</code> a page · <code>((</code> a line from another day · <code>#tag</code> · <code>/</code> everything else${ctx.phone ? '' : ' · Ctrl+K search'}${ctx.quickKey && ctx.quickKey() ? ` · <code>${esc(ctx.quickKey())}</code> a quick note from any program` : ''}</p>
     ${carried.length ? `<details class="jn-carry" open><summary>Still to do from earlier days <span class="jn-count">${carried.length}</span></summary><ul role="list">${carried.map(({ note, item }) => {
       const l = mdLine(say(taskOf(item.text).rest));
       return `<li class="jn-ci" data-note="${esc(note.id)}" data-item="${esc(item.id)}"><button type="button" class="jn-box" aria-pressed="false" aria-label="Done"></button><span class="jn-md ${l.cls}">${l.html}</span><a href="#" class="jn-from" data-day="${esc(note.day)}">${esc(dayShort(note.day))}</a></li>`;
@@ -383,7 +390,7 @@ function itemEl(it, only, page = false) {
   return li;
 }
 function fillItem(li, it, only = false, page = false) {
-  const t = taskOf(it.text), l = mdLine(it.text), k = counts.get(it.id) || 0, w = it.text.trim() ? whenWritten(it.id) : null;
+  const t = taskOf(it.text), l = mdLine(it.text), k = counts.get(it.id) || 0, w = it.text.trim() ? whenWritten(it.id) : null, sent = sentTo(it.id);
   li.style.setProperty('--ind', it.indent);
   li.classList.toggle('jn-task', !!t);
   li.classList.toggle('jn-isdone', !!(t && t.done));
@@ -391,7 +398,8 @@ function fillItem(li, it, only = false, page = false) {
     (it.text.trim() ? `<div class="jn-md ${l.cls}" tabindex="0">${l.html}</div>`
       : `<div class="jn-md jn-empty" tabindex="0">${only ? (page ? 'Write on this page…' : hint || 'Write today’s notes and tasks here…') : ''}</div>`) +
     (k ? `<button type="button" class="jn-refn" title="Referred to ${k} time${k === 1 ? '' : 's'}: show where" data-ref="${esc(it.id)}">${k}</button>` : '') +
-    (w ? `<button type="button" class="jn-mom" data-rec="${esc(w.rec)}" data-sec="${w.sec}" aria-label="Hear when this was written" title="Hear the recording when this was written">${esc(w.say)}</button>` : '');
+    (w ? `<button type="button" class="jn-mom" data-rec="${esc(w.rec)}" data-sec="${w.sec}" aria-label="Hear when this was written" title="Hear the recording when this was written">${esc(w.say)}</button>` : '') +
+    (sent ? `<button type="button" class="jn-sent" title="Open it on that meeting">${esc(sent)}</button>` : '');
   showSounds(li);
 }
 
@@ -426,7 +434,7 @@ export function wireJournal(box, getCtx) {
     ta.spellcheck = true;
     const md = li.querySelector('.jn-md');
     md.replaceWith(ta);
-    if (c.lineTag) li.append(tagButton(it));
+    if (c.lineTag || c.sendLine) li.append(lineButtons(it));
     editing = { id, ta };
     fit(ta);
     ta.focus({ preventScroll: false });
@@ -492,6 +500,14 @@ export function wireJournal(box, getCtx) {
     c.saved();
     return true;
   }
+  /** Under the line being written, on a computer: → Meeting, ＋ Project. */
+  function lineButtons(it) {
+    const box2 = document.createElement('div'), c = ctx();
+    box2.className = 'jn-lineb';
+    if (c.sendLine) box2.append(Object.assign(document.createElement('button'), { type: 'button', className: 'jn-meetb', textContent: '→ Meeting', title: 'Put this line on a meeting’s next agenda' }));
+    if (c.lineTag) box2.append(tagButton(it));
+    return box2;
+  }
   /** ＋ Project, under the line being written: files it under a project (js/app.js). It doesn't take the cursor off the line. */
   function tagButton(it) {
     const b = document.createElement('button'), on = ctx().lineTag(it.text);
@@ -499,7 +515,7 @@ export function wireJournal(box, getCtx) {
     b.setAttribute('aria-label', on ? `Filed under ${on}: change it` : 'File this line under a project');
     return b;
   }
-  box.addEventListener('pointerdown', (e) => { if (e.target.closest('.jn-projb, .jn-fold, .jn-dot')) e.preventDefault(); });
+  box.addEventListener('pointerdown', (e) => { if (e.target.closest('.jn-projb, .jn-meetb, .jn-fold, .jn-dot')) e.preventDefault(); });
   /** The writing area's words: on the day (or page) as new lines, after the last one (an empty last line is used first). */
   function addFromPad(pad, again = false) {
     const lines = pad.value.split('\n').map((x) => x.trim()).filter(Boolean);
@@ -609,10 +625,10 @@ export function wireJournal(box, getCtx) {
   /** What / offers: everything a line can be, and what can go in it. */
   function commands(q) {
     const day = (k) => addDays(dayKey(), k), page = isPage(ctx().note), words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return [['task', 'To do', 'a box to tick'], ['page', 'Link to a page', '[[ ]]'], ['proj', 'File under a project', ''], ['day:0', 'Today', dayWords(day(0))], ['day:1', 'Tomorrow', dayWords(day(1))], ['day:7', 'In a week', dayWords(day(7))],
+    return [['task', 'To do', 'a box to tick'], ['meet', 'Send to a meeting', 'its next agenda'], ['decide', 'Decision', 'who approved it, and when'], ['page', 'Link to a page', '[[ ]]'], ['proj', 'File under a project', ''], ['day:0', 'Today', dayWords(day(0))], ['day:1', 'Tomorrow', dayWords(day(1))], ['day:7', 'In a week', dayWords(day(7))],
       ['h1', 'Heading', '#'], ['h2', 'Smaller heading', '##'], ['line', 'A line from another page', '(( ))'], ['b', 'Bold', '** **'], ['h', 'Highlight', '== =='], ['quote', 'Quote', '>'], ['hr', 'Divider', '---'],
       ...(page ? [['alias', 'Other names for this page', 'alias::']] : [])]
-      .filter(([v, label]) => (v !== 'proj' || (ctx().lineTag && ctx().lineTag('') !== null)) && words.every((w) => label.toLowerCase().includes(w))).map(([value, label, note]) => ({ value, label, note }));
+      .filter(([v, label]) => (v !== 'meet' || ctx().sendLine) && (v !== 'decide' || ctx().decide) && (v !== 'proj' || (ctx().lineTag && ctx().lineTag('') !== null)) && words.every((w) => label.toLowerCase().includes(w))).map(([value, label, note]) => ({ value, label, note }));
   }
   const insert = (raw) => { const ta = editing.ta, text = (ta.selectionStart === ta.selectionEnd && /[^\s([]$/.test(ta.value.slice(0, ta.selectionStart)) ? ' ' : '') + raw; ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); };
   /** A mark at the line's start (# a heading, > a quote), in place of the one it has. */
@@ -629,6 +645,8 @@ export function wireJournal(box, getCtx) {
     else if (v === 'alias') { if (ta.value.trim()) return ctx().addAlias && ctx().addAlias(); insert('alias:: '); }
     else if (v === 'b' || v === 'h') markLine(ta, v);
     else if (v === 'proj') ctx().tagLine(box.querySelector('.jn-projb') || ta, editing.id);
+    else if (v === 'meet') ctx().sendLine(box.querySelector('.jn-meetb') || ta, editing.id);
+    else if (v === 'decide') ctx().decide(editing.id);
     else act(v);
   }
   const acSel = (k) => { ac.sel = (ac.sel + k + ac.list.length) % ac.list.length; for (const x of ac.el.querySelectorAll('.jn-ac-i')) x.classList.toggle('jn-ac-on', +x.dataset.i === ac.sel); ac.el.querySelector('.jn-ac-on').scrollIntoView({ block: 'nearest' }); };
@@ -795,6 +813,12 @@ export function wireJournal(box, getCtx) {
     if (br) { e.preventDefault(); c.openLine(null, br.dataset.ref); return; }
     const rn = e.target.closest('.jn-refn');
     if (rn) { c.showRefs(rn.dataset.ref); return; }
+    const mb = e.target.closest('.jn-meetb');
+    if (mb) { if (editing) c.sendLine(mb, editing.id); return; }
+    const sn = e.target.closest('.jn-sent');
+    if (sn) { c.openSent(sn.closest('.jn-item').dataset.id); return; }
+    const db = e.target.closest('.jn-items .jn-decb');
+    if (db) { c.decide(db.closest('.jn-item').dataset.id); return; }
     const mo = e.target.closest('.jn-mom');
     if (mo) { c.hear(mo.dataset.rec, +mo.dataset.sec); return; }
     const rl = e.target.closest('.jn-rl');
