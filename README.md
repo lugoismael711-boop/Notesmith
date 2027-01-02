@@ -38,6 +38,10 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **＋ New meeting** starts the next one of any series, or a new kind.
   - **📅** puts the next meeting on your own calendar (see *On your own calendar*, below).
   - One with no next date and nothing open, last held more than 60 days ago, is under **Show finished meetings**.
+- **Brief me before a meeting.** One short page to read on the way in, put together from your own notes. Nothing is sent anywhere.
+  - **You said you'd:** your open action items and to-dos on the project, late ones first. **Late from others**, and what's **due by this meeting**, with who has it. **Keeps coming back:** items still open after three meetings or more.
+  - **New since** the last meeting: items closed, RFIs answered, changes, site visits, emails, decisions, delays and your notes. Something from an internal meeting has a 🔒 when you're briefed for an external one, so it isn't brought up there.
+  - **Open it** from **Brief me** on the project's page, on the Meetings page (meetings in the next week), or from a meeting's ⋯. Today has it at the top when the meeting is today or tomorrow. Tap anything to open it where it was written. **⧉ Copy** takes it as words.
 - **A setup for each kind of meeting.** Set an OAC meeting or a team check-in up once, and every one after it starts filled in. **⚙ Kinds**, on the Meetings page, lists them all. Or tap a meeting, then **⚙ Set up this meeting**.
   - **On each project:** how often it meets, how long, where, who comes, and who gets the minutes, with their email addresses.
   - **The same on every project:** internal or external, its name and short name, its **standard agenda**, and whether its item numbers start with the short name (*OAC 15.01*).
@@ -86,6 +90,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **File a line under a project:** writing on a day or page, tap **＋ Project** by the line (or type `[[Maple St]]`). It shows in the project's notes, and a recording on it in the project's recordings. With only the project's name on a line, the lines under it are what's filed.
   - **Send a line to a meeting:** writing on a day or page, tap **→ Meeting** by the line (on a phone or iPad, **＋** in the bar › **Send to a meeting**) and pick the meeting. It's on that project's next agenda as an **action item** (a day on the line, like *by 1/6*, is its target) or a **topic**, with the lines under it as its notes. If the agenda isn't started yet, it is now, and it keeps up with the last minutes until you write on it. The line shows where it went: **→ OAC #15**, which opens it there.
   - **Decisions:** a line that starts with **Decision:** in any of the project's notes (a day, a page, minutes, an action item) is in the **Decisions** list on its page, the latest first, with who approved it, when, and where it was said. To fill those in: **＋** or `/` › **Decision** on a line of a day or page, **⋯ › ◆ Mark a decision** in a document, **＋ Decision** while running a meeting. **⧉ Copy the log** pastes it in Excel, Word or an email. The list is read from the notes: change the line and the list changes.
+  - **Delays:** the same with a line that starts with **Delay:**, for what held the job up. The **Delays** list has the cause, the days lost, when, and where it was written, and adds them up: **Logged so far**, in all and for each cause. To fill those in: `/` › **Delay** on a line of a day or page, **⋯ › ⏱ Log a delay** in a document, or **＋ Add** on the list (it goes on Today). Days you don't know yet show as *How long?* **⧉ Copy the log** has the first one first, and the total. Delays that overlap are each counted in full.
 - **Photos and sketches on Today and on pages.** They go right under the line they're about.
   - **Put one there:** on an iPhone or iPad tap the line, then **📷** at the top: take one or pick some. On a computer, paste a screenshot, drag a picture onto the line, or type **/photo**. **⋯ › 📷 Add a photo…** works everywhere.
   - **✏︎ Sketch (iPad):** **/sketch**, or **⋯ › ✏︎ Add a sketch…**, opens a sheet to draw on with Apple Pencil. A hand resting on the glass doesn't draw.
@@ -379,6 +384,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/mail.js` | Reading an email saved as a file (Outlook's `.msg`, `.eml`): who, when, its words and its files |
 | `js/graph.js` | The map of your pages: laying it out and drawing it |
 | `js/decide.js` | Decisions: reading them from a line (who, when), and the log |
+| `js/delay.js` | Delays: reading them from a line (the cause, the days, when), adding them up, and the log |
+| `js/brief.js` | The brief before a meeting: its page, and its words to copy |
 | `js/find.js` | Search: which lines have the words, and how they're shown; and every line that says a page's name |
 | `js/dayview.js` | A day as one project sees it: its lines, and putting what's written back among the others |
 | `js/pages.js` | 📄 Pages: all of them on one screen, and what a page shows under it |
@@ -427,6 +434,8 @@ node tests/photos.test.js               # photos and sketches on a line of a day
 node tests/facts.test.js                # fact sheets, their tables, and the map of the pages
 xvfb-run -a node tests/mail.test.js     # emails dropped on a project, read and kept with their files
 node tests/send.test.js                 # a line sent to a meeting's agenda, and decisions
+node tests/delay.test.js                # the delay log
+node tests/brief.test.js                # the brief before a meeting
 node tests/dayview.test.js              # a project's lines of a day, thousands of random edits (no browser)
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar

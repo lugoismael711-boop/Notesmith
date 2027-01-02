@@ -29,6 +29,8 @@ import * as CAL from './calendar.js';
 import * as PR from './project.js';
 import * as MT from './meetings.js';
 import * as DC from './decide.js';
+import * as DL from './delay.js';
+import * as BR from './brief.js';
 import * as FS from './facts.js';
 import * as GR from './graph.js';
 import * as ML from './mail.js';
@@ -37,7 +39,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, recordingNote, recSeconds, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.70.1';
+export const VERSION = '1.71.0';
 
 // ---------- state ----------
 
@@ -300,7 +302,7 @@ function meetingOf(n) {
       return { id: String(a.id || uid('a')), text: String(a.text || ''), owner: String(a.owner || ''),
         // the day it was raised (before there was one: the meeting's day)
         created: /^\d{4}-\d{2}-\d{2}$/.test(a.created || '') ? a.created : dayOf(m.when || (n && n.created)),
-        due: tidy(a.due).slice(0, 80), status, done: status === 'closed',
+        due: tidy(a.due).slice(0, 80), status, done: status === 'closed', ...(status === 'closed' && isISODay(a.shut) ? { shut: a.shut } : {}),
         seq: Math.max(0, Math.floor(+a.seq || 0)), note: String(a.note || ''), ...(Array.isArray(a.noteFmt) && a.noteFmt.length ? { noteFmt: a.noteFmt, ...(typeof a.noteFmtOf === 'string' ? { noteFmtOf: a.noteFmtOf } : {}) } : {}),
         nextAct: String(a.nextAct || ''), nextDue: tidy(a.nextDue).slice(0, 80),
         nextOwner: String(a.nextOwner || ''),
@@ -1020,6 +1022,7 @@ function renderList() {
   if (atMeetings) drawMeetings();
   if (atPages) drawPages();
   if (curCompany !== null) drawCompany();
+  if (briefKey) drawBrief();
   const fb = $('#folder-bar');                    // with folders, the count goes on their row (the tools row is full)
   if (!fb.hidden) fb.insertAdjacentHTML('beforeend', `<span class="fb-count">${esc(count.textContent)}</span>`);
   count.hidden = !fb.hidden;
@@ -1433,12 +1436,13 @@ function lineInView() {
 const outside = (p) => { const its = DV.filedIds(cur.items, p); return cur.items.filter((x) => !its.has(x.id) && !DV.blank(x.text)).length; };
 /** Under the day, or a page's title: the project it's for, to change it. */
 function projectRow(n) {
+  const soon = J.isJournal(n) && n.day === J.dayKey() ? BR.soonHTML(soonMeets(dayProject())) : '';
   const facts = J.isPage(n) && !factSheet(n) ? '<button type="button" class="jn-forb none fs-new" data-fs="kind" aria-haspopup="menu">＋ Facts</button>' : '';
-  if (!allProjects().length) return facts && `<div class="jn-for">${facts}</div>`;
+  if (!allProjects().length) return (facts && `<div class="jn-for">${facts}</div>`) + soon;
   const chip = (label, none = false) => `<button type="button" class="jn-forb${none ? ' none' : ''}" aria-haspopup="menu">${none ? '' : '<span aria-hidden="true">🏗</span> '}${esc(label)} <i aria-hidden="true">▾</i></button>`;
   if (J.isPage(n)) { const p = projectOf(n); return `<div class="jn-for">${chip(p || '＋ Project', !p)}${facts}${p ? '' : '<span>A page for every project</span>'}</div>`; }
   const p = dayProject(), k = p ? outside(p) : 0;
-  return `<div class="jn-for">${chip(p || 'All projects')}${k > 0 ? `<button type="button" class="jn-else">${k} more line${k === 1 ? '' : 's'} outside it ›</button>` : ''}</div>`;
+  return `<div class="jn-for">${chip(p || 'All projects')}${k > 0 ? `<button type="button" class="jn-else">${k} more line${k === 1 ? '' : 's'} outside it ›</button>` : ''}</div>${soon}`;
 }
 function showAllProjects() { journalUI.done(); allTogether = true; drawFor(); }
 function drawFor() { renderDay(); if (IS_DESKTOP && !J.journalLines(shownDay()).length) journalUI.focusEnd(); }          // (nothing on it yet: ready to write, as when it's opened)
@@ -2830,7 +2834,7 @@ function keptActions(n) {
 }
 /** The action items with their notes dropped down. */
 const aiNotesOpen = new Set();
-const setStatus = (a, s) => { a.status = STATUSES[s] ? s : 'open'; a.done = a.status === 'closed'; };
+const setStatus = (a, s) => { const was = a.status; a.status = STATUSES[s] ? s : 'open'; a.done = a.status === 'closed'; if (!a.done) delete a.shut; else if (was !== 'closed') a.shut = todayISO(); };          // (shut: the day it was closed)
 function fitCell(t) { if (!t.offsetParent) return; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
 let aiW = 0;
 new ResizeObserver(() => {
@@ -5218,6 +5222,7 @@ function openNote(id) {
   leaveMeetings();
   leavePages();
   leaveCompany();
+  leaveBrief();
   closeBig();
   sideCommit();
   hideSide();
@@ -5265,6 +5270,8 @@ function route() {
   if (pg) { let kind = ''; try { kind = decodeURIComponent(pg[2] || ''); } catch { /* not one of ours */ } return openPages(pg[1] === 'map' ? 'map' : kind ? 'k:' + kind : ''); }
   const c = /^#\/c(?:\/(.+))?$/.exec(location.hash);
   if (c) { let name = ''; try { name = decodeURIComponent(c[1] || ''); } catch { /* not one of ours */ } return openCompany(name); }
+  const br = /^#\/brief\/(.+)$/.exec(location.hash);
+  if (br) { let key = ''; try { key = decodeURIComponent(br[1]); } catch { /* not one of ours */ } return key ? openBrief(key) : openNote(null); }
   const m = /^#\/n\/(.+)$/.exec(location.hash);
   const id = m ? decodeURIComponent(m[1]) : null;
   if (cur && id === cur.id) return;  // already open
@@ -7579,7 +7586,7 @@ function meetingRows() {
     const su = setupOf(key, name), c = count.get(key) || { open: 0, late: 0 }, day = nx && nx.at ? dayOf(nx.at) : '', was = held ? meetingDate(held) : '';
     const state = !held ? null : !isMinutes(held) ? { text: 'No minutes yet', cls: 'wait' } : sentOn(held) ? { text: 'Minutes sent', cls: 'ok', act: true } : su.ext ? { text: 'Minutes not sent', cls: 'wait', act: true } : { text: 'Internal only', cls: 'none', act: true };
     return { key, name, project: tidy(list[list.length - 1].project), ...su, ...c, held, was, at: day && nx.at, nx, state, old: !nx && !c.open && dayOf(was) < long,
-      next: nx ? { day, text: `${nx.no ? `#${nx.no} · ` : ''}${day ? (day === today ? 'Today' : sayDay(nx.at, { weekday: 'short' })) : 'no date yet'}`, small: day ? new Date(nx.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + (nx.usual ? ', as usual' : '') : '', cal: day && Date.parse(nx.at) > Date.now() ? calState(meetUid(key, nx.no, nx.n), nx.at) || 'off' : '' } : { day: '', text: 'Next date not set', small: '' },
+      next: nx ? { day, brief: !!day && daysTo(day) >= 0 && daysTo(day) <= 7, text: `${nx.no ? `#${nx.no} · ` : ''}${day ? (day === today ? 'Today' : sayDay(nx.at, { weekday: 'short' })) : 'no date yet'}`, small: day ? new Date(nx.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + (nx.usual ? ', as usual' : '') : '', cal: day && Date.parse(nx.at) > Date.now() ? calState(meetUid(key, nx.no, nx.n), nx.at) || 'off' : '' } : { day: '', text: 'Next date not set', small: '' },
       last: held ? `${no ? `#${no} on ` : ''}${sayDay(was)}` : 'First one' };
   }).sort((a, b) => (Date.parse(a.at) || Infinity) - (Date.parse(b.at) || Infinity) || (a.was < b.was ? 1 : a.was > b.was ? -1 : a.name.localeCompare(b.name)));
 }
@@ -7645,6 +7652,7 @@ meetsBox.addEventListener('click', async (e) => {
   else if (what === 'new') newMeeting(b);
   else if (what === 'kinds') kindsDialog();
   else if (!row) drawMeetings();
+  else if (what === 'brief') goBrief(row.key);
   else if (what === 'cal') toCalendar(rowEvent(row));
   else if (what === 'sent') {
     const n = row.held, on = sentOn(n), v = await menu(b, [{ note: on ? `Sent ${fmtDue(on)}` : noteTitle(n) }, { label: on ? 'Mark as not sent' : '✓ Mark as sent', value: 'sent' }, { label: 'Open the minutes', value: 'open' }, '-', { label: row.ext ? '🔒 It’s an internal meeting' : 'It’s an external meeting', value: 'side' }]);
@@ -7652,6 +7660,117 @@ meetsBox.addEventListener('click', async (e) => {
   }
   else { const n = row.held || row.nx.n; if (seriesKey(n)) seriesLog(n); else location.hash = '#/n/' + n.id; }
 });
+
+// ---------- brief me (js/brief.js) ----------
+// #/brief/<series key>, or #/brief/n:<id> for a meeting on its own: what to know before the next one.
+
+const brBox = $('#note-brief');
+let briefKey = '', briefHTML_ = '', briefAll = new Set(), briefNow = null;
+const goBrief = (key) => { location.hash = '#/brief/' + encodeURIComponent(key); };
+/** The meetings of a key: a series, or one on its own. */
+const meetsOf = (key) => (key.startsWith('n:') ? all.filter((n) => 'n:' + n.id === key && isMeeting(n)) : seriesMeetings(key));
+const daysTo = (day) => Math.round((Date.parse(day + 'T12:00Z') - Date.parse(todayISO() + 'T12:00Z')) / 864e5);
+/** What's known for it, or null when the meeting isn't there any more. */
+function briefData(key) {
+  const row = meetingRows().find((x) => x.key === key), list = meetsOf(key);
+  if (!row || !list.length) return null;
+  const { held, nx, project } = row, k = rosterKey(project), me = ownerKeys(), today = todayISO(), at = row.at || '', agenda = nx && nx.n, src = agenda || held, day = at ? dayOf(at) : '', by = day > today ? day : today;
+  const here = (n) => (k ? rosterKey(n.project) === k : (seriesKey(n) || 'n:' + n.id) === key), ours = (n) => (seriesKey(n) || 'n:' + n.id) === key;
+  const standing = [...standingItems(), ...recordItems()].filter((x) => here(x.n)), past = list.filter((n) => !nx || !nx.ahead.includes(n)), sides = new Map();
+  const inner = (n) => { const s = seriesKey(n) || 'n:' + n.id; if (!sides.has(s)) sides.set(s, RL.isRecord(n) || !isMeeting(n) ? false : !setupOf(s, meetingOf(n).series || noteTitle(n)).ext); return sides.get(s); };
+  const times = (a) => past.filter((n) => (n.meeting.actions || []).some((y) => y && y.id === a.id)).length;
+  // where it's from, when that isn't this meeting; an internal meeting's says so, so it isn't brought up with others there
+  const from = (x) => (ours(x.n) ? esc(x.num) : `${esc(RL.isRecord(x.n) ? x.num : `${x.num.replace(/^\D+ /, '')} · ${seriesName([x.n])}`)}${row.ext && inner(x.n) ? ' 🔒' : ''}`);
+  const late = (x) => FU.daysLate(x.due, today), hold = (x) => (x.a.status === 'hold' ? '<b>On hold</b>' : ''), again = (x) => { const c = ours(x.n) ? times(x.a) : 0; return c > 2 ? `at ${c} meetings so far` : ''; };
+  const open = (x) => (RL.isRecord(x.n) ? { do: 'record', note: x.n.id } : { do: 'item', note: x.n.id, ai: x.a.id });
+  const right = (x) => { const d = late(x); return d ? `${d} day${d > 1 ? 's' : ''} late` : x.due === today ? 'Due today' : fmtDue(x.due); };
+  const mine = itemsFor(me, standing).filter((x) => x.a.status !== 'closed'), used = new Set(mine.map((x) => mineKey(x.n, x.a)));
+  const inDay = new Map(), filed = (n, it) => { if (!inDay.has(n)) inDay.set(n, DV.filedIds(J.itemsOf(n), project)); return inDay.get(n).has(it.id); };
+  const todos = PR.canTag(project) && !J.isDayName(project) ? J.openTasksBefore(all, plusDays(today, 1)).filter((x) => filed(x.note, x.item)) : [];
+  const you = [...mine.map((x) => ({ attrs: open(x), text: x.only ? x.next : tidy(x.a.text), small: [from(x), x.only && 'next action', again(x), hold(x), x.next && !x.only && `next: ${esc(x.next)}`].filter(Boolean).join(' · '), right: right(x), bad: late(x) > 0 })),
+    ...todos.map(({ note, item }) => ({ attrs: { do: 'line', note: note.id, line: item.id }, text: lineText(wordsFor(J.taskOf(item.text).rest, project).text), small: `to-do · ${esc(J.dayWords(note.day))}`, right: '', bad: false }))];
+  // everyone else's: a line for each item, with who
+  const theirs = new Map();
+  for (const p of waitingOn(true)) { if ([...p.keys].some((x) => me.has(x))) continue; for (const x of p.items) { const id = mineKey(x.n, x.a) + (x.only ? '>' : ''); if (here(x.n) && !used.has(mineKey(x.n, x.a))) (theirs.get(id) || theirs.set(id, { x, who: [] }).get(id)).who.push(p); } }
+  const others = [...theirs.values()].sort((p, q) => (pressing(p.x) < pressing(q.x) ? -1 : 1)), theirRow = ({ x, who }) => ({ attrs: open(x), text: x.only ? x.next : tidy(x.a.text), small: [`<b>${esc(FU.names(who.map((p) => p.name)))}</b>`, from(x), again(x), hold(x)].filter(Boolean).join(' · '), right: right(x), bad: late(x) > 0 });
+  const isLate_ = (e) => late(e.x) > 0, isDue = (e) => !isLate_(e) && isISODay(e.x.due) && e.x.due <= by, shown = new Set([...used, ...others.filter((e) => isLate_(e) || isDue(e)).map((e) => mineKey(e.x.n, e.x.a))]);
+  const back = standing.filter((x) => x.a.status !== 'closed' && ours(x.n) && !shown.has(mineKey(x.n, x.a)) && times(x.a) > 2).map((x) => ({ x, c: times(x.a) })).sort((p, q) => q.c - p.c)
+    .map(({ x, c }) => ({ attrs: open(x), text: tidy(x.a.text), small: [esc(tidy(x.a.owner) || 'Nobody yet'), from(x), hold(x)].filter(Boolean).join(' · '), right: `${c} meetings`, bad: false }));
+  // what's new since the last one (the first time: in the last two weeks)
+  const since = held ? dayOf(meetingDate(held)) : plusDays(today, -14), moment = held ? new Date(meetingDate(held)).toISOString() : since, fresh = [], put = (on, attrs, text, small) => { if (on && on <= today) fresh.push({ attrs, text, small, right: sayDay(on + 'T12:00'), bad: false, on }); };
+  for (const x of standing) if (x.a.status === 'closed' && (x.a.shut || '') > since) put(x.a.shut, open(x), tidy(x.a.text), ['<b class="br-ok">Closed</b>', esc(tidy(x.a.owner)), from(x)].filter(Boolean).join(' · '));
+  for (const n of all) {
+    if (!here(n) || n.agendaOf || J.isJournal(n) || !k) continue;
+    if (RL.isRecord(n)) {
+      const r = RL.recOf(n), s = RL.say(n, today, isMe, fmtDue), what = [esc(RL.label(n)), s.price && esc(s.price)].filter(Boolean).join(' · '), a = { do: 'record', note: n.id }, end = RL.isChange(n) ? r.state && r.decided : r.done, came = RL.isChange(n) ? r.asked : (r.moves[0] || {}).at || '';
+      if (end && end > since) put(end, a, s.title, `<b class="br-ok">${esc(RL.isChange(n) ? s.pill : r.result || 'Closed')}</b> · ${what}`); else if (came > since) put(came, a, s.title, `New · ${what}`);
+    } else if (isMeeting(n)) {
+      const w = meetingDate(n), c = keptActions(n).filter((x) => !x.carried && x.text.trim()).length;
+      if (!ours(n) && isMinutes(n) && w > moment && Date.parse(w) <= Date.now()) put(dayOf(w), { do: 'open', note: n.id }, noteTitle(n), [c ? `${c} new item${c === 1 ? '' : 's'}` : 'Meeting', row.ext && inner(n) ? '🔒 internal' : ''].filter(Boolean).join(' · '));
+    } else if (!J.isPage(n) && n.created > moment) { const ph = (n.blocks || []).filter((b) => b.type === 'photo').length; put(dayOf(n.created), { do: 'open', note: n.id }, noteTitle(n), esc([n.mail ? 'Email' : typeOf(n).label, n.mail && mailFrom(n), ph && !n.mail && `${ph} photo${ph === 1 ? '' : 's'}`].filter(Boolean).join(' · '))); }
+  }
+  if (k) {
+    const said = [...decisionsOf(project).map((x) => ({ ...x, mark: 'Decision', who: x.who })), ...delaysOf(project).map((x) => ({ ...x, mark: 'Delay', who: [x.cause, x.days !== null && DL.daysText(x.days)].filter(Boolean).join(', ') }))].filter((x) => x.on > since), marked = new Set(said.map((x) => x.at && x.at.item).filter(Boolean));
+    for (const x of said) put(x.on, { do: 'said', note: x.id, at: JSON.stringify(x.at || null) }, x.text, [`<b>${x.mark}</b>`, esc(x.who)].filter(Boolean).join(' · '));
+    const days = new Map();
+    for (const l of PR.filedLines(all, project).lines) if (J.isJournal(l.note) && l.note.day > since && l.done !== false && !marked.has(l.item.id)) (days.get(l.note) || days.set(l.note, []).get(l.note)).push(l);
+    for (const [n, l] of days) put(n.day, { do: 'line', note: n.id, line: l[0].item.id }, lineText(l[0].text), `${esc(n.day === today ? 'Today' : 'Your notes')}${l.length > 1 ? ` · and ${l.length - 1} more line${l.length === 2 ? '' : 's'}` : ''}`);
+  }
+  fresh.sort((x, y) => (x.on < y.on ? 1 : x.on > y.on ? -1 : 0));
+  const no = held && seriesKey(held) ? meetingNo(held, list) : 0, title = agenda ? noteTitle(agenda) : nx && nx.no ? nextTitle(held, nx.no) : row.name, who = (setupOf(key, '').who || meetingOf(src).attendees).filter((x) => !me.has(nameKey(x.name)));
+  return { title, project, sub: [at && new Date(at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), meetingOf(src).location || setupOf(key, '').where].filter(Boolean).join(' · ') || 'The next date isn’t set yet', soon: at ? BR.soon(at, daysTo(day)) : '', cal: row.next.cal, event: nx ? rowEvent(row) : null,
+    next: agenda ? { do: 'open', note: agenda.id, label: 'Open the agenda' } : seriesKey(held) ? { do: 'agenda', note: held.id, label: '＋ Start the agenda' } : { do: 'open', note: held.id, label: 'Open the minutes' },
+    mine: me.size > 0, you, late: others.filter(isLate_).map(theirRow), due: others.filter(isDue).map(theirRow), again: back, fresh, freshSince: held ? `New since ${no ? `#${no}, ` : ''}${sayDay(since + 'T12:00')}` : 'New in the last two weeks', people: who.map((x) => personLabel(x)).join(', '), all: briefAll };
+}
+function openBrief(key) {
+  if (briefKey === key) return drawBrief();
+  openNote(null);                        // what was open is saved and closed
+  briefKey = key;
+  const b = meetsOf(key)[0]; if (b) nowIn(projectOf(b));          // (Today is this project's next)
+  document.body.classList.add('show-note');
+  document.body.classList.remove('no-note', 'frozen');
+  $('#note-pane').dataset.type = 'brief';
+  applyStyle();
+  brBox.hidden = false;
+  drawBrief();
+  renderList();
+  $('#note-scroll').scrollTop = 0;
+}
+function leaveBrief() {
+  if (!briefKey) return;
+  briefKey = ''; briefHTML_ = ''; briefAll = new Set(); briefNow = null;
+  brBox.hidden = true; brBox.innerHTML = '';
+  delete $('#note-pane').dataset.type;
+}
+function drawBrief() {
+  if (!briefKey) return;
+  briefNow = briefData(briefKey);
+  const html = briefNow ? BR.briefHTML(briefNow) : '<div class="pp-top"><h1>Brief</h1></div><p class="pp-sub">That meeting isn’t here any more.</p>';
+  if (html !== briefHTML_) { briefHTML_ = html; brBox.innerHTML = html; }
+}
+brBox.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-do]');
+  if (!b || !briefKey || !briefNow) return;
+  const [what, arg] = b.dataset.do.split(':'), n = all.find((x) => x.id === b.dataset.note);
+  if (what === 'all') { if (!briefAll.delete(arg)) briefAll.add(arg); drawBrief(); }
+  else if (what === 'copy') copyTable(BR.briefText(briefNow));
+  else if (what === 'owner') ownerDialog().then(drawBrief);
+  else if (what === 'project') goProject(briefNow.project);
+  else if (what === 'cal') { if (briefNow.event) toCalendar(briefNow.event); }
+  else if (!n) drawBrief();
+  else if (what === 'agenda') nextInSeries(n);
+  else if (what === 'item') openAction(n.id, b.dataset.ai);
+  else if (what === 'record') recordDialog(n);
+  else if (what === 'line') openLine(n.id, b.dataset.line);
+  else if (what === 'said') openAt(n.id, JSON.parse(b.dataset.at));
+  else location.hash = '#/n/' + n.id;
+});
+/** The meetings of today and tomorrow, for the top of Today; when it's one project's, tomorrow's are only that one's. */
+function soonMeets(project) {
+  const k = rosterKey(project), last = plusDays(todayISO(), 1), now_ = Date.now() - 30 * 6e4;
+  return meetingRows().filter((x) => x.at && dayOf(x.at) <= last && Date.parse(x.at) > now_ && (!k || rosterKey(x.project) === k || dayOf(x.at) === todayISO())).slice(0, 3)
+    .map((x) => ({ key: x.key, name: (x.nx.no ? `${x.name} #${x.nx.no}` : x.name) + ((k && rosterKey(x.project) === k) || !x.project || x.name.toLowerCase().includes(x.project.toLowerCase()) ? '' : `, ${x.project}`), when: `${dayOf(x.at) === todayISO() ? 'today' : 'tomorrow'} at ${new Date(x.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` }));
+}
 
 // ---------- your own calendar ----------
 // 📅 puts a meeting or a due date on the calendar you use: as a file (Outlook on a computer), in the Outlook app, in Google
@@ -7716,7 +7835,7 @@ async function toCalendar(e, ask = false) {
   setPref('calPut', JSON.stringify(put));
   syncSoon();
   if (cur && isMeeting(cur) && !J.isOutline(cur)) { const t = document.activeElement; if (!$('#note-meeting').contains(t) || t.dataset.cal) renderCal(); }
-  drawMeetings(); drawProject();
+  drawMeetings(); drawProject(); drawBrief();
   toast(done + again, ...other, 9000);
   if (slow && await slow) toast(to === 'app' ? 'Outlook didn’t open? It may not be on this device' : 'Safari didn’t open?', to === 'app' ? other[0] : 'Share the file instead', to === 'app' ? other[1] : () => shareFile(file()), 9000);
 }
@@ -7874,6 +7993,7 @@ async function ownerDialog() {
   if (r.value === 'ok') setOwner(r.form.elements.namedItem('owner').value, r.form.elements.namedItem('also').value);
 }
 $('#owner-name').addEventListener('click', ownerDialog);
+journalBox.addEventListener('click', (e) => { const b = e.target.closest('.jn-brief'); if (b) goBrief(b.dataset.brief); });
 journalBox.addEventListener('click', (e) => {
   const me = e.target.closest('.jn-mine');
   if (!me) return;
@@ -7941,6 +8061,7 @@ const isLate = (x) => isOverdue({ done: false, due: x.due });
 function drawWaiting() {
   if (curProject) return drawProject();
   if (curCompany !== null) return drawCompany();
+  if (briefKey) return drawBrief();
   const box = $('.jn-wait', journalBox);
   if (!box) return;
   const its = dayProject(), k0 = rosterKey(its), of = (f) => waitingOn().map((p) => ({ ...p, items: p.items.filter(f) })).filter((p) => p.items.length), everyone = its ? of((x) => rosterKey(x.n.project) === k0) : waitingOn();
@@ -8456,7 +8577,7 @@ function projectPersons(name, items, meets = []) {
   for (const p of owing) if (!used.has(p.key)) out.push(who(p));
   return out.sort((a, b) => b.open - a.open);
 }
-let projDecided = [];
+let projDecided = [], projDelays = [];
 /** When a line's photo was taken, as the other dates are written. */
 const photoAt = (p) => { const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$/.exec(p.at), d = m && new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]); return d && !isNaN(d) ? d.toISOString() : ''; };
 const STAMPED = / – recording \d{4}-\d\d-\d\d (\d\d)\.(\d\d)/;          // how a recording's file is named (js/record.js)
@@ -8502,8 +8623,8 @@ function projectData(name) {
   for (const p of people) p.company = tidy((book[p.key] || {}).company) || p.company;
   const count = docs.length + filed.lines.length, plain = docs.filter((n) => !RL.isRecord(n)).length;
   return {
-    logs: count ? [...RL.cards(docs.filter(RL.isRecord), { all: projAll, ...recordWords() }), DC.card(projDecided = decisionsOf(name), { all: projAll.has('decisions'), fmt: fmtDue })] : [],
-    name, all: projAll, next: next && next.at ? { ...next, cal: calState(nextCard(next).uid, next.at) || 'off' } : next, hasMeetings: meets.length > 0, bare: !count && projectBare(name), left: leftOut(name).length, late: items.filter(isLate).length,
+    logs: count ? [...RL.cards(docs.filter(RL.isRecord), { all: projAll, ...recordWords() })] : [], said: count ? [DC.card(projDecided = decisionsOf(name), { all: projAll.has('decisions'), fmt: fmtDue }), DL.card(projDelays = delaysOf(name), { all: projAll.has('delays'), fmt: fmtDue })] : [],
+    name, all: projAll, next: next && next.at ? { ...next, brief: next.key || (next.n ? seriesKey(next.n) || 'n:' + next.n.id : ''), cal: calState(nextCard(next).uid, next.at) || 'off' } : next, hasMeetings: meets.length > 0, bare: !count && projectBare(name), left: leftOut(name).length, late: items.filter(isLate).length,
     sub: count ? [last && `Last activity ${numDate(last)}`, series && many(series, 'meeting series').replace('seriess', 'series'), plain && many(plain, 'document')].filter(Boolean).join(' · ')
       : 'Nothing here yet. Start a note here, or pick this project in a document’s info (tap its type or date).',
     items: items.map((x) => { const names = partiesOf(noBrackets(x.a.owner)); return { note: x.n.id, ai: x.a.id, num: x.num, text: x.a.text.trim(), owner: tidy(x.a.owner) || 'Nobody yet', you: names.length > 0 && names.every((p) => me.has(nameKey(p))), hold: x.a.status === 'hold',
@@ -8613,14 +8734,17 @@ projBox.addEventListener('click', async (e) => {
   else if (what === 'skip') { setPref('leftSkip', JSON.stringify([...JSON.parse(pref('leftSkip', '[]')), ...leftOut(name).map((x) => x.id)].slice(-500))); drawProject(); }
   else if (what === 'first') newMeeting(b, name);
   else if (what === 'kinds') kindsDialog();
+  else if (what === 'brief') goBrief(b.dataset.key);
   else if (what === 'cal') { const x = projectNext(projectDocs(name).filter(isMeeting)); if (x && x.at) toCalendar(nextCard(x)); }
   else if (what === 'kind') { const k = b.dataset.key; if (!projKinds.delete(k)) projKinds.add(k); drawProject(); }
   else if (what === 'series') { const l = seriesMeetings(b.dataset.key); if (l.length) seriesLog(l[l.length - 1]); }
   else if (what === 'record') { if (n) recordDialog(n); }
   else if (what === 'record-new') { const t = arg || await menu(b, [{ label: 'RFI', value: 'rfi' }, { label: 'Submittal', value: 'submittal' }]); if (t) recordDialog(null, { type: t, project: name }); }
   else if (what === 'record-copy') copyLog(name, arg);
-  else if (what === 'decide') newDecision(name);
-  else if (what === 'decision') { const x = projDecided[+b.dataset.i]; if (x) openAt(x.id, x.at); }
+  else if (what === 'decide') newMark('decision', name);
+  else if (what === 'delay-new') newMark('delay', name);
+  else if (what === 'decision' || what === 'delay') { const x = (what === 'delay' ? projDelays : projDecided)[+b.dataset.i]; if (x) openAt(x.id, x.at); }
+  else if (what === 'delay-copy') copyTable(DL.table(projDelays, name, { fmt: fmtDue, today: todayISO() }));
   else if (what === 'decision-copy') copyTable(DC.table(projDecided, name, { fmt: fmtDue, today: todayISO() }));
   else if (what === 'rename') renameProject(name);
   else if (what === 'remove') removeProject(name);
@@ -8947,19 +9071,21 @@ async function sendLine(btn, itemId) {
 
 /** The day a document is about: what a decision on it was made on, unless its line says another. */
 const ownDay = (n) => (J.isJournal(n) ? n.day : J.isPage(n) ? '' : isMeeting(n) ? dayOf(meetingDate(n)) : dayOf(n.created));
-/** A project's decisions, the latest first. */
-function decisionsOf(project) {
-  const some = (n) => [...(n.items || []).map((x) => x.text), ...(n.blocks || []).map((b) => b.text), ...((n.meeting && n.meeting.actions) || []).flatMap((a) => [a.text, a.note])].some((t) => /decision[*]*:/i.test(t || '')), out = [];
+/** A project's lines that start with a word (“Decision: …”), as `of` reads them, the latest first. */
+function saidLines(project, word, of) {
+  const re = new RegExp(word + '[*]*:', 'i'), out = [];
+  const some = (n) => [...(n.items || []).map((x) => x.text), ...(n.blocks || []).map((b) => b.text), ...((n.meeting && n.meeting.actions) || []).flatMap((a) => [a.text, a.note])].some((t) => re.test(t || ''));
   for (const d of findDocs(project, some)) {
     const n = all.find((x) => x.id === d.id), lines = J.isOutline(n) ? new Map(J.itemsOf(n).map((x) => [x.id, x])) : null;
     for (const p of d.passages) {
       if (p.kind === 'said' || p.kind === 'file' || p.weak) continue;
-      const it = lines && p.at && lines.get(p.at.item), tk = it && J.taskOf(it.text), x = DC.decisionOf(it ? (tk ? tk.rest : it.text) : p.text);
-      if (x) out.push({ text: it ? wordsFor(x.text, project).text : x.text, who: x.who, on: x.on || ownDay(n) || dayOf(n.updated || n.created), from: J.isJournal(n) ? J.dayWords(n.day) : cameOf(n), id: n.id, at: p.at });
+      const it = lines && p.at && lines.get(p.at.item), tk = it && J.taskOf(it.text), x = of(it ? (tk ? tk.rest : it.text) : p.text);
+      if (x) out.push({ ...x, text: it ? wordsFor(x.text, project).text : x.text, on: x.on || ownDay(n) || dayOf(n.updated || n.created), from: J.isJournal(n) ? J.dayWords(n.day) : cameOf(n), own: J.isJournal(n) && (!x.on || x.on === n.day), id: n.id, at: p.at });
     }
   }
   return out.sort((a, b) => (a.on < b.on ? 1 : a.on > b.on ? -1 : 0)).map((x, i) => ({ ...x, i }));
 }
+const decisionsOf = (project) => saidLines(project, 'decision', DC.decisionOf), delaysOf = (project) => saidLines(project, 'delay', DL.delayOf);
 /** Who may have approved something: who was at the meeting, or is on the project. */
 function approvers(n, project) {
   const out = [], seen = new Set(), add = (name) => { const k = nameKey(name); if (k && !seen.has(k)) { seen.add(k); out.push(tidy(name)); } };
@@ -8994,37 +9120,73 @@ async function decisionDialog(was, { people, own, edit = false }) {
   const g = (k) => r.form.elements.namedItem(k).value;
   return r.value === 'ok' ? { text: tidy(g('text')), who: tidy(g('who')).replace(/[()]/g, ''), on: isISODay(g('on')) ? g('on') : own || todayISO() } : null;
 }
-/** A line of a day or page: made a decision, or the one it is, changed. */
-async function decideLine(itemId) {
+/** What held the job up, why, and for how long: { text, cause, days, on }, 'off' (it isn't a delay), or null. */
+async function delayDialog(was, { own, edit = false }) {
+  const r = await dialog({
+    title: 'Delay', cls: 'owner-dlg rl-dlg dc-dlg',
+    body: `<label class="own-l" for="dl-text">What held the job up</label><textarea id="dl-text" name="text" class="info-input" rows="2" autocapitalize="sentences">${esc(was.text || '')}</textarea>
+      <label class="own-l" for="dl-cause">The cause</label><input id="dl-cause" name="cause" class="info-input" value="${esc(was.cause || '')}" placeholder="Pick one, or write your own" autocomplete="off" inputmode="text" maxlength="40">
+      <div class="rp-chips">${DL.CAUSES.map((x) => `<button type="button" class="rp-chip" data-cause="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div class="dl-two"><div><label class="own-l" for="dl-days">Days lost</label><input id="dl-days" name="days" class="info-input" value="${was.days ?? ''}" placeholder="If known" autocomplete="off" inputmode="decimal" maxlength="6"></div>
+        <div><label class="own-l" for="dl-on">When it started</label><input type="date" id="dl-on" name="on" class="info-input" value="${esc(was.on || own || todayISO())}"></div></div><p class="kd-err" role="alert"></p>${edit ? '<div class="rl-more"><button value="off" formnovalidate>It isn’t a delay</button></div>' : ''}`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: edit ? 'Save' : 'Add', value: 'ok', primary: true }],
+    onOpen: (d) => {
+      const q = (s) => d.querySelector(s), text = q('#dl-text'), cause = q('#dl-cause'), days = q('#dl-days'), same = (a, b) => tidy(a).toLowerCase() === tidy(b).toLowerCase();
+      for (const x of [text, cause]) setInputMode(x);
+      const light = () => { for (const b of d.querySelectorAll('[data-cause]')) b.classList.toggle('on', same(b.dataset.cause, cause.value)); };
+      d.addEventListener('click', (e) => { const b = e.target.closest('[data-cause]'); if (b) { cause.value = same(b.dataset.cause, cause.value) ? '' : b.dataset.cause; light(); } });
+      d.addEventListener('input', () => { light(); q('.kd-err').textContent = ''; });
+      d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && e.target.matches('#dl-text, #dl-cause, #dl-days')) { e.preventDefault(); q('button[value="ok"]').click(); } });
+      q('form').addEventListener('submit', (e) => {
+        if (!e.submitter || e.submitter.value !== 'ok') return;
+        const no = !tidy(text.value) ? [text, ''] : Number.isNaN(lostDays(days.value)) ? [days, 'Write the days as a number, like 2 or 0.5.'] : null;
+        if (no) { e.preventDefault(); e.stopImmediatePropagation(); q('.kd-err').textContent = no[1]; no[0].focus(); }
+      }, true);
+      light(); (text.value ? cause : text).focus();
+    },
+  });
+  if (r.value === 'off') return 'off';
+  const g = (k) => r.form.elements.namedItem(k).value;
+  return r.value === 'ok' ? { text: tidy(g('text')), cause: tidy(g('cause')), days: lostDays(g('days')), on: isISODay(g('on')) ? g('on') : own || todayISO() } : null;
+}
+/** Days as they're typed: a number, null for nothing, NaN for what isn't one. */
+const lostDays = (s) => { const t = tidy(s).replace(/\s*days?$/i, '').replace(',', '.'); return !t ? null : /^(\d+(\.\d+)?|\.\d+)$/.test(t) && +t > 0 && +t < 1000 ? Math.round(+t * 10) / 10 : NaN; };
+/** The two kinds of line: how one is read, asked about and written. */
+const MARKS = {
+  decision: { of: DC.decisionOf, write: DC.decisionText, ask: (was, n, project, edit) => decisionDialog(was, { people: approvers(n, project), own: n ? ownDay(n) : todayISO(), edit }), lead: 'Decision:', list: 'decisions', as: 'Marked as a decision' },
+  delay: { of: DL.delayOf, write: DL.delayText, ask: (was, n, project, edit) => delayDialog(was, { own: n ? ownDay(n) : todayISO(), edit }), lead: 'Delay:', list: 'delays', as: 'Marked as a delay' },
+};
+/** A line of a day or page: made a decision (or a delay), or the one it is, changed. */
+async function decideLine(itemId, kind = '') {
   const n = cur, line = () => (cur === n ? J.itemsOf(n).find((x) => x.id === itemId) : null), it = line();
   if (!it) return;
-  const project = projectAt(n, itemId) || (J.isJournal(n) ? dayProject() : ''), tk = J.taskOf(it.text), raw = tk ? tk.rest : it.text, x = DC.decisionOf(raw), at = raw.search(/(?:\s*\[\[[^\]]+\]\])+\s*$/), g = x ? x.tags : at > 0 ? ' ' + raw.slice(at).trim() : '';
-  const r = await decisionDialog(x || { text: (at > 0 ? raw.slice(0, at) : raw).replace(/^(#{1,3}|>)\s+/, '').trim() }, { people: approvers(n, project), own: ownDay(n), edit: !!x });
+  const project = projectAt(n, itemId) || (J.isJournal(n) ? dayProject() : ''), tk = J.taskOf(it.text), raw = tk ? tk.rest : it.text, M = MARKS[kind || (DL.delayOf(raw) ? 'delay' : 'decision')], x = M.of(raw), at = raw.search(/(?:\s*\[\[[^\]]+\]\])+\s*$/), g = x ? x.tags : at > 0 ? ' ' + raw.slice(at).trim() : '';
+  const r = await M.ask(x || { text: (at > 0 ? raw.slice(0, at) : raw).replace(/^(#{1,3}|>)\s+/, '').trim() }, n, project, !!x);
   if (!r || !line()) return;
   journalUI.done(); pushUndo();
-  line().text = (r === 'off' ? x.text : DC.decisionText(r, ownDay(n))) + g;
+  line().text = (r === 'off' ? x.text : M.write(r, ownDay(n))) + g;
   renderDay(); save();
 }
 /** In a document: the line you're on, or a new one under it. */
-async function decideHere() {
-  const n = cur, b0 = lastFocus && blockById(lastFocus.id), b = b0 && b0.type === 'text' ? b0 : n.blocks.filter((x) => x.type === 'text').pop();
+async function decideHere(kind = 'decision') {
+  const n = cur, M = MARKS[kind], b0 = lastFocus && blockById(lastFocus.id), b = b0 && b0.type === 'text' ? b0 : n.blocks.filter((x) => x.type === 'text').pop();
   if (!b) return;
-  const at = b === b0 ? Math.min(lastFocus.s, b.text.length) : b.text.length, from = b.text.lastIndexOf('\n', at - 1) + 1, z = b.text.indexOf('\n', at), to = z < 0 ? b.text.length : z, line = b.text.slice(from, to), had = b.text, said = b === b0 ? lineHere() : '', x = DC.decisionOf(line);
-  const r = await decisionDialog(x || { text: said }, { people: approvers(n, projectOf(n)), own: ownDay(n), edit: !!x });
+  const at = b === b0 ? Math.min(lastFocus.s, b.text.length) : b.text.length, from = b.text.lastIndexOf('\n', at - 1) + 1, z = b.text.indexOf('\n', at), to = z < 0 ? b.text.length : z, line = b.text.slice(from, to), had = b.text, said = b === b0 ? lineHere() : '', x = M.of(line);
+  const r = await M.ask(x || { text: said }, n, projectOf(n), !!x);
   if (!r || cur !== n || b.text !== had) return;
-  const pre = said ? /^[\s\u00a0]*(?:(?:[•◦▪‣·*–—☐☑✓-]|\d+(?:\.\d+)*[.)])[\s\u00a0]+)?/.exec(line)[0] : BULLET, text = r === 'off' ? x.text : DC.decisionText(r, ownDay(n)), fmt = getFmt(b);
+  const pre = said ? /^[\s\u00a0]*(?:(?:[•◦▪‣·*–—☐☑✓-]|\d+(?:\.\d+)*[.)])[\s\u00a0]+)?/.exec(line)[0] : BULLET, text = r === 'off' ? x.text : M.write(r, ownDay(n)), fmt = getFmt(b);
   pushUndo();
   const j = joinTexts([...(said ? (from ? [{ text: b.text.slice(0, from - 1), fmt: cutFmt(fmt, 0, from - 1) }] : []) : b.text.trim() ? [{ text: b.text.slice(0, to), fmt: cutFmt(fmt, 0, to) }] : []),
-    { text: pre + text, fmt: r === 'off' ? [] : [[pre.length, pre.length + 9, { b: 1 }]] }, ...(to < b.text.length ? [{ text: b.text.slice(to + 1), fmt: cutFmt(fmt, to + 1, b.text.length) }] : [])]);
+    { text: pre + text, fmt: r === 'off' ? [] : [[pre.length, pre.length + M.lead.length, { b: 1 }]] }, ...(to < b.text.length ? [{ text: b.text.slice(to + 1), fmt: cutFmt(fmt, to + 1, b.text.length) }] : [])]);
   b.text = j.text; setFmt(b, j.fmt);
   renderBlocks(); save();
-  toast(r === 'off' ? 'It’s a plain line again' : projectOf(n) ? `In ${projectOf(n)}’s decisions` : 'Marked as a decision', 'Undo', undo);
+  toast(r === 'off' ? 'It’s a plain line again' : projectOf(n) ? `In ${projectOf(n)}’s ${M.list}` : M.as, 'Undo', undo);
 }
 /** ＋ on a project's page: on Today, filed under it. */
-async function newDecision(project) {
-  const r = await decisionDialog({}, { people: approvers(null, project), own: todayISO() });
+async function newMark(kind, project) {
+  const M = MARKS[kind], r = await M.ask({}, null, project, false);
   if (!r || r === 'off') return;
-  addToday(DC.decisionText(r, todayISO()), project);
+  addToday(M.write(r, todayISO()), project);
   drawProject();
   toast('It’s on Today, and in the log');
 }
@@ -9925,7 +10087,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   const secs = sectionsOf(cur.blocks), tl = typeOf(cur).label, tpl = templateFor(cur.type), own = Array.isArray(savedTemplates()[cur.type]);
   const v = await menu(e.currentTarget, [
     { label: 'ⓘ Document info…', value: 'info' },
-    ...(!J.isOutline(cur) && !cur.agendaOf && !RL.isRecord(cur) ? [{ label: '📋 Log an RFI, submittal or change…', value: 'record' }, { label: '◆ Mark a decision…', value: 'decide' }] : []),
+    ...(!J.isOutline(cur) && !cur.agendaOf && !RL.isRecord(cur) ? [{ label: '📋 Log an RFI, submittal or change…', value: 'record' }, { label: '◆ Mark a decision…', value: 'decide' }, { label: '⏱ Log a delay…', value: 'delay' }] : []),
     ...(J.isJournal(cur) ? (allProjects().some(PR.canTag) ? [{ label: '🏗 File the whole day under a project…', value: 'day-project' }] : []) : cur.agendaOf || RL.isRecord(cur) ? [] : [{ label: cur.project ? '🗂 Move to another project…' : '🗂 Move to a project…', value: 'project' }]),
     ...(RL.isRecord(cur) || (projApart() && projectOf(cur)) ? [] : [{ label: '📁 Move to folder…', value: 'move' }]),
     ...(typeOf(cur).id === 'agenda' && !cur.agendaOf ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
@@ -9933,7 +10095,7 @@ $('#note-menu').addEventListener('click', async (e) => {
     ...(agendaCopyOf(cur) ? [{ label: '📄 The agenda, as it was', value: 'open:' + agendaCopyOf(cur).id }] : []),
     ...(isMeeting(cur) && !cur.agendaOf ? [{ label: runLive(cur) ? '▶ Back to running the meeting' : '▶ Run the meeting', value: 'run' }] : []),
     ...(isMeeting(cur) ? [{ label: aiSideOn() ? '⇤ Action items back on the page' : '⇥ Action items in a side pane', value: 'ai-side' },
-      { label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
+      { label: '☕ Brief me for the next one', value: 'brief' }, { label: '＋ Next meeting in this series', value: 'next-meeting' }, ...(seriesKey(cur) ? [{ label: '☰ Series log…', value: 'series-log' }] : [])] : []),
     '-',
     ...(J.isOutline(cur) ? [{ label: '📷 Add a photo…', value: 'line-photo' }, ...(PENCIL ? [{ label: '✏︎ Add a sketch…', value: 'line-sketch' }] : [])] : [{ label: '📎 Add a file…', value: 'file-add' }]),
     ...(!cur.agendaOf ? [{ label: recording() ? '■ Stop recording' : '🎙 Record sound', value: 'rec' }] : []),
@@ -9959,7 +10121,9 @@ $('#note-menu').addEventListener('click', async (e) => {
   else if (v === 'project') moveToProject($('#note-menu'), cur);
   else if (v === 'day-project') pickDayProject($('#note-menu'), cur);
   else if (v === 'record') logLine();
+  else if (v === 'brief') goBrief(seriesKey(cur) || 'n:' + cur.id);
   else if (v === 'decide') decideHere();
+  else if (v === 'delay') decideHere('delay');
   else if (v === 'run') startRun();
   else if (v === 'to-minutes') toMinutes();
   else if (v && v.startsWith('open:')) location.hash = '#/n/' + v.slice(5);

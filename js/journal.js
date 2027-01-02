@@ -13,6 +13,7 @@ import { esc } from './ui.js';
 import { clipLines, OWN } from './rich.js';
 import { toMarkdown } from './format.js';
 import { decisionOf } from './decide.js';
+import { delayOf, daysText } from './delay.js';
 
 export const isJournal = (n) => !!n && n.type === 'journal';
 export const isPage = (n) => !!n && n.type === 'page';
@@ -268,6 +269,8 @@ function mdWords(text) {
   if (q) return { cls: 'jn-quote', html: mdInline(q[1]) };
   const d = decisionOf(body);
   if (d) return { cls: 'jn-dec', html: `<b class="jn-decb" title="Who approved it, and when">Decision</b> ${mdInline(d.text)}${d.who || d.on ? ` <span class="jn-decby">${esc([d.who, d.on && shortDay(d.on)].filter(Boolean).join(' · '))}</span>` : ''}${mdInline(d.tags)}` };
+  const y = delayOf(body);
+  if (y) return { cls: 'jn-dec', html: `<b class="jn-decb jn-delb" title="The cause, and the days lost">Delay</b> ${mdInline(y.text)}${y.cause || y.days !== null || y.on ? ` <span class="jn-decby">${esc([y.cause, y.days !== null && daysText(y.days), y.on && shortDay(y.on)].filter(Boolean).join(' · '))}</span>` : ''}${mdInline(y.tags)}` };
   const p = PROP_RE.exec(body);
   if (p) return { cls: 'jn-prop', html: `<b>${esc(/^alias$/i.test(p[1]) ? 'Also called' : p[1])}</b> ${mdInline(p[2])}` };
   return { cls: '', html: mdInline(body) };
@@ -706,10 +709,10 @@ export function wireJournal(box, getCtx) {
   /** What / offers: everything a line can be, and what can go in it. */
   function commands(q) {
     const day = (k) => addDays(dayKey(), k), page = isPage(ctx().note), words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return [['task', 'To do', 'a box to tick'], ['meet', 'Send to a meeting', 'its next agenda'], ['decide', 'Decision', 'who approved it, and when'], ['photo', 'Photo', ctx().phone ? 'take one, or pick one' : 'under this line'], ['sketch', 'Sketch', 'with the Pencil'], ['page', 'Link to a page', '[[ ]]'], ['proj', 'File under a project', ''], ['day:0', 'Today', dayWords(day(0))], ['day:1', 'Tomorrow', dayWords(day(1))], ['day:7', 'In a week', dayWords(day(7))],
+    return [['task', 'To do', 'a box to tick'], ['meet', 'Send to a meeting', 'its next agenda'], ['decide', 'Decision', 'who approved it, and when'], ['delay', 'Delay', 'the cause, and the days lost'], ['photo', 'Photo', ctx().phone ? 'take one, or pick one' : 'under this line'], ['sketch', 'Sketch', 'with the Pencil'], ['page', 'Link to a page', '[[ ]]'], ['proj', 'File under a project', ''], ['day:0', 'Today', dayWords(day(0))], ['day:1', 'Tomorrow', dayWords(day(1))], ['day:7', 'In a week', dayWords(day(7))],
       ['h1', 'Heading', '#'], ['h2', 'Smaller heading', '##'], ['line', 'A line from another page', '(( ))'], ['b', 'Bold', '** **'], ['h', 'Highlight', '== =='], ['quote', 'Quote', '>'], ['hr', 'Divider', '---'],
       ...(page ? [...(ctx().addFact ? [['fact', 'Fact', 'Maker, size, lead time…']] : []), ['alias', 'Other names for this page', 'alias::']] : [])]
-      .filter(([v, label]) => (v !== 'meet' || ctx().sendLine) && (v !== 'decide' || ctx().decide) && (v !== 'photo' || ctx().addPhotos) && (v !== 'sketch' || ctx().sketch) && (v !== 'proj' || (ctx().lineTag && ctx().lineTag('') !== null)) && words.every((w) => label.toLowerCase().includes(w))).map(([value, label, note]) => ({ value, label, note }));
+      .filter(([v, label]) => (v !== 'meet' || ctx().sendLine) && ((v !== 'decide' && v !== 'delay') || ctx().decide) && (v !== 'photo' || ctx().addPhotos) && (v !== 'sketch' || ctx().sketch) && (v !== 'proj' || (ctx().lineTag && ctx().lineTag('') !== null)) && words.every((w) => label.toLowerCase().includes(w))).map(([value, label, note]) => ({ value, label, note }));
   }
   const insert = (raw) => { const ta = editing.ta, text = (ta.selectionStart === ta.selectionEnd && /[^\s([]$/.test(ta.value.slice(0, ta.selectionStart)) ? ' ' : '') + raw; ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); };
   /** A mark at the line's start (# a heading, > a quote), in place of the one it has. */
@@ -729,6 +732,7 @@ export function wireJournal(box, getCtx) {
     else if (v === 'proj') ctx().tagLine(box.querySelector('.jn-projb') || ta, editing.id);
     else if (v === 'meet') ctx().sendLine(box.querySelector('.jn-meetb') || ta, editing.id);
     else if (v === 'decide') ctx().decide(editing.id);
+    else if (v === 'delay') ctx().decide(editing.id, 'delay');
     else if (v === 'photo') ctx().pickPhotos(editing.id);
     else if (v === 'sketch') ctx().sketch(editing.id);
     else act(v);

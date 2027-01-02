@@ -28,7 +28,7 @@ function row(x, by) {
   const state = x.state ? (x.state.act ? `<button type="button" class="mt-pill ${x.state.cls} mt-sent" data-do="sent" data-key="${esc(x.key)}" aria-haspopup="menu" aria-label="${esc(x.state.text + ': ' + x.name)}">${esc(x.state.text)}</button>` : `<span class="mt-pill ${x.state.cls}">${esc(x.state.text)}</span>`) : '';
   return `<li class="mt-r" data-key="${esc(x.key)}">${badge(x)}
     <button type="button" class="mt-n" data-do="log" data-key="${esc(x.key)}"><b>${esc(x.name)}</b><small>${esc(small)}</small></button>
-    <div class="mt-x"><b${x.next.day ? '' : ' class="none"'}>${esc(x.next.text)}</b>${x.next.small ? `<small>${esc(x.next.small)}</small>` : ''}${x.next.cal ? calIcon(x.next.cal, x.name, `data-key="${esc(x.key)}"`) : ''}</div>
+    ${x.next.brief ? `<button type="button" class="mt-brief" data-do="brief" data-key="${esc(x.key)}" aria-label="Brief me: ${esc(x.name)}">Brief me</button>` : ''}<div class="mt-x"><b${x.next.day ? '' : ' class="none"'}>${esc(x.next.text)}</b>${x.next.small ? `<small>${esc(x.next.small)}</small>` : ''}${x.next.cal ? calIcon(x.next.cal, x.name, `data-key="${esc(x.key)}"`) : ''}</div>
     <div class="mt-s">${state}<small>${esc(x.last)}</small></div>
     <div class="mt-c">${x.late ? `<span class="late">${x.late} late</span> ` : ''}<span>${x.open ? `${x.open} open` : 'Nothing open'}</span></div></li>`;
 }

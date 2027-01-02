@@ -3,9 +3,11 @@
 // from those lines: change the line and the log has changed.
 import { esc } from './ui.js';
 
-const LEAD = /^((?:\s*(?:[•◦▪‣·*–—☐☑✓-]|\d+(?:\.\d+)*[.)])(?=\s))*\s*)(?:\*\*)?Decision(?:\*\*)?:(?:\*\*)?\s*(.*)$/is;
+/** A line that starts with a word and a colon (“Decision: …”), after its bullet, bold or not. */
+export const leadRE = (word) => new RegExp(`^((?:\\s*(?:[•◦▪‣·*–—☐☑✓-]|\\d+(?:\\.\\d+)*[.)])(?=\\s))*\\s*)(?:\\*\\*)?${word}(?:\\*\\*)?:(?:\\*\\*)?\\s*(.*)$`, 'is');
+const LEAD = leadRE('Decision');
 const TAIL = /\s*\(approved(?: by (.+?))?(?:,? (\d{1,2})\/(\d{1,2})\/(\d{4}|\d\d))?\)\s*$/i;
-const TAGS = /(?:\s*\[\[[^\]]+\]\])+\s*$/;          // (a line of a day is filed by its project's name, after it all)
+export const TAGS = /(?:\s*\[\[[^\]]+\]\])+\s*$/;          // (a line of a day is filed by its project's name, after it all)
 const two = (k) => String(k).padStart(2, '0');
 
 /** What a line decides: { text, who, on ('' or YYYY-MM-DD), pre (its bullet), tags (' [[Maple St]]') }, or null when it isn't a decision. */
@@ -32,10 +34,10 @@ export function card(list, { all, fmt }) {
       <div class="rl-f">${list.length > 5 ? `<button type="button" class="pp-l" data-do="all:decisions">${all ? 'Show less' : `All ${list.length}`}</button>` : ''}<button type="button" class="pp-l" data-do="decision-copy" title="To paste in Excel, Word or an email">⧉ Copy the log</button></div>`
     : '<p class="pp-none">Start a line with “Decision:” in any notes of this project and it’s listed here, with who approved it and when.</p>'}</section>`;
 }
-/** The log to paste in Excel, Word or an email: { html, text }. */
-export function table(list, name, { fmt, today }) {
-  const head = ['Date', 'Decision', 'Approved by', 'Where'], rows = list.map((x) => [fmt(x.on), x.text, x.who, x.from]), title = `${name}: decisions, ${fmt(today)}`;
+/** A log to paste in Excel, Word or an email: { html, text }. */
+export function logHTML(title, head, rows) {
   const cell = (c, tag) => `<${tag} style="border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top;mso-number-format:'\\@'">${esc(c)}</${tag}>`;
   return { html: `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt"><p style="margin:0 0 6pt"><b>${esc(title)}</b></p><table style="border-collapse:collapse"><tr>${head.map((c) => cell(c, 'th')).join('')}</tr>${rows.map((r) => `<tr>${r.map((c) => cell(c, 'td')).join('')}</tr>`).join('')}</table></div>`,
     text: [title, head.join('\t'), ...rows.map((r) => r.join('\t'))].join('\n') };
 }
+export const table = (list, name, { fmt, today }) => logHTML(`${name}: decisions, ${fmt(today)}`, ['Date', 'Decision', 'Approved by', 'Where'], list.map((x) => [fmt(x.on), x.text, x.who, x.from]));
