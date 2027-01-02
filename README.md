@@ -86,6 +86,11 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **File a line under a project:** writing on a day or page, tap **＋ Project** by the line (or type `[[Maple St]]`). It shows in the project's notes, and a recording on it in the project's recordings. With only the project's name on a line, the lines under it are what's filed.
   - **Send a line to a meeting:** writing on a day or page, tap **→ Meeting** by the line (on a phone or iPad, **＋** in the bar › **Send to a meeting**) and pick the meeting. It's on that project's next agenda as an **action item** (a day on the line, like *by 1/6*, is its target) or a **topic**, with the lines under it as its notes. If the agenda isn't started yet, it is now, and it keeps up with the last minutes until you write on it. The line shows where it went: **→ OAC #15**, which opens it there.
   - **Decisions:** a line that starts with **Decision:** in any of the project's notes (a day, a page, minutes, an action item) is in the **Decisions** list on its page, the latest first, with who approved it, when, and where it was said. To fill those in: **＋** or `/` › **Decision** on a line of a day or page, **⋯ › ◆ Mark a decision** in a document, **＋ Decision** while running a meeting. **⧉ Copy the log** pastes it in Excel, Word or an email. The list is read from the notes: change the line and the list changes.
+- **Photos and sketches on Today and on pages.** They go right under the line they're about.
+  - **Put one there:** on an iPhone or iPad tap the line, then **📷** at the top: take one or pick some. On a computer, paste a screenshot, drag a picture onto the line, or type **/photo**. **⋯ › 📷 Add a photo…** works everywhere.
+  - **✏︎ Sketch (iPad):** **/sketch**, or **⋯ › ✏︎ Add a sketch…**, opens a sheet to draw on with Apple Pencil. A hand resting on the glass doesn't draw.
+  - Tap one to see it large: **✎ Description** says what it shows (search finds it), **✏︎ Markup** draws on it, and what was drawn can be changed or taken off later, on any of your devices.
+  - They're with the project's photos on its page, in a day or page saved as a web page, and go along when the line is sent to a meeting.
 - **⚡ Quick note from any program** (the Windows program): in Bluebeam, Outlook or on a call, press **Ctrl+Alt+N**. A small box opens on the project you were last in: type one line, press Enter, and it's on Today. **Make it a task** (or Ctrl+Enter) makes it a to-do; Esc closes the box. Notesmith has to be open, minimized is fine. To use it with Notesmith closed, or change the shortcut: ⋯ (at the top left) › **⚡ Quick note from any program**.
 - **A knowledge base, like Logseq.** A page for each thing worth remembering (a system, a trade, a product, a lesson). Pages link to each other, and each gathers everything said about it.
   - **Pages belong to a project.** One you make goes in the project you're working in (from its Today, its notes, its page). **🏗** under a page's title moves it, or makes it *a page for every project*. Two projects can each have a *Boiler* page: a link leads to the one in its own project, then to one for every project.
@@ -99,6 +104,9 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Fold** what's under a line with its ▾ (or **Ctrl+↑**; **Ctrl+↓** opens it). Each device keeps its own.
   - **On iPhone and iPad**, a row of buttons comes up while you write a line: in and out, to-do, [[ ]], a project, up and down, and ＋ for the rest (on the iPad, ⌫, Enter and ⌨ too: a line is for writing with the Pencil, and ⌨ brings the keyboard, as in a note).
   - **A project's pages** have a card of their own on its page, with **＋ New page**. A search with no page by that name offers to make one.
+  - **Fact sheets:** tap **＋ Facts** under a page's name and say what it's about: Equipment, Material, Room, Trade, or a kind of your own. Its facts (maker, model, supplier, lead time) are then at its top: tap one to write it, and Tab goes to the next. Typed on a line, **Lead time:: 9 weeks** does the same.
+    - **All of a kind in one table:** from a page's fact sheet, or **Pages › Fact sheets**. Tap a column's name to put them in its order, tap a cell to change it, and **⧉ Copy the table** to paste it in Excel or an email. **Change the columns…** says what every page of that kind has.
+  - **🗺 The map:** every page of the project, and what each is linked to, at **Pages › Map** (or **⋯ › Show it on the map** on a page). A full line is a link you wrote; a dotted one, two pages named on the same line of a meeting or note. Tap a page to see what's around it, twice to open it.
   - **⋯ › Save as Markdown (.md)** saves a page or a day the way Logseq keeps them.
   - **A page** is written like a day: lines, tasks, Markdown. Under it, **Linked references** lists every line, on any day or page, that links to it (with the lines under each). Click one to go there. Rename a page (its title at the top) and every link that leads to it changes too.
   - **`((`** shows a line from another day or page, where you're writing: type a few of its words and pick it. Click it to go to the line. A line shown elsewhere has a count at its right: click it to see where.
@@ -362,6 +370,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
 | `js/said.js` | What was said in a recording and what was written during it: the list under the player, and which line was written when |
 | `js/hear.js` | Reading the sound of a recording, and handing it to the Windows program to type out |
+| `js/facts.js` | Fact sheets: a page's facts, and every page of a kind in a table |
+| `js/graph.js` | The map of your pages: laying it out and drawing it |
 | `js/decide.js` | Decisions: reading them from a line (who, when), and the log |
 | `js/find.js` | Search: which lines have the words, and how they're shown; and every line that says a page's name |
 | `js/dayview.js` | A day as one project sees it: its lines, and putting what's written back among the others |
@@ -407,6 +417,8 @@ node tests/find.test.js                 # searching
 node tests/pages.test.js                # pages, links and Markdown in notes
 node tests/today.test.js                # Today, pages and what they gather, by project
 node tests/said.test.js                 # what was said in a recording, and what was written during it
+node tests/photos.test.js               # photos and sketches on a line of a day or page
+node tests/facts.test.js                # fact sheets, their tables, and the map of the pages
 node tests/send.test.js                 # a line sent to a meeting's agenda, and decisions
 node tests/dayview.test.js              # a project's lines of a day, thousands of random edits (no browser)
 node tests/logs.test.js                 # RFIs, submittals and changes

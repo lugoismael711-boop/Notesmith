@@ -325,7 +325,7 @@ export async function bringBack({ key, data, doc, bin }, change = () => {}) {
     const it = bin.get(nameOf(id, f));
     if (!it || await media.meta(id) || await C.find('files', nameOf(id, f))) continue;      // (here, or still there: it comes by itself)
     const rec = { id, name: f.name, type: f.type, size: f.size, thumb: null };
-    for (const k of ['kind', 'w', 'h', 'added', 'taken', 'modified', 'linked']) if (f[k]) rec[k] = f[k];
+    for (const k of ['kind', 'w', 'h', 'added', 'taken', 'modified', 'linked', 'marks']) if (f[k]) rec[k] = f[k];
     rec.blob = new Blob([(await C.get(it, true)).blob], { type: f.type || 'application/octet-stream' });
     await dropState('m:' + id);
     await media.put(rec);
@@ -350,7 +350,8 @@ const nameOf = (id, f) => `${id}.${extOf(f)}`;
 /** What another device needs to know of a photo or file. */
 function about(rec) {
   const o = { v: version(rec), at: Date.now(), name: rec.name || '', type: rec.type || '', size: rec.size || (rec.blob ? rec.blob.size : 0) };
-  for (const k of ['kind', 'w', 'h', 'added', 'taken', 'modified', 'path']) if (rec[k]) o[k] = rec[k];
+  for (const k of ['kind', 'w', 'h', 'added', 'taken', 'modified', 'path', 'marks']) if (rec[k]) o[k] = rec[k];
+  if (o.marks && JSON.stringify(o.marks).length > 60000) delete o.marks;              // (a lot of drawing: it can be drawn on again, not changed)
   if (rec.path || rec.handle || rec.linked) o.linked = true;
   return o;
 }
@@ -382,7 +383,7 @@ async function fetchOne(id, item) {
   const f = known.get(id);
   if (!f || f.size > FILE_MAX) return null;
   const rec = { id, name: f.name, type: f.type, size: f.size, thumb: null };
-  for (const k of ['kind', 'w', 'h', 'added', 'taken', 'modified']) if (f[k]) rec[k] = f[k];
+  for (const k of ['kind', 'w', 'h', 'added', 'taken', 'modified', 'marks']) if (f[k]) rec[k] = f[k];
   if (f.path && hooks.isHere && await hooks.isHere(f)) rec.path = f.path;                  // the computer it's linked on: the file itself
   else {
     if (!item) {

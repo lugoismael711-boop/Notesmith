@@ -87,7 +87,7 @@ const edit = (p, k) => p.click(`.jn-item >> nth=${k} >> .jn-md`);
   if (want('write')) {
     const { c, p, errs } = await start(browser, PC, '#/n/pg');
     console.log('Writing on a page, with a keyboard');
-    await edit(p, 3); await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.type('/to'); await p.waitForSelector('.jn-ac'); ok(J((await acs(p)).filter((x) => x !== 'Send to a meeting')) === J(['To do', 'Link to a page', 'Today', 'Tomorrow']), '/ offers what can go in', await acs(p));
+    await edit(p, 3); await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.type('/to'); await p.waitForSelector('.jn-ac'); ok(J((await acs(p)).filter((x) => x !== 'Send to a meeting')) === J(['To do', 'Photo', 'Link to a page', 'Today', 'Tomorrow']), '/ offers what can go in', await acs(p));
     await p.keyboard.press('Enter'); await p.keyboard.type('Call Lochinvar'); ok((await page(p, 'pg'))[4] === 'TODO Call Lochinvar' && !!(await p.$('.jn-item >> nth=4 >> .jn-box')), 'To do gives it a box', await page(p, 'pg'));
     await p.keyboard.type(' /today'); await p.waitForSelector('.jn-ac'); await p.keyboard.press('Enter'); const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     ok((await page(p, 'pg'))[4].startsWith(`TODO Call Lochinvar [[${today}]]`), 'Today puts in the day', await page(p, 'pg'));

@@ -32,19 +32,20 @@ export function untag(text, name) {
 export const tagged = (text, name, old = '') => { const t = (old ? untag(text, old) : String(text)).trimEnd(); return t ? `${t} [[${name}]]` : `[[${name}]]`; };
 
 /**
- * What's filed under a project on days and pages: { lines: [{ note, item, text, done }], sounds: [{ note, item, id, name }] }.
+ * What's filed under a project on days and pages: { lines: [{ note, item, text, done }], sounds: [{ note, item, id, name }], photos: [{ note, item, id, desc, at… }] }.
  * A line that's only the project's name: the lines under it are what's filed.
  */
 export function filedLines(all, name) {
-  const lines = [], sounds = [];
-  if (!canTag(name)) return { lines, sounds };
+  const lines = [], sounds = [], photos = [];
+  if (!canTag(name)) return { lines, sounds, photos };
   for (const { note, lines: found } of J.linkedRefs(all, name, null)) for (const { item, sub } of found) {
     const say = (it) => { const t = J.noSounds(it.text).trim(), k = J.taskOf(t); return { text: said(k ? k.rest : t, name).trim(), done: k ? !!k.done : null }; };
     const top = Math.min(...sub.map((x) => x.indent));
-    for (const it of say(item).text ? [item] : J.soundsIn(item.text).length ? [] : sub.filter((x) => x.indent === top)) { const s = say(it); if (s.text) lines.push({ note, item: it, ...s }); }
+    for (const it of say(item).text ? [item] : J.soundsIn(item.text).length || J.photosIn(item.text).length ? [] : sub.filter((x) => x.indent === top)) { const s = say(it); if (s.text) lines.push({ note, item: it, ...s }); }
     for (const it of [item, ...sub]) for (const s of J.soundsIn(it.text)) sounds.push({ note, item: it, ...s });
+    for (const it of [item, ...sub]) for (const x of J.photosIn(it.text)) photos.push({ ...x, note, item: it });
   }
-  return { lines, sounds };
+  return { lines, sounds, photos };
 }
 
 export const card = (id, title, { badge = '', link = '', act = '' } = {}, body = '') => `<section class="pp-c" data-card="${id}" aria-label="${esc(title)}"><h2>${esc(title)}${badge}${link ? `<button type="button" class="pp-l" data-do="${act}">${esc(link)}</button>` : ''}</h2>${body}</section>`;
