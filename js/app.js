@@ -2374,11 +2374,11 @@ function setFact(n, name, value) {
   if (n === cur) { renderDay(); save(); } else putNote(n);
   return () => { n.items = was; putNote(n); };
 }
-/** What the same fact says on other pages, to pick from: the ones of the same kind first. */
+/** What the same fact says on other pages, to pick from: of pages of the same kind first, then what's said the most. */
 function factSaid(key, kind = '') {
-  const near = [], rest = [];
-  for (const n of all) if (J.isPage(n)) { const f = FS.factsOf(J.itemsOf(n)), x = f.facts.get(key); if (x && x.value) (FS.factKey(f.kind) === FS.factKey(kind) ? near : rest).push(x.value); }
-  return [...new Set([...near, ...rest])].slice(0, 60);
+  const said = new Map();
+  for (const n of all) if (J.isPage(n)) { const f = FS.factsOf(J.itemsOf(n)), x = f.facts.get(key); if (x && x.value) said.set(x.value, (said.get(x.value) || 0) + (FS.factKey(f.kind) === FS.factKey(kind) ? 1000 : 1)); }
+  return [...said].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 60).map(([v]) => v);
 }
 /** A fact, written where it's shown. `done(value, step)`: null when it's left as it was; step: 1 or -1 on Tab. */
 function factInput(host, value, said, done) {
