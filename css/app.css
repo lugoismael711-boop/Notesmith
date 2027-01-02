@@ -1578,6 +1578,14 @@ html.desktop #bottombar button:hover { background: rgba(0, 0, 0, 0.06); }
 .jn-prev:hover, .jn-next:hover, .jn-go-today:hover { background: rgba(0, 0, 0, 0.06); }
 .jn-gap { flex: 1; }
 .jn-go-today { height: 32px; padding: 0 12px; border-radius: 8px; font: 600 14px var(--font); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+/* the project a day (or a page, or the Pages screen) is for */
+.jn-for { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: -8px 0 12px; font: 14px/1.4 var(--font); color: #6b6b70; }
+.jn-forb { min-height: 34px; max-width: 100%; padding: 5px 12px; border-radius: 999px; background: color-mix(in srgb, var(--note-ink, #1746a2) 9%, transparent); color: var(--note-ink, #1746a2); font: 600 14px/1.35 var(--font); text-align: left; overflow-wrap: anywhere; } .jn-forb:hover { background: color-mix(in srgb, var(--note-ink, #1746a2) 16%, transparent); }
+.jn-forb i { font-style: normal; opacity: 0.6; } .jn-forb.none { background: none; border: 1px dashed rgba(0, 0, 0, 0.28); color: #55555a; font-weight: 500; }
+.jn-else, .my-else { min-height: 34px; padding: 5px 2px; background: none; color: #1a56db; font: 500 14px/1.35 var(--font); text-align: left; } .jn-else:hover, .my-else:hover { text-decoration: underline; }
+.bn-wide { margin-left: 12px; font-size: 14px; }
+html.phone .jn-today-pill { margin-left: 0; padding-block: 0; } html.phone .jn-nav { margin-bottom: 10px; } html.phone .jn-nav + .jn-for { margin-top: -2px; }
+.jn-pagehead + .jn-for { margin-top: -4px; } .pg-list .jn-for { margin: -4px 0 12px; }
 .jn-cal { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; cursor: pointer; font-size: 18px; }
 .jn-cal:hover { background: rgba(0, 0, 0, 0.06); }
 .jn-pick { position: absolute; inset: 0; opacity: 0; cursor: pointer; }

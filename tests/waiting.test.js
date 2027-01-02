@@ -28,15 +28,17 @@ const md = (p, k) => p.evaluate((k) => { const d = new Date(); d.setDate(d.getDa
 /** Links to other apps are caught, not followed; `hide()`: the other app came up. */
 const catchLinks = (p) => p.evaluate(() => { window.__links = []; document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a[href^="mailto:"], a[href^="ms-outlook:"]'); if (a) { e.preventDefault(); window.__links.push(a.getAttribute('href')); } }, true); window.__hide = (on) => { Object.defineProperty(document, 'hidden', { value: on, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }; });
 const parse = (href) => { const [a, q] = href.split('?'), u = new URLSearchParams(q); return { at: a, to: u.get('to'), subject: u.get('subject'), body: u.get('body') }; };
+/** Today opens on the project last worked in: every project's. */
+const every = async (p) => { if (await p.$('.jn-forb:not(:has-text("All projects"))')) { await p.click('.jn-forb'); await p.click('.menu [data-v="all"]'); await p.waitForSelector('.jn-forb:has-text("All projects")'); } };
 async function start(browser, o, many = 0, me = 'Sam Hill') {
   const c = await browser.newContext({ serviceWorkers: 'block', ...o }); await c.addInitScript((me) => { try { if (me && !localStorage.getItem('ownerName')) localStorage.setItem('ownerName', me); localStorage.setItem('backupRemind', 'off'); } catch { /* about:blank */ } }, me);
   const p = await c.newPage(), errs = []; p.setDefaultTimeout(8000); p.on('pageerror', (e) => errs.push(e.stack));
   await p.goto(URL_); await p.waitForFunction(() => window.__notesmith); await seed(p, many); await p.goto('about:blank'); await p.goto(URL_); await p.waitForFunction(() => window.__notesmith && window.__notesmith.notes.length);
-  if (!(await p.isVisible('.jn-today-pill'))) await p.click('#new-day'); await p.waitForSelector('.jn-today-pill'); await catchLinks(p); return { c, p, errs };
+  if (!(await p.isVisible('.jn-today-pill'))) await p.click('#new-day'); await p.waitForSelector('.jn-today-pill'); await every(p); await catchLinks(p); return { c, p, errs };
 }
 
 /** Notesmith opened again, at today. */
-const again = async (p) => { await p.reload(); await p.waitForFunction(() => window.__notesmith && window.__notesmith.notes.length); if (!(await p.isVisible('.jn-today-pill'))) await p.click('#new-day'); await p.waitForSelector('.jn-wait details'); };
+const again = async (p) => { await p.reload(); await p.waitForFunction(() => window.__notesmith && window.__notesmith.notes.length); if (!(await p.isVisible('.jn-today-pill'))) await p.click('#new-day'); await p.waitForSelector('.jn-wait details'); await every(p); };
 
 async function computer(browser) {
   const none = await start(browser, { viewport: { width: 1300, height: 950 } }, 0, ''); ok(!(await none.p.innerHTML('.jn-wait')).trim(), 'whose notebook it is isn’t known yet: no list'); await none.c.close();
