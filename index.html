@@ -13,7 +13,11 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <script>/* the look, before anything's drawn (js/looks.js) */
+    (function (r) { var l = 'office'; try { l = localStorage.getItem('look') || l; } catch (e) { } r.dataset.look = l; r.className = { aged: 'aged', classic: '', night: 'pro dark' }[l] || (l === 'classic' ? '' : 'pro'); })(document.documentElement);
+  </script>
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/looks.css">
 </head>
 <body>
   <div id="app">
@@ -28,8 +32,9 @@
         <button type="button" id="new-day" class="new-btn" aria-label="Today’s journal" title="Today’s journal: notes and tasks for the day"><span aria-hidden="true">📅</span> Today</button>
         <button type="button" id="new-meets" class="new-btn" title="Every meeting: the next one, its minutes, and what’s open"><span aria-hidden="true">👥</span> Meetings</button>
         <button type="button" id="new-pages" class="new-btn" title="Your pages: what you know, one subject to a page"><span aria-hidden="true">📄</span> Pages</button>
-        <button type="button" id="new-scratch" class="new-btn" aria-label="New scratch pad">✎ Scratch pad</button>
+        <button type="button" id="new-scratch" class="new-btn" aria-label="New scratch pad"><span aria-hidden="true">✎</span> Scratch pad</button>
         <button type="button" id="new-note" class="new-btn" aria-label="New document" aria-haspopup="menu">＋ New ▾</button>
+        <button type="button" id="tab-home" class="new-btn" title="Your projects and documents"><span aria-hidden="true">🏗</span> Projects</button>
       </div>
       <div class="search"><input id="search" type="search" placeholder="Search notes, photo descriptions…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"></div>
       <div class="list-tools">
@@ -139,6 +144,8 @@
       </div>
       </div>
 
+      <div id="title-block" aria-hidden="true" hidden></div>
+
       <!-- the handwriting pad -->
       <div id="pad" hidden>
         <div class="pad-bar">
@@ -199,6 +206,9 @@
         <button type="button" data-jn="kbd" class="jb-pad" aria-label="Keyboard">⌨︎</button>
       </div>
     </section>
+
+    <!-- a phone's way around, at the bottom (the looks that have it): the list's own buttons -->
+    <nav id="tabbar" aria-label="Go to"></nav>
   </div>
 
   <input type="file" id="photo-input" accept="image/*" multiple hidden>

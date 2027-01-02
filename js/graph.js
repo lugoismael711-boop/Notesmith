@@ -62,7 +62,7 @@ export function mapView(box, on) {
   const cv = document.createElement('canvas'), g = cv.getContext('2d');
   cv.className = 'mp-cv'; cv.tabIndex = 0; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'The map of your pages');
   box.append(cv);
-  let nodes = [], edges = [], near = new Map(), sel = '', k = 1, tx = 0, ty = 0, W = 0, H = 0, raf = 0, ink = '#1a237e', moved = false;
+  let nodes = [], edges = [], near = new Map(), sel = '', k = 1, tx = 0, ty = 0, W = 0, H = 0, raf = 0, ink = '#1a237e', halo = 'rgba(251,246,228,0.9)', words = '#26262b', moved = false;
   const r = (x) => 6 + Math.min(12, Math.sqrt(x.deg) * 3), draw = () => { if (!raf) raf = requestAnimationFrame(paint); };
   function size() { const b = box.getBoundingClientRect(), d = devicePixelRatio || 1; W = b.width; H = b.height; cv.width = Math.round(W * d); cv.height = Math.round(H * d); cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
   function fit() {
@@ -102,7 +102,7 @@ export function mapView(box, on) {
       const t = x.title.length > 26 ? x.title.slice(0, 25) + '…' : x.title, w = g.measureText(t).width / 2 + 3, b = [px - w, py - 1, px + w, py + fs + 2];
       if (taken.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
       taken.push(b); g.globalAlpha = 1;
-      g.lineWidth = 3.5; g.strokeStyle = 'rgba(251,246,228,0.9)'; g.lineJoin = 'round'; g.strokeText(t, px, py); g.fillStyle = '#26262b'; g.fillText(t, px, py);
+      g.lineWidth = 3.5; g.strokeStyle = halo; g.lineJoin = 'round'; g.strokeText(t, px, py); g.fillStyle = words; g.fillText(t, px, py);
     }
     g.globalAlpha = 1;
   }
@@ -148,7 +148,9 @@ export function mapView(box, on) {
       for (const e of es) for (const [a, b] of [[e.a, e.b], [e.b, e.a]]) { if (!near.has(a)) near.set(a, new Set()); near.get(a).add(b); }
       if (!W) size();
       layout(nodes, edges, W / (H || 1));
-      ink = getComputedStyle(box).getPropertyValue('--note-ink').trim() || ink;
+      const cs = getComputedStyle(box), own = cs.getPropertyValue('--k-bg').trim();
+      ink = cs.getPropertyValue('--note-ink').trim() || ink;
+      halo = own || 'rgba(251,246,228,0.9)'; words = own ? cs.getPropertyValue('--k-ink').trim() : '#26262b';
       fit();
     },
     pick, fit, zoom: (by) => zoom(W / 2, H / 2, k * by), stop() { ro.disconnect(); cancelAnimationFrame(raf); cv.remove(); },

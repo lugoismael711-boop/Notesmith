@@ -159,8 +159,11 @@ export function setFmt(o, fmt, k = 'text') {
 
 // ---------- as HTML ----------
 
+let shade = (c) => c;
+/** How a color someone picked is shown on the page (dark ink on a dark page is made light). What's kept and sent is the color itself. */
+export const shadeWith = (f) => { shade = f; };
 const css = (st, page) => [
-  st.c ? `color:${st.c}` : '',
+  st.c ? `color:${page && !st.h ? shade(st.c) : st.c}` : page && st.h && shade('#1b1b1b') !== '#1b1b1b' ? 'color:#1b1b1b' : '',
   st.h ? `background-color:${st.h}` : '',
   // on the page a big or small letter keeps to the ruled lines
   st.z && !st.v ? `font-size:${page ? Math.max(60, Math.min(150, st.z)) + '%;line-height:0' : typeof st.pt === 'number' ? (st.pt * st.z / 100).toFixed(1) + 'pt' : st.z + '%'}` : '',
@@ -169,7 +172,7 @@ const css = (st, page) => [
 export function boxCSS(st) {
   const line = [st.u || (st.a && !pageOf(st.a)) ? 'underline' : '', st.s ? 'line-through' : ''].filter(Boolean).join(' ');
   return [css(st, true), st.b ? 'font-weight:700' : '', st.i ? 'font-style:italic' : '', line ? 'text-decoration:' + line : '', pageOf(st.a) ? 'border-bottom:1px dashed currentColor' : '',
-    st.v ? `vertical-align:${st.v === 'sup' ? 'super' : 'sub'};font-size:70%;line-height:0` : '', st.a && !st.c ? 'color:#1a56db' : ''].filter(Boolean).join(';');
+    st.v ? `vertical-align:${st.v === 'sup' ? 'super' : 'sub'};font-size:70%;line-height:0` : '', st.a && !st.c ? 'color:var(--a-ink, #1a56db)' : ''].filter(Boolean).join(';');
 }
 /** One stretch of text in a style, as HTML. `pt`: sizes in points, of this size (Word knows those). */
 function dress(t, k, pt, txt) {

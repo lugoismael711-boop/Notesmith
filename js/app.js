@@ -9,7 +9,7 @@ const noteStore = {
 };
 import * as L from './lists.js';
 import * as R from './rich.js';
-import { getFmt, setFmt, cutFmt, joinTexts, trimText, inlineHTML, linesOf, stepLevels, clipHTML, sameFmt, pageOf, keyOf } from './format.js';
+import { getFmt, setFmt, cutFmt, joinTexts, trimText, inlineHTML, linesOf, stepLevels, clipHTML, sameFmt, pageOf, keyOf, shadeWith } from './format.js';
 import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode } from './ink.js';
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import * as F from './files.js';
@@ -29,6 +29,7 @@ import * as F_ from './find.js';
 import * as PG from './pages.js';
 import * as CAL from './calendar.js';
 import * as PR from './project.js';
+import * as LK from './looks.js';
 import * as MT from './meetings.js';
 import * as DC from './decide.js';
 import * as DL from './delay.js';
@@ -41,7 +42,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, recordingNote, recSeconds, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.72.0';
+export const VERSION = '1.73.0';
 
 // ---------- state ----------
 
@@ -60,10 +61,10 @@ const pref = (k, d) => { try { const v = localStorage.getItem(k); return v === n
 const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
 // ---------- the aged notebook ----------
-// The whole notebook can look aged (the default) or classic (⋯ › Notebook style). Aging yellows the
+// One of the looks (⋯ › Look, js/looks.js) is the notebook as it was, worn. Aging yellows the
 // paper and fades the rules, the margin line and the ink of whatever paper and ink a note has.
 
-const isAged = () => pref('look', 'aged') === 'aged';
+const isAged = () => LK.look() === 'aged';
 const AGE = { paper: ['#c9a366', 0.26], rule: ['#a8875a', 0.4], margin: ['#8e4a2e', 0.35], ink: ['#4a2f17', 0.14] };
 function mixHex(a, b, t) {
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -108,8 +109,9 @@ function makeGrain(size, seed, pixel, fibers) {
 }
 let grains = null;
 function applyLook() {
+  LK.wear(pref('look', LK.START));
+  shadeWith(LK.readable);
   const aged = isAged();
-  document.documentElement.classList.toggle('aged', aged);
   if (aged && !grains) {
     grains = {
       paper: makeGrain(220, 7, (rnd) => [104, 70, 30, Math.round(Math.pow(rnd(), 3.2) * 0.13 * 255)], { count: 70, rgb: '96,64,28' }),
@@ -122,8 +124,31 @@ function applyLook() {
   root.setProperty('--paper-grain', aged ? grains.paper : 'none');
   root.setProperty('--leather-grain', aged ? grains.leather : 'none');
   applyCover();
-  if (cur) applyStyle();
+  placeTabs();
+  if (cur) { applyStyle(); if (!DOC_PAGE(cur)) renderBlocks(); }
   renderList();
+  if (curProject) { projHTML = ''; drawProject(); }
+  titleBlock();
+}
+/** A page with a page of its own (a day, a project…): nothing in it is drawn by renderBlocks. */
+const DOC_PAGE = (n) => J.isOutline(n);
+
+// The looks with a bar at the bottom of a phone: the list's own buttons are moved there, and back
+const TAB_IDS = ['new-day', 'new-meets', 'new-note', 'tab-home', 'new-pages'], LIST_IDS = ['new-day', 'new-meets', 'new-pages', 'new-scratch', 'new-note', 'tab-home'];
+function placeTabs() {
+  const bar = $('#tabbar'), row = $('.new-row'), down = LK.isPro() && innerWidth < 700, to = down ? bar : row;
+  if (!!bar.children.length === down) return;
+  for (const id of down ? TAB_IDS : LIST_IDS) to.append($('#' + id));
+}
+$('#tab-home').addEventListener('click', () => { allTogether = false; if (location.hash) location.hash = ''; else { $('#note-list').scrollTop = 0; } });
+
+/** The Drawing sheet look's title block, along the bottom of a page: which project, what it is, when, whose, and its number. */
+function titleBlock() {
+  const box = $('#title-block'), n = cur;
+  const row = curProject ? [curProject, 'Project', fmtDue(dayOf(now())), ''] : !n && (atMeetings || atPages) ? [(atPages && dayProject()) || 'All projects', atMeetings ? 'Meetings' : 'Pages', fmtDue(dayOf(now())), ''] : !n || LK.look() !== 'sheet' ? null
+    : [(J.isJournal(n) ? dayProject() : projectOf(n)) || 'No project', noteTitle(n), J.isJournal(n) ? fmtDue(n.day) : fmtDue(dayOf(isMeeting(n) ? meetingDate(n) : n.created)), isMeeting(n) ? meetingNo(n) : ''];
+  box.hidden = !row || LK.look() !== 'sheet';
+  if (!box.hidden) box.innerHTML = [['Project', row[0]], [curProject ? 'Sheet' : 'Title', row[1]], ['Date', row[2]], ['Kept by', ownerName() || '–']].map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('') + `<div class="tk-no"><small>${row[3] ? 'No.' : 'Notesmith'}</small><b>${esc(row[3] || (curProject ? 'P' : !n ? 'L' : J.isOutline(n) ? 'D' : 'N'))}</b></div>`;
 }
 
 // ---------- the look: fonts, ink colors, paper ----------
@@ -174,23 +199,35 @@ function noteStyle(n) {
   return st;
 }
 
+/**
+ * A note's style as the look shows it: { font, ink, bg, rule, margin }. In the clean looks a note that nothing was picked for
+ * (as notes always began: Noteworthy, navy, cream) has the look's own font, ink and paper. `style.own` says what was picked.
+ */
+function shownStyle(st) {
+  const own = st.own || {}, pro = LK.isPro(), plain = (k) => pro && st[k] === BASE_STYLE[k] && !own[k], pp = PAPERS[st.paper];
+  const c = pro ? LK.paperFor(pp, plain('paper')) : { bg: agedColor(pp.bg, 'paper'), rule: agedColor(pp.rule, 'rule'), margin: agedColor(pp.margin, 'margin') };
+  return { font: plain('font') ? LK.OWN_FONT : FONTS[st.font].css, ink: plain('color') ? LK.ownInk() : pro ? LK.readable(st.color) : agedColor(st.color, 'ink'), ...c, plain };
+}
+
 /** Put the note's look on the page: the font, size, ink color, paper and lines. */
 function applyStyle() {
-  const pane = $('#note-pane'), st = noteStyle(cur || { style: defaultStyle() }), pp = PAPERS[st.paper];
+  const pane = $('#note-pane'), st = noteStyle(cur || { style: defaultStyle() }), s = shownStyle(st);
   pane.dataset.lines = st.lines;
   pane.style.setProperty('--fs', st.size + 'px');
   pane.style.setProperty('--lt', lineFor(st.size, st.spacing) + 'px');
-  pane.style.setProperty('--note-font', FONTS[st.font].css);
-  pane.style.setProperty('--note-ink', agedColor(st.color, 'ink'));
-  pane.style.setProperty('--paper', agedColor(pp.bg, 'paper'));
-  pane.style.setProperty('--rule', agedColor(pp.rule, 'rule'));
-  pane.style.setProperty('--margin-line', agedColor(pp.margin, 'margin'));
+  pane.style.setProperty('--note-font', s.font);
+  pane.style.setProperty('--note-ink', s.ink);
+  pane.style.setProperty('--paper', s.bg);
+  pane.style.setProperty('--rule', s.rule);
+  pane.style.setProperty('--margin-line', s.margin);
 }
 
 function setStyle(patch) {
   if (!cur) return;
   pushUndo();
-  cur.style = { ...noteStyle(cur), ...patch };
+  const own = { ...(cur.style && cur.style.own) };
+  for (const k of ['font', 'color', 'paper']) if (k in patch) { if (patch[k] === null) { delete own[k]; patch = { ...patch, [k]: BASE_STYLE[k] }; } else own[k] = 1; }      // null: the look's own again
+  cur.style = { ...noteStyle(cur), ...patch, own };
   setPref('style', JSON.stringify(cur.style));   // new notes get this look too
   applyStyle();
   renderBlocks();
@@ -1016,11 +1053,11 @@ function renderList() {
     if (group && group(n) !== lastGroup) { lastGroup = group(n); head = `<li class="group-head">${esc(lastGroup)}</li>`; }
     const p = n.blocks.find((b) => b.type === 'photo');
     const photos = n.blocks.filter((b) => b.type === 'photo').length, files = n.blocks.filter((b) => b.type === 'file').length;
-    const st = noteStyle(n), pp = PAPERS[st.paper];
+    const s = shownStyle(noteStyle(n));
     return head + `<li><button type="button" class="note-item ${cur && cur.id === n.id ? 'current' : ''}" data-id="${esc(n.id)}"${drag}
-      style="--card:${agedColor(pp.bg, 'paper')};--card-rule:${agedColor(pp.rule, 'rule')};--card-margin:${agedColor(pp.margin, 'margin')}">
+      style="--card:${s.bg};--card-rule:${s.rule};--card-margin:${s.margin}">
       <span class="ni-text"><span class="ni-top">${typePill(n)}${n.agendaOf ? '<span class="ni-kept">as it was</span>' : ''}</span>
-      <b style="font-family:${esc(FONTS[st.font].css)};color:${esc(agedColor(st.color, 'ink'))}">${esc(noteTitle(n))}</b>
+      <b style="font-family:${esc(s.font)};color:${esc(s.ink)}">${esc(noteTitle(n))}</b>
       ${n.project ? `<span class="ni-project">${esc(n.project)}</span>` : ''}
       ${n.folder && !inFolders ? `<span class="ni-folder">📁 ${esc(folderLabel(n.folder))}</span>` : ''}
       <span class="ni-meta">${esc(fmtCreated(n.created))}${photos ? ` · ${photos} photo${photos > 1 ? 's' : ''}` : ''}${files ? ` · ${files} file${files > 1 ? 's' : ''}` : ''}${attendeeCount(n)}${clueMeta(n)}</span>
@@ -1347,6 +1384,7 @@ async function askTypeName() {
 // ---------- document info: title, type, date created ----------
 
 function renderInfo() {
+  titleBlock();
   if (!cur) return;
   const t = typeOf(cur), pill = $('#note-type');
   pill.className = 'type-pill ' + t.cls;
@@ -2615,6 +2653,7 @@ function openPages(view = '') {
   if (atPages && view === pagesAt) return drawPages();
   if (atPages) endPagesView(); else openNote(null);                        // what was open is saved and closed
   atPages = true; pagesAt = view; pagesShown = '';
+  titleBlock();
   document.body.classList.add('show-note');
   document.body.classList.remove('no-note', 'frozen');
   $('#note-pane').dataset.type = 'pages';
@@ -5261,6 +5300,7 @@ function openNote(id) {
   syncUndo();
   document.body.classList.toggle('show-note', !!cur);
   document.body.classList.toggle('no-note', !cur);
+  $('#new-day').toggleAttribute('aria-current', !!cur && J.isJournal(cur) && cur.day === J.dayKey());
   closeStylePanel();
   if (run && (!cur || cur.id !== run.id)) leaveRun(false); else if (run) run.base = 0;      // (come from another device: it's drawn again)
   if (!cur) { renderList(); return; }
@@ -7626,6 +7666,7 @@ function openMeetings() {
   if (atMeetings) return drawMeetings();
   openNote(null);                        // what was open is saved and closed
   atMeetings = true;
+  titleBlock();
   document.body.classList.add('show-note');
   document.body.classList.remove('no-note', 'frozen');
   $('#note-pane').dataset.type = 'meetings';
@@ -8267,7 +8308,7 @@ function openProject(raw) {
 function leaveProject() {
   if (!curProject) return;
   projScroll.set(rosterKey(curProject), $('#note-scroll').scrollTop);
-  curProject = ''; projHTML = ''; projAll = new Set(); photoMax = 4;
+  curProject = ''; projHTML = ''; projAll = new Set(); photoMax = 4; projTab = '';
   for (const p of projPlayers.values()) p.pause();
   projPlayers.clear();
   projBox.hidden = true; projBox.innerHTML = '';
@@ -8597,7 +8638,7 @@ function projectPersons(name, items, meets = []) {
   for (const p of owing) if (!used.has(p.key)) out.push(who(p));
   return out.sort((a, b) => b.open - a.open);
 }
-let projDecided = [], projDelays = [];
+let projDecided = [], projDelays = [], projTab = '', projTabOf = '';
 /** When a line's photo was taken, as the other dates are written. */
 const photoAt = (p) => { const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$/.exec(p.at), d = m && new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]); return d && !isNaN(d) ? d.toISOString() : ''; };
 const STAMPED = / – recording \d{4}-\d\d-\d\d (\d\d)\.(\d\d)/;          // how a recording's file is named (js/record.js)
@@ -8658,11 +8699,18 @@ function projectData(name) {
 }
 function drawProject() {
   if (!curProject) return;
-  const html = PR.projectHTML(projectData(curProject));
+  if (projTabOf !== curProject) { projTabOf = curProject; projTab = ''; }
+  const site = LK.look() === 'site', d = projectData(curProject), asks = site ? projectDocs(curProject).filter((n) => RL.isRecord(n) && !RL.isChange(n) && RL.isOpen(n)) : [];
+  if (!site) projTab = '';
+  else Object.assign(d, { tab: projTab, nums: { late: d.late, open: d.items.length, asks: asks.length, asksLate: asks.some((n) => RL.isLate(n, J.dayKey())), days: projDelays.reduce((s, x) => s + (x.days || 0), 0) } });
+  const html = PR.projectHTML(d);
   if (html === projHTML) return;                  // as it was: what's playing, and where you are, stay
   const f = document.activeElement, was = f && projBox.contains(f) && f.dataset.do;
   projHTML = html;
   projBox.innerHTML = html;
+  titleBlock();
+  const only = PR.tabCards(projTab);
+  if (only) { for (const c of $$('.pp-c[data-card]', projBox)) c.hidden = !only.includes(c.dataset.card); for (const x of $$('.pp-next, .pp-nums, .pp-left', projBox)) x.hidden = true; $('.pp-grid', projBox).classList.add('one'); }
   for (const [id, p] of projPlayers) { const li = $(`[data-sound="${CSS.escape(id)}"]`, projBox); if (li) showPlayer(li, p); else { p.pause(); projPlayers.delete(id); } }
   projectThumbs();
   if (was) { const again = $(`[data-do="${CSS.escape(was)}"]`, projBox); if (again) again.focus({ preventScroll: true }); }
@@ -8801,7 +8849,8 @@ projBox.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-do]');
   if (!b || !curProject) return;
   const [what, arg] = b.dataset.do.split(':'), name = curProject, n = b.dataset.note && all.find((x) => x.id === b.dataset.note);
-  if (what === 'note') newDocument('note', { project: name });
+  if (what === 'tab') { projTab = arg; if (arg) projAll.add(arg); drawProject(); }
+  else if (what === 'note') newDocument('note', { project: name });
   else if (what === 'page') newPageIn(name);
   else if (what === 'mail-in') pickMails(name);
   else if (what === 'photos-add') projectAddPhotos(name);
@@ -9687,29 +9736,30 @@ function closeStylePanel() {
 
 function syncStylePanel() {
   if (!stylePanel || !cur) return;
-  const st = noteStyle(cur);
+  const st = noteStyle(cur), { plain } = shownStyle(st);
   for (const [k, sel] of [['font', '[data-font]'], ['size', '[data-fs]'], ['color', '[data-ink]'], ['paper', '[data-paper]'], ['lines', '[data-lines]'], ['spacing', '[data-spacing]']]) {
-    for (const b of $$(sel, stylePanel.panel)) b.setAttribute('aria-pressed', String(Object.values(b.dataset)[0] === String(st[k])));
+    for (const b of $$(sel, stylePanel.panel)) b.setAttribute('aria-pressed', String(Object.values(b.dataset)[0] === (plain(k) ? '' : String(st[k]))));
   }
   $('.sp-size', stylePanel.panel).textContent = st.size + ' pt';
 }
 
 function openStylePanel() {
   if (stylePanel) return closeStylePanel();
-  const paperSwatch = (k, pp) => `<button type="button" class="sp-paper" data-paper="${k}" aria-label="${esc(pp.label)}" title="${esc(pp.label)}"
-    style="--pbg:${agedColor(pp.bg, 'paper')};--prule:${agedColor(pp.rule, 'rule')};--pmargin:${agedColor(pp.margin, 'margin')}"><span>${esc(pp.label)}</span></button>`;
+  const pro = LK.isPro(), its = LK.LOOKS[LK.look()].label, shade = (c) => (pro ? LK.readable(c) : agedColor(c, 'ink'));
+  const paperSwatch = (k, pp, c = pro ? LK.paperFor(pp) : { bg: agedColor(pp.bg, 'paper'), rule: agedColor(pp.rule, 'rule'), margin: agedColor(pp.margin, 'margin') }) => `<button type="button" class="sp-paper" data-paper="${k}" aria-label="${esc(pp.label)}" title="${esc(pp.label)}"
+    style="--pbg:${c.bg};--prule:${c.rule};--pmargin:${c.margin}"><span>${esc(pp.label)}</span></button>`;
   const panel = el(`<div class="style-panel" role="dialog" aria-label="Style">
     <div class="sp-head"><b>Style</b><button type="button" class="sp-close" aria-label="Close">Done</button></div>
-    <div class="sp-sec"><h3>Font</h3><div class="sp-fonts">${Object.entries(FONTS).map(([k, f]) =>
+    <div class="sp-sec"><h3>Font</h3><div class="sp-fonts">${pro ? `<button type="button" data-font="" style="font-family:${LK.OWN_FONT}">${its}’s own</button>` : ''}${Object.entries(FONTS).map(([k, f]) =>
       `<button type="button" data-font="${k}" style="font-family:${esc(f.css)}">${esc(f.label)}</button>`).join('')}</div></div>
     <div class="sp-sec"><h3>Font size</h3>
       <div class="sp-stepper"><button type="button" data-step="-1" aria-label="Smaller">A−</button>
         <span class="sp-size" aria-live="polite"></span>
         <button type="button" data-step="1" aria-label="Bigger">A+</button></div>
       <div class="sp-sizes">${FONT_SIZES.map((n) => `<button type="button" data-fs="${n}">${n}</button>`).join('')}</div></div>
-    <div class="sp-sec"><h3>Ink color</h3><div class="sp-inks">${INKS.map(([c, n]) =>
-      `<button type="button" class="swatch" data-ink="${c}" style="--c:${agedColor(c, 'ink')}" aria-label="${n}" title="${n}"></button>`).join('')}</div></div>
-    <div class="sp-sec"><h3>Paper</h3><div class="sp-papers">${Object.entries(PAPERS).map(([k, pp]) => paperSwatch(k, pp)).join('')}</div></div>
+    <div class="sp-sec"><h3>Ink color</h3><div class="sp-inks">${pro ? `<button type="button" class="swatch" data-ink="" style="--c:${LK.ownInk()}" aria-label="${its}’s own" title="${its}’s own"></button>` : ''}${INKS.map(([c, n]) =>
+      `<button type="button" class="swatch" data-ink="${c}" style="--c:${shade(c)}" aria-label="${n}" title="${n}"></button>`).join('')}</div></div>
+    <div class="sp-sec"><h3>Paper</h3><div class="sp-papers">${pro ? paperSwatch('', { label: its + '’s own' }, LK.paperFor(null, true)) : ''}${Object.entries(PAPERS).map(([k, pp]) => paperSwatch(k, pp)).join('')}</div></div>
     <div class="sp-sec"><h3>Lines</h3><div class="sp-seg">${Object.entries(LINES).map(([k, l]) =>
       `<button type="button" data-lines="${k}">${l}</button>`).join('')}</div></div>
     <div class="sp-sec"><h3>Line spacing</h3><div class="sp-seg">${Object.entries(SPACINGS).map(([k, [l]]) =>
@@ -9732,15 +9782,15 @@ function openStylePanel() {
     if (!b) return;
     if (b.classList.contains('sp-close')) return closeStylePanel();
     const d = b.dataset;
-    if (d.font) setStyle({ font: d.font });
+    if ('font' in d) setStyle({ font: d.font || null });
     else if (d.fs) setStyle({ size: Number(d.fs) });
     else if (d.step) {
       const now = noteStyle(cur).size, up = Number(d.step) > 0;
       const next = up ? FONT_SIZES.find((n) => n > now) : [...FONT_SIZES].reverse().find((n) => n < now);
       if (next) setStyle({ size: next });
     }
-    else if (d.ink) setStyle({ color: d.ink });
-    else if (d.paper) setStyle({ paper: d.paper });
+    else if ('ink' in d) setStyle({ color: d.ink || null });
+    else if ('paper' in d) setStyle({ paper: d.paper || null });
     else if (d.lines) setStyle({ lines: d.lines });
     else if (d.spacing) setStyle({ spacing: d.spacing });
     syncStylePanel();
@@ -10326,12 +10376,8 @@ $('#app-menu').addEventListener('click', async (e) => {
       { label: 'Always scroll', value: 'f-scroll', checked: fm === 'scroll' },
       { label: 'Always draw', value: 'f-draw', checked: fm === 'draw' },
       '-'] : []),
-    { note: 'Notebook style' },
-    { label: 'Aged', value: 'look-aged', checked: isAged() },
-    { label: 'Classic', value: 'look-classic', checked: !isAged() },
-    '-',
-    { note: 'Notebook cover' },
-    ...Object.entries(COVERS).map(([k, c]) => ({ label: c[0], value: 'c-' + k, checked: coverKey() === k })),
+    { label: `🎨 Look: ${LK.LOOKS[LK.look()].label}…`, value: 'look' },
+    ...(LK.isPro() ? [] : ['-', { note: 'Notebook cover' }, ...Object.entries(COVERS).map(([k, c]) => ({ label: c[0], value: 'c-' + k, checked: coverKey() === k }))]),
     '-',
     ...(quickly ? [{ label: `⚡ Quick note from any program…`, value: 'quick' }] : []),
     ...(F.IN_PROGRAM ? [{ label: '📂 Open the minutes folder', value: 'minutes-folder' }, '-'] : []),
@@ -10353,7 +10399,7 @@ $('#app-menu').addEventListener('click', async (e) => {
   else if (v === 'ask') setPref('askDesc', pref('askDesc', 'true') === 'true' ? 'false' : 'true');
   else if (v && v.startsWith('f-')) setFingersMode(v.slice(2));
   else if (v && v.startsWith('c-')) { setPref('cover', v.slice(2)); applyCover(); }
-  else if (v === 'look-aged' || v === 'look-classic') { setPref('look', v.slice(5)); applyLook(); }
+  else if (v === 'look') LK.lookDialog((id) => { setPref('look', id); applyLook(); });
 });
 
 // 🎧 Focus music: a YouTube video playing in the corner while you work (again: the other videos kept)
@@ -10468,6 +10514,7 @@ if (window.visualViewport) {
 let resizeT, lastW = innerWidth;
 addEventListener('resize', () => {
   fitViewport();
+  placeTabs();
   clearTimeout(resizeT);
   resizeT = setTimeout(() => {
     if (!cur) return;

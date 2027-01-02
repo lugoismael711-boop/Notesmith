@@ -35,7 +35,7 @@ function createWindow() {
   const b = savedBounds() || {};
   win = new BrowserWindow({
     width: b.width || 1400, height: b.height || 900, x: b.x, y: b.y, minWidth: 760, minHeight: 520,
-    title: 'Notesmith', backgroundColor: '#3a2a1e', icon: path.join(__dirname, 'build', 'icon.png'), show: false,
+    title: 'Notesmith', backgroundColor: '#f4f5f7', icon: path.join(__dirname, 'build', 'icon.png'), show: false,
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, spellcheck: true },
   });
