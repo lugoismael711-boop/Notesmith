@@ -15,6 +15,16 @@ contextBridge.exposeInMainWorld('notesmithDesktop', {
   email: (o) => ipcRenderer.invoke('email', o),
   draft: (o) => ipcRenderer.invoke('draft', o),
   calendar: (name, ics) => ipcRenderer.invoke('calendar', name, ics),
+  // recordings, typed out on this computer
+  speech: {
+    info: () => ipcRenderer.invoke('speech-info'),
+    get: () => ipcRenderer.invoke('speech-get'),
+    stop: () => ipcRenderer.invoke('speech-stop'),
+    remove: () => ipcRenderer.invoke('speech-remove'),
+    start: (id, rate) => ipcRenderer.invoke('speech-start', { id, rate }),
+    send: (m) => ipcRenderer.send('speech', m),
+    on: (cb) => ipcRenderer.on('speech', (_e, m) => cb(m)),
+  },
   info: () => ipcRenderer.invoke('info'),
   onUpdate: (cb) => ipcRenderer.on('update-ready', (_e, v) => cb(v)),
   installUpdate: () => ipcRenderer.invoke('install-update'),

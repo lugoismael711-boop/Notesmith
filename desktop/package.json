@@ -1,7 +1,7 @@
 {
   "name": "notesmith-desktop",
   "productName": "Notesmith",
-  "version": "1.66.0",
+  "version": "1.67.0",
   "description": "Notesmith for Windows: meeting agendas and minutes with linked files, and one-click email",
   "author": "Notesmith",
   "private": true,
@@ -9,11 +9,13 @@
   "scripts": {
     "prepare-web": "node prepare.js",
     "start": "electron .",
-    "dist": "node prepare.js && electron-builder --win --publish never"
+    "dist": "node prepare.js && electron-builder --win --publish never && node check.js"
   },
   "dependencies": {
     "electron-updater": "^6.6.2",
-    "pdf-lib": "^1.17.1"
+    "pdf-lib": "^1.17.1",
+    "sherpa-onnx-node": "2.0.4",
+    "unbzip2-stream": "^1.4.3"
   },
   "devDependencies": {
     "electron": "^45.6.2",
@@ -26,8 +28,13 @@
     "files": [
       "main.js",
       "preload.js",
+      "speech.js",
+      "typist.js",
       "build/icon.png",
       "web/**/*"
+    ],
+    "asarUnpack": [
+      "**/node_modules/sherpa-onnx-*/**"
     ],
     "directories": {
       "output": "dist",

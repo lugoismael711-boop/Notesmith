@@ -13,6 +13,8 @@ import { getFmt, setFmt, cutFmt, joinTexts, trimText, inlineHTML, linesOf, stepL
 import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode } from './ink.js';
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import * as F from './files.js';
+import * as H from './hear.js';
+import * as SD from './said.js';
 import * as J from './journal.js';
 import * as DV from './dayview.js';
 import * as S from './sync.js';
@@ -28,10 +30,10 @@ import * as PR from './project.js';
 import * as MT from './meetings.js';
 import * as C from './cards.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
-import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
+import { canRecord, startRecording, stopRecording, recording, recordingNote, recSeconds, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.66.0';
+export const VERSION = '1.67.0';
 
 // ---------- state ----------
 
@@ -771,7 +773,7 @@ function searchText(n) {
   return [n.title, typeOf(n).label, ...(r ? [RL.label(n), r.ref, r.result, ...r.moves.map((x) => x.who), r.from ? r.from.label : ''] : []), n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
     ...(n.clue ? clueTexts(n.clue) : []),
-    ...(J.isOutline(n) ? J.journalLines(n) : []),
+    ...(J.isOutline(n) ? J.journalLines(n) : []), ...(n.said ? Object.values(n.said).flatMap((s) => (s.words || []).map((w) => w[1])) : []),
     ...n.blocks.map((b) => b.type === 'text' ? b.text : b.type === 'ink' ? b.recognized || '' : `${b.desc || ''} ${b.name || ''}`)]
     .join('\n').replace(/ /g, ' ').toLowerCase();
 }
@@ -834,6 +836,7 @@ function syncUndo() {
 function save() {
   if (!cur) return;
   cur.updated = now();
+  keepMoments();
   clearTimeout(saveT);
   const n = cur;
   saveT = setTimeout(() => flush(n), 400);
@@ -1455,6 +1458,7 @@ const journalCtx = () => ({
   syncBadge, openSync: () => syncDialog(),
   mine: () => { mineTicked.clear(); drawMine(); },
   // the project a line is filed under ('' none yet; null: there are no projects)
+  hear: (rec, sec) => hearAt(rec, sec),
   lineTag: (text) => { const names = allProjects().filter(PR.canTag); return names.length ? PR.lineProject(text, names) || (cur && J.isJournal(cur) ? dayProject() : '') : null; }, tagLine,
   pageNames: (q) => pageNames(q), findLines, openLine, renamePage, openFile: openLinkedFile, soundMenu,
   showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch('', J.isJournal(cur) ? dayProject() : projectOf(cur)),
@@ -1473,6 +1477,7 @@ const soundURL = async (id) => {
   return soundURLs.get(id);
 };
 J.setSoundFinder(soundURL);
+J.setSaid((id) => SD.saidBox(id), (itemId) => { const m = moments && moments.at('i:' + itemId); return m ? { ...m, say: `▶ ${SD.clockOf(m.sec)}` } : null; });
 /** ⋯ by a recording on a day or page. */
 async function soundMenu(btn, itemId, id) {
   const n = cur, it = n && J.itemsOf(n).find((x) => x.id === itemId), rec = await media.load(id).catch(() => null);
@@ -1649,9 +1654,10 @@ function takeDoc(n, doc, updated = '') {
   if (!n) all.push(n = {});
   for (const k of Object.keys(n)) if (!(k in v)) delete n[k];
   Object.assign(n, v, { updated: updated > (n.updated || '') ? updated : now() });
-  if (n === cur) n.blocks = normalize(n.blocks);
+  if (n === cur) { n.blocks = normalize(n.blocks); followMoments(); }
   db.put(JSON.parse(JSON.stringify(n))).catch((e) => toast('Could not save: ' + e.message));
-  if (n === cur) redrawOpen();
+  if (n === cur) { redrawOpen(); SD.drawSaid(); }
+  H.typeSoon();
   listSoon();
   return n;
 }
@@ -1700,6 +1706,7 @@ S.initSync({
   isHere: async (f) => { if (!F.IN_PROGRAM) return false; const s = await window.notesmithDesktop.stat(f.path); return !s.error && !s.dir; },
   /** A photo or file came: shown, if it's on the open page. */
   got(id) {
+    H.typeSoon();
     if (cur && J.isOutline(cur)) journalUI.gotSound(id);
     if (curProject) projectThumbs(id);
     if (cur && mediaOf(cur).includes(id)) for (const b of cur.blocks) {
@@ -1727,10 +1734,12 @@ S.initSync({
     if (data.folder) n.folder = data.folder; else delete n.folder;
     if (result.project) n.project = result.project; else delete n.project;
     for (const k of ['star', 'kept']) if (result[k]) n[k] = 1; else delete n[k];
+    if (result.said) n.said = result.said; else delete n.said;
     n.items = data.items.length ? data.items : [J.newItem()];
     n.updated = (data.updated || '') > (n.updated || '') ? data.updated : now();
     db.put(JSON.parse(JSON.stringify(n)));
-    if (n === cur) renderDay();
+    if (n === cur) { followMoments(); renderDay(); }
+    H.typeSoon();
     listSoon();
     return n;
   },
@@ -1918,6 +1927,7 @@ const lineText = (t) => t.replace(/\[\[(\d{4}-\d\d-\d\d)\]\]/g, (m, d) => (J.isD
 /** What a document says, a line at a time, for searching (js/find.js): `only`, on a day or page, the lines filed under a project. */
 function passagesOf(n, only = null, project = '') {
   const out = [], put = (text, o) => { if (String(text || '').trim()) out.push({ text: String(text).replace(/\u00a0/g, ' ').trim(), kind: 'text', label: '', ctx: o.label || '', at: null, ...o }); };
+  const heard = (id, at) => { for (const [sec, text] of SD.wordsOf((n.said && n.said[id] && n.said[id].words && n.said[id]) || SD.saidIn(all, id)) || []) put(text, { kind: 'said', label: `🎙 ${SD.clockOf(sec)}`, ctx: 'Recording', at: { ...at, said: id, sec } }); };
   if (J.isOutline(n)) {
     const up = [];
     for (const it of J.itemsOf(n)) {
@@ -1927,6 +1937,7 @@ function passagesOf(n, only = null, project = '') {
       for (const s of J.soundsIn(it.text)) if (!only || only.has(it.id)) put(s.name, { kind: 'file', at: { item: it.id }, label: 'Recording' });
       up[it.indent] = t; for (let i = 0; i < it.indent; i++) up[i] = up[i] || '';
     }
+    for (const it of J.itemsOf(n)) if (!only || only.has(it.id)) for (const s of J.soundsIn(it.text)) heard(s.id, { item: it.id });
     return out;
   }
   const m = meetingOf(n), no = m.actions.length ? meetingNo(n) : 0;
@@ -1958,6 +1969,7 @@ function passagesOf(n, only = null, project = '') {
   put(m.attendees.map(personLabel).join(', '), { label: 'Who came', weak: true });
   if (RL.isRecord(n)) { const r = RL.recOf(n); put([r.ref, r.result].filter(Boolean).join(' · '), { label: RL.label(n) }); for (const x of r.moves) put([x.who, x.note].filter(Boolean).join(': '), { label: `${RL.label(n)} · ${fmtDue(x.at)}` }); }
   if (n.clue) for (const t of clueTexts(n.clue)) put(t, { label: 'Clue' });
+  for (const b of n.blocks || []) if (b.type === 'file' && F.kindOf(b.name) === 'audio') heard(b.media, { blk: b.id });
   return out;
 }
 const BULLET_RE = /^\s*(?:[•◦▪‣–*-]|\d+[.)]|[a-z][.)])[\s\u00a0]+/;
@@ -1978,10 +1990,19 @@ function openAt(id, at) {
   const n = all.find((x) => x.id === id);
   if (!n) return toast('That isn’t here any more');
   if (RL.isRecord(n) && !(at && at.blk)) return recordDialog(n);
+  if (at && at.said) setTimeout(() => showHeard(id, at), 250);
   if (at && at.item) return openLine(id, at.item);
   if (at && at.ai) return openAction(id, at.ai);
   location.hash = '#/n/' + id;
   if (at && at.blk) requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => flashAt(id, at), 60)));
+}
+/** What was said then, in its recording (unfolded, if only its name shows). */
+function showHeard(id, at, tries = 12) {
+  if (!cur || cur.id !== id) return;
+  const e = at.blk && $(`#blocks > .blk-file[data-id="${CSS.escape(at.blk)}"]`);
+  if (e && e.dataset.view === 'name') $('.fl-toggle', e).click();
+  const b = SD.showSaid(at.said, at.sec);
+  if (b) b.scrollIntoView({ block: 'nearest' }); else if (tries) setTimeout(() => showHeard(id, at, tries - 1), 120);
 }
 function flashAt(id, { blk, k = null }) {
   const el = cur && cur.id === id && $(`#blocks > .blk[data-id="${CSS.escape(blk)}"]`), sc = $('#note-scroll');
@@ -2412,14 +2433,14 @@ function linkAt(ta) {
 }
 linkGo.addEventListener('pointerdown', (e) => e.preventDefault());
 linkGo.addEventListener('click', () => { const a = linkGo.to, page = pageOf(a); linkGo.hidden = true; if (page) openPage(page); else window.open(a, '_blank', 'noopener'); });
-for (const t of ['click', 'keyup', 'focusin']) document.addEventListener(t, (e) => { const ta = formattedAt(e.target); if (ta) linkAt(ta.isConnected ? ta : document.activeElement); });
-document.addEventListener('focusout', (e) => { if (formattedAt(e.target)) setTimeout(() => { const a = document.activeElement; if (!formattedAt(a)) { linkGo.hidden = true; lkClose(); } }, 0); });
-$('#note-scroll').addEventListener('scroll', () => { linkGo.hidden = true; lkClose(); }, { passive: true });
+for (const t of ['click', 'keyup', 'focusin']) document.addEventListener(t, (e) => { const ta = formattedAt(e.target); if (ta) { const x = ta.isConnected ? ta : document.activeElement; linkAt(x); momentAt(x); } });
+document.addEventListener('focusout', (e) => { if (formattedAt(e.target)) setTimeout(() => { const a = document.activeElement; if (!formattedAt(a)) { linkGo.hidden = momGo.hidden = true; lkClose(); } }, 0); });
+$('#note-scroll').addEventListener('scroll', () => { linkGo.hidden = momGo.hidden = true; lkClose(); }, { passive: true });
 document.addEventListener('openpage', (e) => openPage(e.detail));
 document.addEventListener('input', (e) => {
   const ta = formattedAt(e.target);
   if (!ta || ta.readOnly || e.isComposing) return;
-  linkGo.hidden = true;
+  linkGo.hidden = momGo.hidden = true;
   if (/^insert(Text|CompositionText|ReplacementText)$/.test(e.inputType || '') && mdTyped(ta)) return lkClose();
   lkUpdate(ta.isConnected ? ta : document.activeElement);
 });
@@ -4903,6 +4924,7 @@ function openNote(id) {
   if (run && (!cur || cur.id !== run.id)) leaveRun(false); else if (run) run.base = 0;      // (come from another device: it's drawn again)
   if (!cur) { renderList(); return; }
   cur.blocks = normalize(cur.blocks);
+  followMoments();
   $('#note-title').value = cur.title || '';
   renderInfo();
   applyStyle();
@@ -6037,6 +6059,7 @@ async function drawFile(b, node, pv, force) {
   if (r.live && pv.key && key !== pv.key) pv.flash = Date.now() + 6000;          // just saved: say so for a moment
   if (r.live && (rec.modified !== r.file.lastModified || rec.size !== r.file.size || (rec.handle && !rec.blob && r.file.size <= F.CACHE_MAX))) await F.remember(rec, r.file);
   fileSays(node, rec, r, pv);
+  if (!big && F.kindOf(b.name) === 'audio') putSaid(b, node);
   const viewKey = big || fileView(b) !== 'name' ? key : '-';
   pv.key = key;
   if (!force && pv.viewKey === viewKey) return;
@@ -6368,6 +6391,8 @@ async function startRec() {
   if (!canRecord()) { toast('This browser can’t record sound'); return; }
   try {
     await startRecording({ ...(cur ? { noteId: cur.id, title: noteTitle(cur) } : { noteId: FOR_PROJECT + curProject, title: curProject }), onDone: placeRecording, onChange: recButton });
+    localStorage.removeItem(LIVE);
+    followMoments();
   } catch (e) {
     toast(e && e.name === 'NotAllowedError' ? (F.IN_PROGRAM ? 'Notesmith can’t use the microphone: allow it in Windows Settings › Privacy › Microphone' : 'Notesmith isn’t allowed to use the microphone: allow it in Settings')
       : e && e.name === 'NotFoundError' ? 'No microphone was found' : 'The recording couldn’t start: ' + ((e && e.message) || e), null, null, 8000);
@@ -6397,15 +6422,252 @@ async function placeRecording(file, noteId, { ms = 0, at = 0 } = {}) {
   if (J.isOutline(cur)) {
     const rec = await F.newRecord(item), time = new Date(at || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     askPersist();
+    claimMoments(rec.id, noteId);
     journalUI.addSound(rec.id, `Recording ${time}${ms ? ' · ' + clock(ms) : ''}`);
+    H.typeSoon();
     toast(item.path ? 'Recording saved in Documents › Notesmith › Recordings, and here' : 'Recording saved here: tap ▶ to play it', item.path ? 'Show' : null, () => window.notesmithDesktop.reveal(item.path), 8000);
     return;
   }
   const blocks = await addFiles([item]);
   if (!blocks.length) throw new Error('it couldn’t be saved');
-  if (blocks.length) { blocks[0].view = 's'; if (ms) blocks[0].ms = Math.round(ms); renderBlocks(); save(); }      // open: the player shows
+  blocks[0].view = 's'; if (ms) blocks[0].ms = Math.round(ms);      // open: the player shows
+  claimMoments(blocks[0].media, noteId);
+  renderBlocks(); save();
+  H.typeSoon();
   if (blocks.length) toast(item.path ? 'Recording saved in Documents › Notesmith › Recordings, and on the page' : 'Recording saved on the page: it plays there', item.path ? 'Show' : null, () => window.notesmithDesktop.reveal(item.path), 8000);
 }
+// ---------- recordings: what was said in them (typed out by the Windows program), and which line was written when ----------
+let moments = null;                // the open document's lines, and when they were written
+const LIVE = 'recWrote';           // what was written in the recording going on: kept, as the recording is, in case it's cut short
+const liveWrote = () => { try { return JSON.parse(localStorage.getItem(LIVE)) || {}; } catch { return {}; } };
+function followMoments() { const w = liveWrote(); moments = cur && !cur.agendaOf ? new SD.Moments(cur, w.note === cur.id ? w.wrote : []) : null; }
+/** The open document was changed: each line written while recording gets its moment, and a line changed since keeps its own. */
+function keepMoments() {
+  if (!moments || !cur) return;
+  const live = recording() && recordingNote() === cur.id, had = Object.entries(cur.said || {}).filter(([, s]) => s.wrote);
+  if (!live && !had.length && !liveWrote().wrote) return;
+  if (!moments.update(cur, live ? recSeconds() : null)) return;
+  const got = moments.all();
+  if (got.live) try { localStorage.setItem(LIVE, JSON.stringify({ note: cur.id, wrote: got.live })); } catch { /* it's still in `moments` */ }
+  for (const id of new Set([...had.map((x) => x[0]), ...Object.keys(got)])) {
+    if (id === 'live' || JSON.stringify((cur.said[id] || {}).wrote) === JSON.stringify(got[id])) continue;
+    const { wrote, ...rest } = cur.said[id] || {};
+    cur.said = { ...cur.said, [id]: got[id] ? { ...rest, wrote: got[id] } : rest };
+  }
+  clearTimeout(keepMoments.t);
+  keepMoments.t = setTimeout(() => SD.drawSaid(), 700);
+}
+/** The recording is on its page: what was written during it goes with it. */
+function claimMoments(id, noteId) {
+  const w = liveWrote(), wrote = (moments && moments.all().live) || (w.note === noteId ? w.wrote : null);
+  localStorage.removeItem(LIVE);
+  if (!cur || !wrote || !wrote.length) return;
+  cur.said = { ...(cur.said || {}), [id]: { ...((cur.said || {})[id] || {}), wrote } };
+  followMoments();
+}
+/** The words of recordings that have been gone for a while go too. */
+function tidySaid() {
+  const used = new Set(all.flatMap(mediaOf));
+  for (const n of all) {
+    if (!n.said || n === cur || Date.now() - Date.parse(n.updated || 0) < 7 * 864e5) continue;
+    const gone = Object.keys(n.said).filter((id) => !used.has(id) && Object.keys(n.said[id]).length);
+    if (!gone.length) continue;
+    for (const id of gone) n.said[id] = {};
+    noteStore.put(JSON.parse(JSON.stringify(n)));
+  }
+}
+/** Recordings, where each is: [{ id, n, at, ours }] (`ours`: made in Notesmith, so it's typed out by itself). */
+function recordings() {
+  const out = [];
+  for (const n of all) {
+    if (n.agendaOf) continue;
+    if (J.isOutline(n)) for (const it of n.items || []) for (const s of J.soundsIn(it.text)) out.push({ id: s.id, n, at: J.isJournal(n) ? n.day + 'T12' : n.updated || n.created, ours: true });
+    else for (const b of n.blocks || []) if (b.type === 'file' && F.kindOf(b.name) === 'audio') out.push({ id: b.media, n, at: n.created || '', ours: !!b.ms });
+  }
+  return out;
+}
+const typeAsked = new Set(), typesOn = () => pref('typeOut', '') === 'on';
+const hearing = {
+  on: typesOn, hold: () => recording(),
+  next(skip) {
+    const x = recordings().filter((r) => (r.ours || typeAsked.has(r.id)) && !skip(r.id) && (typeAsked.has(r.id) || !SD.wordsOf(SD.saidIn(all, r.id)))).sort((a, b) => typeAsked.has(b.id) - typeAsked.has(a.id) || (a.at < b.at ? 1 : -1))[0];
+    return x && { id: x.id, blob: async () => { const rec = await media.load(x.id).catch(() => null); return rec ? (await F.latest(rec)).file || null : null; } };
+  },
+  words(id, words) {
+    typeAsked.delete(id);
+    const r = recordings().find((x) => x.id === id);
+    if (!r) return;                                // deleted meanwhile
+    r.n.said = { ...(r.n.said || {}), [id]: { ...((r.n.said || {})[id] || {}), words, at: now() } };
+    noteStore.put(JSON.parse(JSON.stringify(r.n))).catch((e) => toast('Could not save: ' + e.message));
+    syncSoon();
+  },
+  say: (id) => SD.drawSaid(id),
+};
+/** Under a recording in a document: what was said (folded with it). */
+function putSaid(b, node) {
+  const card = $('.fl-card', node), on = fileView(b) !== 'name', box = $('.sd', card);
+  if (!on) { if (box) box.remove(); } else if (!box || box.dataset.rec !== b.media) { if (box) box.remove(); card.append(SD.saidBox(b.media)); }
+}
+/** A recording's player, where it's shown. */
+const playerOf = (id, box = null) => {
+  const at = box && box.closest('.jn-sound, .fl-card, [data-sound]');
+  if (at) return $('audio', at);
+  if (cur && J.isOutline(cur)) return journalUI.player(id);
+  const b = cur && cur.blocks.find((x) => x.media === id), e = b && $(`#blocks > .blk[data-id="${CSS.escape(b.id)}"]`);
+  return e ? $('audio', e) : null;
+};
+const LEAD = 5;                    // what you write comes a little after what was said: it plays from a few seconds before
+function hearAt(id, sec, { box = null, toggle = true, wrote = true } = {}) {
+  const a = playerOf(id, box), from = Math.max(0, wrote ? sec - LEAD : sec), same = `${id}|${sec}|${wrote}`;
+  if (!a || !(a.currentSrc || a.src)) return toast(SD.saidIn(all, id) && !a ? 'Open the recording to hear it (its ▸)' : 'This recording isn’t on this device yet: it comes when it has synced.');
+  if (toggle && !a.paused && hearAt.at === same) { a.pause(); return; }
+  hearAt.at = same;
+  const go = () => { try { a.currentTime = from; } catch { /* from the start, then */ } };
+  if (a.readyState >= 1) go(); else a.addEventListener('loadedmetadata', go, { once: true });
+  for (const x of $$('audio')) if (x !== a && !x.paused) x.pause();
+  a.play().catch(() => {});
+}
+/** ▶ 4:12 at the line the cursor's on, if it was written while recording: tap it to hear that moment. */
+const momGo = el('<button type="button" class="ln-go mom-go" hidden></button>');
+document.body.append(momGo);
+function momentAt(ta) {
+  momGo.hidden = true;
+  if (!moments || !ta || ta.value === undefined || ta.selectionStart !== ta.selectionEnd) return;
+  const blk = ta.closest('.blk-text'), ai = ta.closest('[data-ai]'), i = ta.value.slice(0, ta.selectionStart).split('\n').length - 1;
+  const m = blk ? moments.at('t:' + blk.dataset.id, i) : ai && ta.matches('.ai-text') ? moments.at('a:' + ai.dataset.ai) : ai && ta.matches('.ai-note') ? moments.at('n:' + ai.dataset.ai, i) : ai && ta.matches('.ai-next') ? moments.at('x:' + ai.dataset.ai) : null;
+  if (!m || !playerOf(m.rec)) return;
+  const b = ta.getBoundingClientRect(), y = blk ? b.top + caretPos(ta, ta.value.slice(0, ta.selectionStart)).y - lineHeight() * 0.95 : b.top;
+  momGo.textContent = `▶ ${SD.clockOf(m.sec)}`;
+  momGo.m = m;
+  momGo.setAttribute('aria-label', `Hear the recording when this was written, ${SD.clockOf(m.sec)}`);
+  momGo.hidden = false;
+  momGo.style.left = Math.min(innerWidth - momGo.offsetWidth - 8, b.right - momGo.offsetWidth) + 'px';
+  momGo.style.top = Math.max(8, y) + 'px';
+}
+let momT = 0;                      // (the page scrolls when a keyboard comes up: it's back by its line after)
+$('#note-scroll').addEventListener('scroll', () => { clearTimeout(momT); momT = setTimeout(() => { const t = formattedAt(document.activeElement); if (t) momentAt(t); }, 250); }, { passive: true });
+momGo.addEventListener('pointerdown', (e) => e.preventDefault());
+momGo.addEventListener('click', () => hearAt(momGo.m.rec, momGo.m.sec));
+
+SD.wireSaid({
+  said: (id) => (cur && cur.said && cur.said[id] && cur.said[id].words ? cur.said[id] : SD.saidIn(all, id)),
+  wrote(id) {
+    const names = allProjects().filter(PR.canTag), untag = (t) => { const p = PR.lineProject(t, names); return p ? PR.untag(t, p) : t; };
+    const plain = (t) => lineText(untag(t)).replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/`|<\/?u>/g, ''), got = moments && moments.all()[id];
+    return (got || (SD.saidIn(all.filter((n) => n.said && n.said[id] && n.said[id].wrote), id) || {}).wrote || []).map(([s, k, t]) => [s, k, plain(t)]).filter((x) => x[2].trim());
+  },
+  status(id, has) {
+    const e = H.engine, r = recordings().find((x) => x.id === id);
+    if (!r) return null;
+    if (!F.IN_PROGRAM) return has || !S.signedIn() || !r.ours ? null : { say: 'Notesmith on your laptop can type this out: the words come here by themselves.' };
+    if (!e.can) return null;
+    if (H.now && H.now.id === id) return { say: `Typing it out… ${H.now.long ? Math.min(99, Math.round((H.now.upTo / H.now.long) * 100)) : 0}%` };
+    if (has && !typeAsked.has(id)) return null;
+    if (e.getting) { const p = Math.floor((e.getting.done / (e.getting.total || 1)) * 100); return e.getting.step === 'unpack' ? { say: `Unpacking the speech files… ${p}%` } : { say: `Getting the speech files… ${p}% of ${Math.round(e.size / 1e6)} MB`, btn: [['stopget', 'Stop']] }; }
+    if (!e.ready || !typesOn()) return { btn: [['setup', '📝 Type out what was said']] };
+    if (H.whyNot(id)) return { say: `It couldn’t be typed out: ${H.whyNot(id)}.`, btn: [['type', 'Try again']] };
+    return r.ours || typeAsked.has(id) ? { say: recording() ? 'It’s typed out when this recording is over.' : 'It’s typed out next.' } : { btn: [['type', '📝 Type out what was said']] };
+  },
+  acts(id, box) {
+    const more = ['more', '⋯', 'More'];
+    if (!cur || cur.agendaOf || box.closest('#note-proj')) return [['copy', 'Copy'], more];
+    if (J.isOutline(cur)) return [['todo', '＋ To-do'], ['note', '＋ Note'], more];
+    return [...(isMeeting(cur) ? [['item', '＋ Action item']] : []), ['topic', '＋ Notes'], more];
+  },
+  act: saidAct, resized: (box) => { const n = box.closest('.blk-file'); if (n) snapBlock(n); },
+  play: (id, l, box, again) => hearAt(id, l.sec, { box, toggle: again, wrote: !!l.mine }),
+});
+const copyText = async (t, what) => { try { await navigator.clipboard.writeText(t); toast(what); } catch { toast('It couldn’t be copied here'); } };
+/** The buttons under what was said, for the line picked. */
+async function saidAct(what, id, l, btn, box) {
+  const n = cur;
+  if (what === 'setup') return typeOutSetup();
+  if (what === 'stopget') return H.stopGetting();
+  if (what === 'type') { typeAsked.add(id); H.typeSoon(id); return SD.drawSaid(id); }
+  if (what === 'copyall') return copyText(SD.asText(id), 'Copied, with the times');
+  if (!l) return;
+  if (what === 'copy') return copyText(l.text, 'Copied');
+  if (what === 'more') {
+    const own = !l.mine && cur && box.closest('#note-proj') === null, v = await menu(btn, [{ label: 'Copy this line', value: 'copy' }, { label: 'Copy it all', value: 'copyall' }, ...(own ? [{ label: 'Fix the words…', value: 'fix' }] : []), ...(F.IN_PROGRAM && H.engine.ready ? ['-', { label: 'Type it out again', value: 'again' }, { label: 'Stop typing out recordings on this computer…', value: 'off' }] : [])]);
+    if (v === 'fix') return fixWords(id, l);
+    if (v === 'again') { setPref('typeOut', 'on'); return saidAct('type', id, l, btn, box); }
+    if (v === 'off') return typeOutOff();
+    return v ? saidAct(v, id, l, btn, box) : undefined;
+  }
+  if (what === 'todo' || what === 'note') {        // under the recording, on its day or page
+    const i = n.items.findIndex((x) => J.soundsIn(x.text).some((s) => s.id === id));
+    if (i < 0) return;
+    let k = i + 1;
+    while (k < n.items.length && n.items[k].indent > n.items[i].indent) k++;
+    pushUndo();
+    n.items.splice(k, 0, J.newItem((what === 'todo' ? 'TODO ' : '') + l.text, n.items[i].indent + 1));
+    stayPut(box, () => renderDay());
+    save();
+    return toast(what === 'todo' ? 'A to-do, under the recording' : 'A note, under the recording', 'Undo', undo);
+  }
+  if (what === 'item') {
+    pushUndo();
+    const acts = noteActions(), a = { id: uid('a'), text: l.text, owner: '', created: todayISO(), due: '', status: 'open', done: false, nextAct: '', nextDue: '', nextOwner: '', files: [], note: '', seq: Math.max(0, ...acts.filter((x) => !x.carried && !x.parent).map((x) => x.seq)) + 1 };
+    acts.push(a);
+    save();
+    stayPut(box, () => { renderActions(); renderList(); });
+    return toast(`Action item ${itemNum(a, meetingNo(n))} added: say who has it, and by when`, 'Show', () => openAction(n.id, a.id), 8000);
+  }
+  if (what === 'topic') {
+    const tops = n.blocks.filter((b) => b.type === 'text' && b.head), texts = n.blocks.filter((b) => b.type === 'text');
+    const at = n.blocks.findIndex((b) => b.media === id), after = n.blocks.slice(at + 1).find((b) => b.type === 'text');
+    const v = tops.length ? await menu(btn, [{ note: 'Add it to the notes under' }, ...tops.map((b) => ({ label: b.head, value: b.id }))]) : (after || texts[texts.length - 1] || {}).id, b = v && cur === n && blockById(v);
+    if (!b) return;
+    pushUndo();
+    const end = b.text.replace(/[\s\u00a0•]+$/, '');
+    if (end !== b.text) setFmt(b, cutFmt(getFmt(b), 0, end.length));
+    b.text = `${end}${end ? '\n' : ''}${tops.length || /^[\u00a0 ]*•/m.test(end) ? BULLET : ''}${l.text}`;
+    stayPut(box, () => renderBlocks());
+    save();
+    return toast(b.head ? `Added to ${b.head}` : 'Added to the notes', 'Undo', undo);
+  }
+}
+/** What you tapped stays where it is on the screen, while something above it grows. */
+function stayPut(box, fn) {
+  const sc = $('#note-scroll'), y = box.getBoundingClientRect().top;
+  fn();
+  const b = box.isConnected ? box : null;
+  if (b) sc.scrollTop += b.getBoundingClientRect().top - y;
+}
+/** A line that wasn't heard right: put right, and the same mistake in its other lines. */
+async function fixWords(id, l) {
+  const r = await dialog({ title: 'Fix the words', body: `<textarea id="fx-text" class="info-input fx-text" rows="4" aria-label="What was said">${esc(l.text)}</textarea>
+      <label class="fx-all"><input type="checkbox" id="fx-all" checked> Fix the same mistake in the rest of this recording</label>`,
+    buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Fix', value: 'ok', primary: true }], onOpen: (d) => d.querySelector('#fx-text').focus() });
+  const t = r.value === 'ok' ? r.form.querySelector('#fx-text').value.replace(/\s+/g, ' ').trim() : l.text, every = r.value === 'ok' && r.form.querySelector('#fx-all').checked;
+  const n = all.find((x) => x.said && x.said[id] && x.said[id].words);
+  if (t === l.text || !n) return;
+  const [was, put] = SD.changedWords(l.text, t), re = every && was.length > 2 && put ? new RegExp(`(^|[^\\p{L}\\p{N}])${was.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu') : null;
+  let k = 0;
+  const words = SD.wordsOf(n.said[id]).flatMap(([s, x]) => { if (s === l.sec && x === l.text) return t ? [[s, t]] : []; const y = re ? x.replace(re, (_, a) => a + put) : x; if (y !== x) k++; return [[s, y]]; });
+  n.said = { ...n.said, [id]: { ...n.said[id], words } };
+  if (n === cur) save(); else { noteStore.put(JSON.parse(JSON.stringify(n))); syncSoon(); }
+  SD.drawSaid(id);
+  toast(k ? `Fixed here and in ${k} other line${k === 1 ? '' : 's'}` : 'Fixed');
+}
+/** Asked once on each computer: then recordings are typed out by themselves. */
+async function typeOutSetup() {
+  const mb = Math.round(H.engine.size / 1e6), r = H.engine.ready ? { value: 'ok' } : await dialog({ title: 'Type out recordings on this computer?',
+    body: `<p>Notesmith types out what’s said in your recordings, here on this computer: the sound isn’t sent anywhere. It does the ones from your phone and tablet too, as they arrive, and the words show under each recording on every device.</p>
+      <p>It needs one download, ${mb} MB, and about 700 MB of disk space.</p><p class="dlg-hint">It can get names and trade terms wrong: check it before it goes in the minutes.</p>`,
+    buttons: [{ label: 'Not now', value: 'cancel' }, { label: 'Download', value: 'ok', primary: true }] });
+  if (r.value !== 'ok') return;
+  setPref('typeOut', 'on');
+  const why = await H.getFiles();
+  if (why) { if (why !== 'stopped') toast(`The speech files couldn’t be downloaded: ${why}.`, 'Try again', typeOutSetup, 15000); } else toast('Ready: recordings are typed out here from now on');
+}
+async function typeOutOff() {
+  if (!(await confirmBox('Stop typing out recordings on this computer, and delete the speech files (about 700 MB)? The words that are typed out stay.', 'Stop'))) return;
+  setPref('typeOut', '');
+  await H.dropFiles();
+  toast('Recordings aren’t typed out on this computer any more');
+}
+
 addEventListener('beforeunload', (e) => { if (recording() && !F.IN_PROGRAM) { e.preventDefault(); e.returnValue = ''; } });
 /** A recording cut short last time (the app closed, the iPad slept): offered to keep. */
 function offerLeftover() {
@@ -7834,7 +8096,7 @@ async function playProject(li) {
   if (at) showPlayer(at, a);
   a.play().catch(() => {});              // (an iPhone may want a tap on the player itself)
 }
-function showPlayer(li, a) { li.append(a); playSign(li.dataset.sound); }
+function showPlayer(li, a) { li.append(a); if (SD.saidIn(all, li.dataset.sound)) li.append(SD.saidBox(li.dataset.sound)); playSign(li.dataset.sound); }
 function playSign(id) {
   const b = $(`[data-sound="${CSS.escape(id)}"] .pp-play`, projBox), p = projPlayers.get(id), on = !!p && !p.paused && !p.ended;
   if (b) { b.textContent = on ? '❚❚' : '▶'; b.classList.toggle('on', on); b.setAttribute('aria-label', b.getAttribute('aria-label').replace(/^\w+/, on ? 'Pause' : 'Play')); }
@@ -9151,7 +9413,7 @@ function finishStart() {
   // photos no note refers to any more (kept 3 days so Undo can bring them back)
   const refs = new Set();
   for (const n of all) for (const id of mediaOf(n)) refs.add(id);
-  if (loaded) setTimeout(() => { for (const n of all) for (const id of mediaOf(n)) refs.add(id); cleanMedia(refs); }, 4000);
+  if (loaded) setTimeout(() => { tidySaid(); H.wireHear(hearing); for (const n of all) for (const id of mediaOf(n)) refs.add(id); cleanMedia(refs); }, 4000);
 
   if (F.IN_PROGRAM) {
     // the program downloads a new version by itself; Update restarts into it (closing Notesmith does too)

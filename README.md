@@ -259,6 +259,11 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - Notesmith only ever reads the files: a preview is built from the file's contents and nothing in a file runs. The copy and export list the files by name, and a backup carries each file's last version, up to 25 MB each.
 - **A big area to write in, on the journal and pages (iPad).** Under the day's lines there's a large lined area to write in with Apple Pencil (Scribble), as much as you like. What's written there goes on the day (or page) as new lines when you tap **↵ Add**, press Return, or tap anywhere else; each line written is a line of the day (Shift+Return starts another line in the area).
 - **🎙 Record sound** (a meeting, a site walk, a thought): **🎙 Record** in the toolbar (on the iPad, 🎙 at the top; or ⋯ › 🎙 Record sound). A bar shows the time and how loud it is, with **Pause**, **Stop** and ✕ (throw it away). Stopped, the recording goes on the page as a sound file named for the note (*OAC Meeting #14 – recording 2026-12-10 10.02.m4a*) and plays there. On a day or a page (📅 Today…), it's a line of its own that plays there, and goes to your other devices; its ⋯ renames it, saves or shares a copy, or deletes it. In the Windows program it's saved in **Documents › Notesmith › Recordings** and linked like any file, so it goes with the minutes by email and in the PDF. What's recorded is kept every few seconds: if the app closes or the iPad sleeps mid-recording, Notesmith offers to keep it the next time it opens. The iPad keeps its screen on while recording; it can't record with Notesmith in the background.
+- **📝 Recordings typed out** (by the Windows program, for every device): under a recording on the laptop, tap **📝 Type out what was said** once. It downloads the speech files (488 MB, one time), and from then on recordings made in Notesmith, on any of your devices, are typed out there by themselves and the words sync. The sound isn't sent to any speech service: the laptop does it. A sound file you added yourself is typed out when you ask.
+  - **What was said** is under the player, folded to its first words. Opened, each line has its time: tap one and it plays from there. With a line picked: **＋ To-do** or **＋ Note** (on a day or page), **＋ Action item** or **＋ Notes** under a topic (in an agenda or minutes), and ⋯ to fix the words (a name that's wrong is fixed wherever else it was said in that recording), copy, or type it out again.
+  - It gets names and trade terms wrong now and then, so read it against the sound before it goes in the minutes. It doesn't say who's talking.
+  - **Search** finds what was said (🎙 and the time) and opens the recording at that line.
+- **▶ Hear the moment you wrote something:** write while it records (a day, a page, notes in an agenda, action items). Afterwards the line has **▶ 0:12** (in an agenda or minutes, when the cursor is on it): tap it and the recording plays from a few seconds before you wrote it. What you wrote is listed among what was said too (✎). It works without the typing out, on every device.
 - **Search shows the very lines your words are on**, the latest first: in a project (**🔍** on its page), or everywhere (**Ctrl+K**, 🔍 on a day or page, or type in the list's search box and press Enter).
   - It looks in the minutes, topic by topic, action items and their notes, notes, pages, journal days, photo descriptions, file names, RFIs, submittals and changes, and the text added to handwriting.
   - **Tap a line** and its document opens there, with the line lit up. Open the search again and it's as you left it.
@@ -352,6 +357,8 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `about.html`, `privacy.html` | What Google wants an app to have: a page about it, and its privacy policy |
 | `js/merge.js` | Two devices' versions of a document put together |
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
+| `js/said.js` | What was said in a recording and what was written during it: the list under the player, and which line was written when |
+| `js/hear.js` | Reading the sound of a recording, and handing it to the Windows program to type out |
 | `js/find.js` | Search: which lines have the words, and how they're shown; and every line that says a page's name |
 | `js/dayview.js` | A day as one project sees it: its lines, and putting what's written back among the others |
 | `js/pages.js` | 📄 Pages: all of them on one screen, and what a page shows under it |
@@ -359,7 +366,7 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
 | `js/ui.js` | Dialogs, menus, the Undo note |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline use and the Home Screen icon |
-| `desktop/` | The Windows program: its window, files by where they are, opening them in their own program, PDFs, email through Outlook, updates |
+| `desktop/` | The Windows program: its window, files by where they are, opening them in their own program, PDFs, email through Outlook, updates; `speech.js` (the speech files) and `typist.js` (typing out a recording), `check.js` (run before each release) |
 
 ## How notes are stored
 
@@ -395,6 +402,7 @@ node tests/run.test.js                  # running a meeting, and the companies
 node tests/find.test.js                 # searching
 node tests/pages.test.js                # pages, links and Markdown in notes
 node tests/today.test.js                # Today, pages and what they gather, by project
+node tests/said.test.js                 # what was said in a recording, and what was written during it
 node tests/dayview.test.js              # a project's lines of a day, thousands of random edits (no browser)
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
@@ -408,6 +416,11 @@ The Windows program has its own tests, run in the real program (Electron) with r
 ```sh
 (cd desktop && npm install)
 xvfb-run node tests/program.test.js     # on Windows or a Mac: node tests/program.test.js
+xvfb-run node tests/typeout.test.js      # typing recordings out in the program (with stand-ins for the speech files)
 ```
 
 Scribble can't be automated, so try it by hand on a real iPad before each release.
+
+## Credits
+
+- Typing out recordings: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) with NVIDIA's speech model [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted to ONNX and made smaller (int8) by the sherpa-onnx project. Notesmith downloads the model from sherpa-onnx's releases; it isn't part of this repository.

@@ -155,3 +155,5 @@ export async function leftover() {
 }
 export const dropLeftover = () => media.delete(DRAFT).catch(() => {});
 export const recClock = () => clock(elapsed());
+/** How far the recording is, in seconds. */
+export const recSeconds = () => elapsed() / 1000;
