@@ -25,6 +25,13 @@ contextBridge.exposeInMainWorld('notesmithDesktop', {
     send: (m) => ipcRenderer.send('speech', m),
     on: (cb) => ipcRenderer.on('speech', (_e, m) => cb(m)),
   },
+  // a quick note from any program: what its box shows, and the line written there
+  quick: {
+    info: () => ipcRenderer.invoke('quick-info'),
+    set: (s) => ipcRenderer.invoke('quick-set', s),
+    onAsk: (cb) => ipcRenderer.on('quick-ask', () => ipcRenderer.send('quick-say', cb())),
+    onLine: (cb) => ipcRenderer.on('quick-line', async (_e, l) => { let d; try { d = await cb(l); } catch { d = null; } ipcRenderer.send('quick-done', d); }),
+  },
   info: () => ipcRenderer.invoke('info'),
   onUpdate: (cb) => ipcRenderer.on('update-ready', (_e, v) => cb(v)),
   installUpdate: () => ipcRenderer.invoke('install-update'),

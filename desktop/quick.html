@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Notesmith: quick note</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { padding: 14px 16px; border: 2px solid #8b4a1f; background: #fffdf6; color: #2b2119; font: 15px/1.4 "Segoe UI", system-ui, sans-serif; overflow: hidden; -webkit-user-select: none; user-select: none; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  header { display: flex; align-items: center; gap: 8px; -webkit-app-region: drag; }
+  header > * { -webkit-app-region: no-drag; }
+  #proj { max-width: 62%; padding: 5px 12px; border: 0; border-radius: 999px; background: #d9ecd9; color: #23582f; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #proj.none { background: #ece6da; color: #5b5147; }
+  .day { color: #6b6b70; font-size: 13px; -webkit-app-region: drag; }
+  #x { margin-left: auto; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: #6b6b70; }
+  #x:hover { background: #efe8da; }
+  #line { display: block; width: 100%; margin: 11px 0 10px; padding: 9px 12px; border: 1px solid #c9bda9; border-radius: 9px; background: #fff; color: inherit; font: 17px/1.35 "Segoe UI", system-ui, sans-serif; -webkit-user-select: text; user-select: text; }
+  #line:focus, button:focus-visible { outline: 2px solid #2f5fa8; outline-offset: 1px; }
+  footer { display: flex; align-items: center; gap: 8px; color: #6b6b70; font-size: 13px; }
+  footer label { display: flex; align-items: center; gap: 7px; color: #2b2119; cursor: pointer; }
+  footer input { width: 17px; height: 17px; accent-color: #8b4a1f; }
+  #say { margin-left: auto; } #say.ok { color: #23582f; font-weight: 600; } #say.bad { color: #a3261c; font-weight: 600; }
+  kbd { padding: 1px 6px; border: 1px solid #c9bda9; border-radius: 5px; background: #fff; font: 12px "Segoe UI", system-ui, sans-serif; }
+  #list { margin: 10px 0 0; padding: 4px; max-height: 300px; overflow: auto; border: 1px solid #d9cfbd; border-radius: 9px; background: #fff; }
+  #list[hidden] { display: none; }
+  #list button { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; text-align: left; }
+  #list button[aria-selected="true"] { background: #d9ecd9; font-weight: 600; } #list button:hover, #list button:focus { background: #efe8da; }
+</style>
+<body>
+<header><button type="button" id="proj" aria-haspopup="listbox" aria-expanded="false"></button><span class="day">· Today</span><button type="button" id="x" aria-label="Close" title="Close (Esc)">✕</button></header>
+<input id="line" aria-label="Quick note" placeholder="Write a line…" autocomplete="off" maxlength="2000">
+<footer><label><input type="checkbox" id="task"> Make it a task</label><span id="say" role="status"><kbd>Enter</kbd> adds it</span></footer>
+<div id="list" role="listbox" aria-label="Project" hidden></div>
+<script src="quick-box.js"></script>
+</body>
+</html>

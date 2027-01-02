@@ -35,6 +35,7 @@ export const navHTML = (d) => `<button type="button" class="rn-go" data-run="pre
 /** The box that comes up to write an action item or a decision in. */
 export const addHTML = (d) => `<div class="rn-a" role="dialog" aria-label="${d.kind === 'item' ? 'New action item' : 'Decision'}"><div class="rn-ah"><b>${d.kind === 'item' ? 'New action item' : 'Decision'}</b><span>${esc(d.head)}</span><button type="button" class="rn-x" aria-label="Close">✕</button></div>
   <textarea class="rn-text" rows="2" placeholder="${d.kind === 'item' ? 'What needs to be done' : 'What was decided'}" aria-label="${d.kind === 'item' ? 'What needs to be done' : 'What was decided'}" autocapitalize="sentences"></textarea>
-  ${d.kind === 'item' ? `<div class="rp-chips rn-own" role="group" aria-label="Responsible">${d.people.map((p) => `<button type="button" class="rp-chip" data-own="${esc(p)}" aria-pressed="false">${esc(p)}</button>`).join('')}</div>
+  ${d.kind === 'item' ? '' : '<div class="rn-by">Who approved it</div>'}<div class="rp-chips rn-own" role="group" aria-label="${d.kind === 'item' ? 'Responsible' : 'Who approved it'}">${d.people.map((p) => `<button type="button" class="rp-chip" data-own="${esc(p)}" aria-pressed="false">${esc(p)}</button>`).join('')}</div>
+  ${d.kind === 'item' ? `
   <div class="rp-chips rn-dues" role="group" aria-label="Target">${d.dues.map(([l, v]) => `<button type="button" class="rp-chip" data-due="${esc(v)}" aria-pressed="false">${esc(l)}</button>`).join('')}<label class="rp-chip rn-date">📅 <span>Date…</span><input type="date" aria-label="Target: a date"></label></div>` : ''}
   <div class="rn-af"><button type="button" class="rn-x">Cancel</button><button type="button" class="p rn-add">Add</button></div></div>`;
