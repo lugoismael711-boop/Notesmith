@@ -1568,8 +1568,8 @@ html.desktop #bottombar button:hover { background: rgba(0, 0, 0, 0.06); }
 #note-pane[data-type="journal"] .note-head, #note-pane[data-type="journal"] #blocks,
 #note-pane[data-type="journal"] #bottombar, #note-pane[data-type="journal"] #note-folder,
 #note-pane[data-type="page"] .note-head, #note-pane[data-type="page"] #blocks, #note-pane[data-type="page"] #bottombar { display: none; }
-#note-pane[data-type="project"] #note-page > :not(#note-proj), #note-pane[data-type="meetings"] #note-page > :not(#note-meets), #note-pane[data-type="company"] #note-page > :not(#note-co), #note-pane[data-type="pages"] #note-page > :not(#note-pages), #note-pane:is([data-type="project"], [data-type="meetings"], [data-type="company"], [data-type="pages"]) #bottombar,
-#note-pane:is([data-type="project"], [data-type="meetings"], [data-type="company"], [data-type="pages"]) :is(#undo, #redo, #note-menu) { display: none; }
+#note-pane[data-type="project"] #note-page > :not(#note-proj), #note-pane[data-type="meetings"] #note-page > :not(#note-meets), #note-pane[data-type="company"] #note-page > :not(#note-co), #note-pane[data-type="pages"] #note-page > :not(#note-pages), #note-pane[data-type="brief"] #note-page > :not(#note-brief), #note-pane:is([data-type="project"], [data-type="meetings"], [data-type="company"], [data-type="pages"], [data-type="brief"]) #bottombar,
+#note-pane:is([data-type="project"], [data-type="meetings"], [data-type="company"], [data-type="pages"], [data-type="brief"]) :is(#undo, #redo, #note-menu) { display: none; }
 #note-journal { margin: 4px 0 40px; color: var(--note-ink); font: calc(var(--fs) * 1)/1.55 var(--note-font); }
 .jn-nav { display: flex; align-items: center; gap: 6px; margin: 0 0 14px; }
 .jn-day { margin: 0; font: 700 min(calc(var(--fs) * 1.35), 40px)/1.25 var(--note-font); color: var(--note-ink); }
@@ -1644,6 +1644,7 @@ html.phone .jn-photo { --h: 128px; }
 /* where a line went: → OAC #15; and a decision, with who approved it */
 .jn-sent { flex: none; align-self: flex-start; margin: 3px 0 0 6px; padding: 2px 9px; border-radius: 999px; background: #dfe7f5; color: #2b4a80; font: 600 12px/1.5 var(--font); white-space: nowrap; }
 .jn-decb { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #6a4b8a; color: #fff; font: 600 12px/1.5 var(--font); vertical-align: 1px; }
+.jn-delb { background: #9a4a12; }
 .jn-items .jn-decb { cursor: pointer; }
 .jn-decby { color: #6b6b70; font: 13px/1.4 var(--font); white-space: nowrap; }
 .jn-help { margin: 18px 0 0; font: 12px/1.5 var(--font); color: #6b6b70; }
@@ -2263,7 +2264,7 @@ body.running #toast { top: calc(58px + env(safe-area-inset-top)); bottom: auto; 
 .co-g { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 8px 0 2px; } .co-g:not(:first-of-type) { margin-top: 6px; border-top: 1px solid rgba(0, 0, 0, 0.14); } .co-g > span { flex: none; font-size: 13px; color: #5f5f64; }
 .co-p { min-width: 0; text-align: left; font: 700 14px/1.4 var(--font); color: #2b2b2e; overflow-wrap: anywhere; } button.co-p { min-height: 32px; color: var(--accent); }
 #note-co .pp-p { flex-wrap: wrap; } #note-co .pp-p .pp-mail { order: 1; } .co-n { margin-left: 4px; font-weight: 600; color: #6b6b70; }
-#note-pane:is([data-type="company"], [data-type="pages"]) #rec-top { display: none; }
+#note-pane:is([data-type="company"], [data-type="pages"], [data-type="brief"]) #rec-top { display: none; }
 .co-tel { flex: 1 0 100%; order: 2; margin-top: -4px; padding: 8px 0 12px; font: 600 14px/1.3 var(--font); color: var(--accent); text-decoration: none; white-space: nowrap; }
 .co-on { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 2px; padding-top: 10px; border-top: 1px solid rgba(0, 0, 0, 0.08); } .co-on > span { font: 600 13px/1.3 var(--font); color: #5f5f64; margin-right: 2px; }
 #note-co .pp-d b.late { margin-right: 8px; color: var(--danger); }
@@ -2324,6 +2325,8 @@ body.frozen #blocks .sd { pointer-events: auto; }
 /* who approved a decision; the quick note's settings */
 .rn-by { margin: 10px 0 0; font: 600 13px/1.4 var(--font); color: #6b6b70; }
 .dc-on { max-width: 190px; }
+.dl-two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; } .dl-two .info-input { width: 100%; }
+.rl-tot span small { display: block; font-weight: 400; color: #5f5f64; }
 .dc-dlg textarea { resize: vertical; }
 .qn-stay { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 4px; cursor: pointer; }
 .qn-stay input { flex: none; width: 20px; height: 20px; margin-top: 1px; }
@@ -2389,3 +2392,16 @@ html.phone .note-bar .icon { min-width: 40px; padding-left: 4px; padding-right: 
 .t-email { background: #d3e7e1; color: #1c5547; } html.aged .t-email { background: #c6d8c9; color: #2b5040; }
 #note-record.is-mail { cursor: default; } .ml-p { color: inherit; text-decoration: underline; text-decoration-color: rgba(0, 0, 0, 0.25); text-underline-offset: 2px; } .ml-p:hover { color: var(--accent); }
 .mail-here { box-shadow: inset 0 0 0 2px var(--accent) !important; background: rgba(26, 86, 219, 0.1) !important; } #note-proj.mail-here { border-radius: 12px; background: rgba(255, 255, 255, 0.35) !important; }
+
+/* ---------- brief me: one page before a meeting ---------- */
+#note-brief { max-width: 820px; padding: 4px 0 34px; font: 15px/1.45 var(--font); color: #2b2b2e; } #note-brief[hidden] { display: none; }
+#note-brief > .pp-c + .pp-c { margin-top: 12px; } .br-pill { background: #f3e3c3; color: #6b4410; }
+.br-when { margin: 2px 0 12px; font-size: 15.5px; color: #3f3f44; } .br-n { margin-left: 4px; font-weight: 600; color: #6b6b70; } .br-ok { color: #1a5f33; }
+.br-who { margin: 16px 2px 0; font-size: 14px; color: #4a4a4d; } .br-who b { margin-right: 4px; color: #2b2b2e; }
+.jn-brief { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; margin: -2px 0 10px; padding: 8px 14px; border-radius: 12px; background: #dcecf0; border: 1px solid #a9cbd4; color: #24363c; font: 15px/1.35 var(--font); text-align: left; }
+.jn-brief b { font-weight: 700; } .jn-brief em { flex: none; font-style: normal; font-weight: 600; color: var(--accent); }
+.mt-brief { position: relative; z-index: 1; grid-column: 2; grid-row: 1; justify-self: end; align-self: end; height: 23px; padding: 0 10px; border-radius: 99px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.22); background: rgba(255, 255, 255, 0.5); font: 600 12.5px/23px var(--font); color: var(--accent); white-space: nowrap; }
+.mt-brief::after { content: ''; position: absolute; inset: -9px -5px; } .mt-r:has(.mt-brief) .mt-n { grid-column: 2; grid-row: 1; } .mt-r:has(.mt-brief) .mt-n small { margin-top: 4px; }
+@container (min-width: 620px) { .mt-brief { align-self: center; height: 30px; line-height: 30px; padding: 0 12px; } .mt-r:has(.mt-brief) .mt-n { padding-right: 88px; } .mt-r:has(.mt-brief) .mt-n small { margin-top: 0; } }
+.pp-next .br-go { background: none; color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+@media (max-width: 599px) { .pp-next:has(.br-go) .pp-g { flex: 1 1 50%; } .pp-next .wt-mail.br-go, .pp-next .br-go + .wt-mail { flex: 1 1 40%; } }
