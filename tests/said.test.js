@@ -1,6 +1,6 @@
 // What was said in a recording, and what was written while it was made: under its player, in search, on every device.
 // (Typing it out is done by the Windows program: tests/program.test.js.)
-// Run: node tests/said.test.js [lines] [box] [live] [touch] [sync]  (with the app served on URL)
+// Run: node tests/said.test.js [lines] [box] [live] [write] [touch] [sync]  (with the app served on URL)
 const { chromium, devices } = require('playwright');
 const URL_ = process.env.URL || 'http://localhost:8765/', OUT = process.env.OUT;
 let failed = 0;
@@ -41,6 +41,37 @@ const now = (p, sel = 'audio') => p.evaluate((s) => { const a = document.querySe
 const ahead = (p, s) => p.evaluate((s) => { const was = window.__now || Date.now; window.__now = was; window.__by = (window.__by || 0) + s * 1000; Date.now = () => was() + window.__by; }, s);      // (time goes by)
 
 const parts = {
+  /** Writing next to a recording: it's never written in, and nothing is lost. */
+  async write(browser) {
+    for (const [name, o] of [['iPhone', devices['iPhone 13']], ['computer', PC]]) {
+      const { c, p, errs } = await start(browser, o, { prefs: { lastProject: 'Maple St' }, at: '#/n/d0' }), phone = name === 'iPhone', tap = (s) => (phone ? p.tap(s) : p.click(s)), has = (sel) => `.jn-items .jn-item${sel}`;
+      const T = () => note(p, 'd0').then((n) => n.items.map((x) => '-'.repeat(x.indent) + x.text.replace(/\[Recording[^\]]*\]\(sound:[\w-]+\)/, '🎙'))), M = ' [[Maple St]]', seen = () => p.$$eval('.jn-items .jn-item', (l) => l.map((x) => (x.querySelector('.jn-ta') ? '▌' + x.querySelector('.jn-ta').value : x.querySelector('.jn-sound') ? '🎙' : x.querySelector('.jn-md').textContent)));
+      const base = ['Door too small' + M, 'TODO Price it' + M, '🎙' + M, 'Written later' + M], wait = () => p.waitForTimeout(120); await p.waitForSelector(has(' .jn-sound'));
+      await p.locator(has(':has(.jn-sound) .jn-dot')).click(); await wait(); ok(J(await seen()) === J(['Door too small', 'Price it', '🎙', '▌', 'Written later']), `${name}: a tap by a recording starts a line under it`, await seen());
+      await p.keyboard.type('Ask for'); await p.keyboard.press('Enter'); await p.keyboard.type('the wider door'); await wait(); ok(J(await T()) === J([...base.slice(0, 3), 'Ask for' + M, 'the wider door' + M, base[3]]), `${name}: Enter goes on to the next`, await T());
+      await p.evaluate(() => document.activeElement.setSelectionRange(0, 0)); await p.keyboard.press('ArrowUp'); await p.evaluate(() => document.activeElement.setSelectionRange(0, 0)); await p.keyboard.press('Backspace'); await wait(); ok(J(await T()) === J([...base.slice(0, 3), 'Ask for' + M, 'the wider door' + M, base[3]]) && J((await seen())[3]) === J('▌Ask for'), `${name}: Backspace at its start doesn't eat into the recording`, [await T(), await seen()]);
+      await p.keyboard.press('ArrowUp'); await wait(); ok((await seen())[1].startsWith('▌TODO Price'), `${name}: ↑ goes past the recording, to the line over it`, await seen()); await p.keyboard.press('End'); await p.keyboard.press('ArrowDown'); await wait(); ok((await seen())[3] === '▌Ask for', `${name}: and ↓ back`, await seen());
+      await p.evaluate(() => document.activeElement.blur()); await tap('.jn-smore'); await p.waitForSelector('.menu'); await tap('.menu [data-v="up"]'); await wait(); ok((await T())[1] === '🎙' + M && (await seen())[1] === '🎙', `${name}: its ⋯ moves it`, await T()); await tap('.jn-smore'); await tap('.menu [data-v="down"]'); await wait();
+      // deleted: all of its line goes, and Enter makes lines there as anywhere
+      await p.evaluate(() => { const t = document.querySelector('#toast'); t.innerHTML = '<span>Recording saved here: tap ▶ to play it</span>'; t.hidden = false; }); await tap('.jn-smore'); await p.waitForSelector('.menu'); await wait(); ok(await p.evaluate(() => { const r = document.querySelector('.menu [data-v="del"]').getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 3, r.top + r.height / 2).closest('.menu'); }), `${name}: a message isn't in the way of Delete`); await tap('.menu [data-v="del"]'); await wait();
+      ok(J(await T()) === J([base[0], base[1], 'Ask for' + M, 'the wider door' + M, base[3]]) && !(await seen()).some((x) => /Maple/.test(x)), `${name}: deleted, nothing of its line is left`, [await T(), await seen()]); await p.locator(has(':last-child .jn-md')).click(); await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.type('My note'); await p.keyboard.press('Enter'); await p.keyboard.type('Another'); await wait(); ok(J((await T()).slice(-3)) === J([base[3], 'My note' + M, 'Another' + M]) && !(await p.$('.jn-ac:not([hidden])')), `${name}: notes written after it, with Enter, are all there`, await T());
+      ok(await p.evaluate(() => document.querySelector('#toast').hidden), `${name}: “Recording deleted · Undo” is gone once you write: it would undo that`); await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(700); await p.goto('about:blank'); await p.goto(URL_ + '#/n/d0'); await p.waitForSelector(has('')); await wait(); ok((await T()).slice(-1)[0] === 'Another' + M, `${name}: and after it's opened again`, await T()); ok(!errs.length, `${name}: no errors`, errs); await c.close();
+    }
+    {          // the only thing on the day; what was under it; a line it left before this was put right
+      const { c, p, errs } = await start(browser, PC, { prefs: { lastProject: 'Maple St' }, at: '#/n/d0' }), put = (items) => p.evaluate((items) => { const n = window.__notesmith.notes.find((x) => x.id === 'd0'); n.items = items; }, items), T = () => note(p, 'd0').then((n) => n.items.map((x) => '-'.repeat(x.indent) + x.text)), del = async () => { await p.click('.jn-smore'); await p.click('.menu [data-v="del"]'); await p.waitForTimeout(120); }, again = async (items) => { await put(items); await go(p, '#/pages'); await go(p, '#/n/d0'); };
+      await again([{ id: 'a', text: '[Recording](sound:r1) [[Maple St]]', indent: 0 }]); await del(); ok(J(await T()) === J(['']), 'the only thing on the day: an empty line is left', await T());
+      await again([{ id: 'z', text: 'Theirs [[Pier 9]]', indent: 0 }, { id: 'a', text: '[Recording](sound:r1) [[Maple St]]', indent: 0 }, { id: 'b', text: 'TODO Order it', indent: 1 }, { id: 'c', text: 'From Ray', indent: 2 }]); await del(); ok(J(await T()) === J(['Theirs [[Pier 9]]', 'TODO Order it [[Maple St]]', '-From Ray']), 'what was under it stays, in the same project', await T());
+      await again([{ id: 'a', text: 'Call [[Maple St]]', indent: 0 }, { id: 'b', text: '[[Maple St]]', indent: 0 }]); await p.click('.jn-items .jn-item:last-child .jn-md'); await p.keyboard.type('My note'); await p.keyboard.press('Enter'); await p.keyboard.type('Two'); await p.waitForTimeout(100); ok(J(await T()) === J(['Call [[Maple St]]', 'My note [[Maple St]]', 'Two [[Maple St]]']), 'a name left on a line by itself is an empty line to write on', await T()); ok(!errs.length, 'no errors', errs); await c.close();
+    }
+    {          // typing with no pause in it, and the app closed on a sudden
+      const { c, p } = await start(browser, PC, { prefs: { lastProject: 'Maple St' }, at: '#/n/d0' }); await p.click('.jn-items .jn-item:last-child .jn-md'); await p.keyboard.press('End'); await p.keyboard.press('Enter'); for (let t = Date.now(); Date.now() - t < 3600;) { await p.keyboard.type('on '); await p.waitForTimeout(60); }
+      const kept = await p.evaluate(async () => { const db = await new Promise((r) => { const q = indexedDB.open('notesmith'); q.onsuccess = () => r(q.result); }), n = await new Promise((r) => { const q = db.transaction('notes').objectStore('notes').get('d0'); q.onsuccess = () => r(q.result); }); return n.items[n.items.length - 1].text; }); ok(/^(on ){8}/.test(kept), 'typing without a pause is saved as it goes', kept); await c.close();
+    }
+    {          // stopped while a line is being written
+      const { c, p } = await start(browser, devices['iPhone 13'], { prefs: { lastProject: 'Maple St' }, at: '#/n/d0' }); await p.tap('#rec-top'); await p.waitForSelector('#rec-bar'); await p.tap('.jn-newline'); await p.keyboard.type('While it records'); await p.keyboard.press('Enter'); await p.evaluate(() => document.querySelector('.rec-stop').click()); await p.waitForFunction(() => document.querySelectorAll('.jn-sound').length === 2); await p.waitForTimeout(150); await p.keyboard.type('And on'); await p.waitForTimeout(100);
+      const l = (await note(p, 'd0')).items.map((x) => x.text.replace(/\[Recording[^\]]*\]\(sound:[\w-]+\)/, '🎙')); ok(J(l.slice(-3)) === J(['While it records [[Maple St]]', '🎙 [[Maple St]]', 'And on [[Maple St]]']), 'it’s put over the line you’re on, and you go on writing', l); await c.close();
+    }
+  },
   /** Which line was written when, as a document is changed (no page needed: js/said.js by itself). */
   async lines(browser) {
     const { c, p } = await start(browser, PC, { seeded: false });

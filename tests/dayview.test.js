@@ -25,14 +25,16 @@
   ok(J(go(d, (v) => v.splice(0, 3))) === J(['Dentist at 3', '-Bring the form', 'Crane [[Pier 9]]']), 'deleting them all leaves everyone else’s');
   ok(J(go(d, (v) => { v[2].text = ''; })) === J(['Call the super [[Maple St]]', '-He’s out Friday', 'Dentist at 3', '-Bring the form', 'Crane [[Pier 9]]']), 'an empty line isn’t kept');
   ok(J(go(L(''), (v) => v.push({ id: 'n', text: 'First', indent: 0 }))) === J(['First [[Maple St]]']), 'the first line of an empty day');
+  ok(J(say(take(L('[[Maple St]]', '-Under it', '[[Maple St]]', '[[Maple St]]Door', '[[Maple St]] door'), V))) === J(['[[Maple St]]', '-Under it', '', 'Door', '[[Maple St]] door']), 'only its name and nothing under it: an empty line; words right up against the name are shown without it', say(take(L('[[Maple St]]', '-Under it', '[[Maple St]]', '[[Maple St]]Door', '[[Maple St]] door'), V)));
 
   const N = +process.argv[2] || 15000, W = ['flue', 'TODO call', 'DONE pay', '# Head', 'see [[Boilers]]', 'at [[Maple St]] today', '[[Maple St]]', 'x [[Pier 9]]', '#tag', '', 'TODO ', 'two  '];
   let uid = 0, same = null, others = null, ours = null;
   const day = () => { let ind = 0; return Array.from({ length: 1 + r(9) }, (_, i) => { ind = i ? r(Math.min(ind + 1, 3) + 1) : 0; const w = W[r(W.length)]; return { id: 'i' + ++uid, text: w + (w && r(3) === 0 ? ' [[Maple St]]' : ''), indent: ind }; }); };
+  const only = (t) => t.trim() === `[[${V}]]`, said = (l) => l.filter((x, i) => { if (blank(x.text)) return false; if (!only(x.text)) return true; for (let k = i + 1; k < l.length && l[k].indent > x.indent; k++) if (!blank(l[k].text)) return true; return false; });          // (a line with only the project's name, and nothing under it, is an empty one)
   const end = (v, i) => { let k = i + 1; while (k < v.length && v[k].indent > v[i].indent) k++; return k; };
   for (let t = 0; t < N; t++) {
     const d0 = day(), ids = filedIds(d0, V), v = take(d0, V), known = new Set(v.map((x) => x.id)), back = putBack(copy(d0), V, v, known);
-    if (![...d0].some((x) => ids.has(x.id) && blank(x.text)) && J(back) !== J(d0)) same = same || [say(d0), say(back)];
+    if (!v.some((x) => blank(x.text)) && J(back) !== J(d0)) same = same || [say(d0), say(back)];
     let cur = copy(d0);
     for (let s = 0; s < 4; s++) {
       const op = r(6), i = r(v.length || 1);
@@ -48,7 +50,7 @@
       cur = putBack(cur, V, v, known);
       const now = filedIds(cur, V), after = cur.filter((x) => theirs.has(x.id)).map((x) => [x.id, x.text, x.indent]);
       if (J(before) !== J(after) || before.some((x) => now.has(x[0])) || new Set(cur.map((x) => x.id)).size !== cur.length) others = others || [say(d0), say(v), say(cur)];
-      if (J(take(cur, V).filter((x) => !blank(x.text)).map((x) => [x.id, x.text])) !== J(v.filter((x) => !blank(x.text)).map((x) => [x.id, x.text]))) ours = ours || [say(d0), say(v), say(cur), say(take(cur, V))];
+      if (J(said(take(cur, V)).map((x) => [x.id, x.text])) !== J(said(v).map((x) => [x.id, x.text]))) ours = ours || [say(d0), say(v), say(cur), say(take(cur, V))];
     }
   }
   console.log(`${N} made-up days, four changes each`);

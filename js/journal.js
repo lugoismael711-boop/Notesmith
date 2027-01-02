@@ -123,6 +123,8 @@ export const soundLink = (id, name) => `[${String(name).replace(/[[\]\n]/g, ' ')
 /** The recordings on a line: [{ id, name }], and the line without them. */
 export const soundsIn = (text) => [...String(text || '').matchAll(SOUND_RE)].map((m) => ({ id: m[2], name: m[1] }));
 export const noSounds = (text) => noPhotos(String(text || '').replace(SOUND_RE, ' ')).replace(/ {2,}/g, ' ');
+/** A recording with no words of its own (the name it's filed by isn't any): its line isn't one to write on. What's written by it goes under it. */
+export const soundOnly = (text) => soundsIn(text).length > 0 && !noSounds(text).replace(/#?\[\[[^\]]*\]\]/g, '').trim();
 
 // ---------- photos ----------
 // [Boiler room, north wall](photo:id/133/202701021042/first): a photo or sketch under its line. 133: how wide it is for its height (in
@@ -471,9 +473,20 @@ export function wireJournal(box, getCtx) {
   /** A line as it's kept, of the words in the box. */
   const full = (v) => (editing ? withPhotos(v, editing.ph) : v);
 
+  /** The line under a recording (and what's under that already), to write on: the empty one there, or a new one. */
+  function under(id) {
+    const c = ctx(), list = items(), i = find(id), k = i + 1 + kidsOf(list, i), next = list[k];
+    if (next && !next.text.trim()) return edit(next.id, 0);
+    const ni = newItem('', list[i].indent);
+    c.change();
+    list.splice(k, 0, ni);
+    redraw(ni.id, 0);
+    c.saved();
+  }
   function edit(id, at = null) {
     const c = ctx(), it = items()[find(id)], li = liOf(id);
     if (!it || !li) return;
+    if (soundOnly(it.text)) return under(id);
     reveal(id);
     if (editing && editing.id === id) { place(editing.ta, at); return; }
     if (editing) commit();
@@ -517,6 +530,26 @@ export function wireJournal(box, getCtx) {
   }
   function fold(id) { if (!folds.delete(id)) folds.add(id); keepFolds(); arrange(ulOf(), items()); }
   /** What the keys and the buttons do to the line being written, with the lines under it. Nothing is drawn again, so the keyboard stays up. */
+  /** A line past the one over or under it, with what's under it. False: there's nowhere to go. */
+  function moveLine(i, what) {
+    const list = items(), it = list[i], c = ctx(), ul = ulOf(), li = liOf(it.id), k = kidsOf(list, i), block = list.slice(i, i + k + 1);
+    if (what === 'up') {          // (what it goes past moves, not the line itself: it keeps the cursor)
+      if (i === 0) return false;
+      let j = i - 1; while (j > 0 && list[j].indent > it.indent) j--;
+      c.change(); const past = [...ul.children].slice(j, i), end = ul.children[i + k + 1] || null;
+      for (const x of past) ul.insertBefore(x, end);
+      list.splice(i, k + 1); list.splice(j, 0, ...block);
+    } else {
+      const after = i + k + 1;
+      if (after >= list.length) return false;
+      let j = after + 1; while (j < list.length && list[j].indent > list[after].indent) j++;
+      c.change(); const past = [...ul.children].slice(after, j);
+      for (const x of past) ul.insertBefore(x, li);
+      list.splice(i, k + 1); list.splice(j - k - 1, 0, ...block);
+    }
+    li.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
   function act(what) {
     if (!editing) return false;
     const list = items(), i = find(editing.id), it = list[i], ta = editing.ta, c = ctx(), ul = ulOf(), li = liOf(editing.id);
@@ -533,22 +566,7 @@ export function wireJournal(box, getCtx) {
       for (let j = i; j <= i + k; j++) { list[j].indent += d; ul.children[j].style.setProperty('--ind', list[j].indent); }
       reveal(it.id);
     } else if (what === 'up' || what === 'down') {
-      const block = list.slice(i, i + k + 1);
-      if (what === 'up') {          // (what it goes past moves, not the line itself: it keeps the cursor)
-        if (i === 0) return true;
-        let j = i - 1; while (j > 0 && list[j].indent > it.indent) j--;
-        c.change(); const past = [...ul.children].slice(j, i), end = ul.children[i + k + 1] || null;
-        for (const x of past) ul.insertBefore(x, end);
-        list.splice(i, k + 1); list.splice(j, 0, ...block);
-      } else {
-        const after = i + k + 1;
-        if (after >= list.length) return true;
-        let j = after + 1; while (j < list.length && list[j].indent > list[after].indent) j++;
-        c.change(); const past = [...ul.children].slice(after, j);
-        for (const x of past) ul.insertBefore(x, li);
-        list.splice(i, k + 1); list.splice(j - k - 1, 0, ...block);
-      }
-      li.scrollIntoView({ block: 'nearest' });
+      if (!moveLine(i, what)) return true;
     } else return false;
     arrange(ul, list);
     acClose();
@@ -754,8 +772,9 @@ export function wireJournal(box, getCtx) {
         list.splice(i, 0, newItem('', it.indent));
         redraw(it.id, 0);
       } else {
-        const rest = v.slice(end);
-        it.text = full(v.slice(0, s));
+        const so = [...v.matchAll(SOUND_RE)].find((m) => s > m.index && s < m.index + m[0].length), cut = so ? so.index + so[0].length : s;          // (after a recording, not through it)
+        const rest = v.slice(Math.max(end, cut));
+        it.text = full(v.slice(0, cut));
         let text = rest, at = 0;
         if (t && !t.done && !rest.trim()) { text = t.mark.startsWith('[') ? '[ ] ' : 'TODO '; at = text.length; }   // a task's next line: a task
         const shut = folds.has(it.id) ? children() : 0, ni = newItem(text, it.indent + (children() && !shut && !rest ? 1 : 0));
@@ -771,6 +790,15 @@ export function wireJournal(box, getCtx) {
       if (i === 0) return;
       e.preventDefault();
       if (inFacts.has(list[i - 1].id)) return;
+      if (soundOnly(list[i - 1].text)) {          // under a recording: an empty line goes if there's one after it, and the recording stays as it is
+        if (v.trim() || editing.ph.length || children() || !list[i + 1]) return;
+        const nx = list[i + 1];
+        c.change();
+        list.splice(i, 1);
+        redraw(soundOnly(nx.text) ? null : nx.id, 0);
+        c.saved();
+        return;
+      }
       c.change();
       const prev = list[i - 1], was = noPhotos(prev.text), at = was.length;
       prev.text = withPhotos(was + v, [...photosIn(prev.text), ...editing.ph]);
@@ -779,6 +807,7 @@ export function wireJournal(box, getCtx) {
       c.saved();
     } else if (e.key === 'Delete' && s === v.length && end === s && i + 1 < list.length && !inFacts.has(list[i + 1].id)) {
       e.preventDefault();
+      if (soundOnly(list[i + 1].text)) { if (!v.trim() && !editing.ph.length && !children()) { c.change(); list.splice(i, 1); redraw(); c.saved(); } return; }
       c.change();
       it.text = withPhotos(v + noPhotos(list[i + 1].text), [...editing.ph, ...photosIn(list[i + 1].text)]);
       list.splice(i + 1, 1);
@@ -791,7 +820,8 @@ export function wireJournal(box, getCtx) {
       const d = e.key === 'ArrowUp' ? -1 : 1, lis = ulOf().children;
       if ((e.ctrlKey || e.metaKey) && children()) { e.preventDefault(); if (folds.has(it.id) === d > 0) fold(it.id); return; }      // Ctrl+↑ folds what's under it, Ctrl+↓ opens it
       let j = i + d;
-      while (list[j] && lis[j] && lis[j].hidden) j += d;
+      while (list[j] && ((lis[j] && lis[j].hidden) || soundOnly(list[j].text))) j += d;
+      if (!list[j] && d > 0 && list[i + 1] && soundOnly(list[list.length - 1].text)) { e.preventDefault(); under(list[list.length - 1].id); return; }
       if (!list[j]) return;
       e.preventDefault();
       edit(list[j].id, Math.min(s, list[j].text.length));
@@ -991,17 +1021,19 @@ export function wireJournal(box, getCtx) {
     },
     /** A recording, on a line of its own after the last one. */
     addSound(id, name) {
-      const c = ctx(), list = items(), last = list[list.length - 1], text = soundLink(id, name);
+      const c = ctx(), list = items(), last = list[list.length - 1], text = soundLink(id, name), on = editing && document.activeElement === editing.ta ? { id: editing.id, at: editing.ta.selectionStart } : null;
       if (editing) commit();
       c.change();
       let it = last;
-      if (last.text.trim()) list.push(it = newItem(text, 0)); else last.text = text;
-      redraw();
+      if (last.text.trim()) list.push(it = newItem(text, 0)); else if (on && on.id === last.id) list.splice(list.length - 1, 0, it = newItem(text, 0)); else last.text = text;          // (the empty line you're on stays yours, under it)
+      if (on) redraw(on.id, on.at); else redraw();
       c.saved();
       const li = liOf(it.id);
       if (li) li.scrollIntoView({ block: 'nearest' });
     },
     edit,
+    /** A line moved up or down, from its menu ('up', 'down'). */
+    move(id, what) { const i = find(id); if (i < 0) return; if (editing) commit(); if (moveLine(i, what)) { arrange(ulOf(), items()); ctx().saved(); } },
     /** The buttons over the keyboard: what they do to the line being written (js/app.js). */
     act: (what) => act(what) || (editing && command(what)),
     /** Show a line: scrolled to, and lit up for a moment. */
