@@ -246,11 +246,18 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **Font:** Noteworthy, Bradley Hand, Snell Roundhand, Marker Felt, Chalkboard, American Typewriter, Georgia, Times New Roman, Baskerville or Helvetica. All are built into iPhone and iPad, so nothing downloads.
   - **Font size:** 12 to 48 pt (A− / A+ or pick one).
   - **Ink color:** navy, blue, black, red, green, purple, brown, sepia or iron gall.
-  - **Paper:** classic cream, white, legal pad yellow, engineer green, pale blue or aged parchment.
-  - **Lines:** ruled, grid, dots or plain.
-  - **Line spacing:** Compact (the usual: lines close together, so more fits on the screen), Normal or Roomy.
+  - **Lined paper** and **Graph paper:** below.
+  - **Colors:** a plain paper in cream, white, yellow, pale green, pale blue or aged parchment, with **Lines:** ruled, grid, dots or plain.
+  - **Line spacing:** Narrow (the usual: lines close together, so more fits on the screen), College or Wide.
 
   The first choice of font, ink and paper is the look's own (*Office's own*). New notes start with what you picked last.
+- **Lined paper and graph paper.** In **Aa Style**, for notes, minutes, agendas and the scratch pad. Each note can have its own. What you type sits on the lines, and they go to the bottom of the page.
+  - **Notebook**, **Legal pad** (a double red margin), **Engineer's pad** (faint squares behind the lines) and **Fine lines** (no margin).
+  - **Meeting pad:** a column on the left with a box beside each line, for who said it, a time or a price. Write in it with the Pencil or type in it. Enter goes on to the line, ↑ and ↓ to the next box. It stays beside its line as you add and take out others, search finds it, and it isn't in minutes or agendas you send out.
+  - **Field book:** lines on the left, squares on the right. Sketches and photos go on the squares, beside what you wrote. On the iPad, tap the squares with the Pencil to draw there. On a phone it's all lines.
+  - **Graph paper:** ⅛″, ¼″, ½″ and 1″ boxes. The ⅛″ and ¼″ ones have a darker line every inch. The boxes are their real size on an iPad and an iPhone. A computer can't tell how big its screen is: **Check with a ruler…** (under the graph papers) shows a ruler to match with a real one, once for each computer. Saved as a PDF or printed at 100%, they're their real size too. (Saved, the lined papers keep their color and margin, without the lines.)
+  - The **✍︎ Write** pad on the iPad has the note's paper, as much bigger as your writing is, so two boxes drawn there are two boxes on the page.
+  - **Today and pages:** ⋯ › **Paper…**. Every day shares one (each device its own), and a page has its own. They start with no lines.
 - **Forms use the keyboard.** In Document info and New document, tapping a field brings up the keyboard (you can still write in it with the Pencil).
 - **Each device its own way.**
   - **iPad: writing with Apple Pencil, always on.** The on-screen keyboard never comes up by itself; write with the Pencil, or tap **⌨** when you want the keyboard. The next time Notesmith opens, it's back to the Pencil.
@@ -385,6 +392,7 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 |---|---|
 | `index.html`, `css/app.css` | The screens |
 | `css/looks.css`, `js/looks.js` | The looks: their colors and shapes, and putting one on |
+| `js/papers.js`, `css/papers.css` | The lined papers and the graph paper: their colors in each look, how big an inch is on a screen, and the Meeting pad's column |
 | `css/icons.woff2`, `tools/icons.py` | The line icons of the looks, and the script that makes the font |
 | `js/app.js` | Notes, blocks, text keys, the caret, undo, search, export and backup |
 | `js/lists.js` | Bullets, numbering and indenting |
@@ -458,6 +466,7 @@ node tests/brief.test.js                # the brief before a meeting
 node tests/check.test.js                # checklists you reuse
 node tests/people.test.js               # the project's directory
 node tests/looks.test.js                # every screen in every look, on a computer, an iPad and an iPhone
+node tests/papers.test.js               # the lined papers and the graph paper, measured on pictures of the screen
 node tests/dayview.test.js              # a project's lines of a day, thousands of random edits (no browser)
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
