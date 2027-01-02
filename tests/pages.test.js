@@ -62,7 +62,7 @@ const edit = (p, k) => p.click(`.jn-item >> nth=${k} >> .jn-md`);
     await p.evaluate(() => { location.hash = '#/n/j1'; }); await p.waitForTimeout(200);
 
     console.log('All the pages');
-    await p.click('#new-pages'); await p.waitForSelector('.pg-r');
+    await p.click('#new-pages'); await p.waitForSelector('.pg-r'); await p.click('.pg-list .jn-forb'); await p.click('.menu [data-v="all"]'); await p.waitForSelector('.pp-c:has-text("All pages")');
     ok((await p.$$('.pg-list .pg-r')).length === 2 && /1 link/.test(await p.textContent('.pg-r:has-text("Boiler")')), 'every page, with how many lines link to it');
     ok(/Fire pump 2/i.test(await p.textContent('.pg-list')), 'names linked to that have no page yet', await p.textContent('.pg-list'));
     await p.click('.pg-r:has-text("Roof") .pg-star'); ok(/Favorites/.test(await p.textContent('.pg-list .pp-c >> nth=0')), 'a favorite goes first');

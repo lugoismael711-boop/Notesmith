@@ -14,6 +14,7 @@ import { createPad, inkSVG, SIZES, penSeen, notePen, fingersMode, setFingersMode
 import { photoFromFile, openViewer, openPhotoEditor, ensureThumb } from './photos.js';
 import * as F from './files.js';
 import * as J from './journal.js';
+import * as DV from './dayview.js';
 import * as S from './sync.js';
 import * as FU from './follow.js';
 import * as K from './kinds.js';
@@ -30,7 +31,7 @@ import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.65.0';
+export const VERSION = '1.66.0';
 
 // ---------- state ----------
 
@@ -1345,17 +1346,118 @@ function renderInfo() {
 // A page for each day (js/journal.js). On a computer Notesmith opens on today's page; 📅 Today goes there too.
 
 const journalBox = $('#note-journal');
+
+// Today, the pages and what they gather are one project's: the last one opened (its page, or a document of it), or every
+// project's when that's picked. A day stays one page for all of them: js/dayview.js takes a project's lines out of it, and
+// puts them back. Each device has its own last project.
+let allTogether = false;         // “All projects” was picked: until Today or Pages is tapped again, or a project is opened
+const lastProject = () => projectNamed(pref('lastProject', ''));
+const focusProject = () => (allTogether ? '' : lastProject());
+function nowIn(project) { const p = projectNamed(project); if (!p) return; allTogether = false; if (pref('lastProject', '') !== p) setPref('lastProject', p); }
+/** The project a day is shown for; '' for all its lines. */
+const dayProject = () => { const p = focusProject(); return PR.canTag(p) ? p : ''; };
+let dayView = null;              // { of (the day), project, v (the day with the project's lines), known (the lines shown so far), was (the day's lines, to see if they've changed) }
+const daySign = (n) => JSON.stringify(n.items);
+/** The open page or day; a day as the project sees it. */
+function shownDay() {
+  const p = cur && J.isJournal(cur) ? dayProject() : '';
+  if (!p) { dayView = null; return cur; }
+  J.itemsOf(cur);
+  const was = daySign(cur);
+  if (!dayView || dayView.of !== cur || dayView.project !== p || dayView.was !== was) {
+    const items = DV.take(cur.items, p);
+    dayView = { of: cur, project: p, was, known: new Set(items.map((x) => x.id)), v: { ...cur, project: p, items: items.length ? items : [J.newItem()] } };
+  }
+  return dayView.v;
+}
+function daySaved() {
+  const w = dayView;
+  if (w && w.of === cur) {
+    for (const x of w.v.items) w.known.add(x.id);
+    cur.items = DV.putBack(cur.items, w.project, w.v.items, w.known);
+    w.was = daySign(cur);
+  }
+  save();
+}
+/** The project a line is in: the one it (or a line over it) is filed under, or its page's. For a document: its project. */
+function projectAt(n, itemId = '') {
+  if (!n) return '';
+  if (!J.isOutline(n)) return projectOf(n);
+  const list = J.itemsOf(n), names = allProjects().filter(PR.canTag);
+  for (let i = list.findIndex((x) => x.id === itemId), lvl = Infinity; i >= 0; i--) {
+    if (list[i].indent >= lvl) continue;
+    lvl = list[i].indent;
+    const p = PR.lineProject(list[i].text, names);
+    if (p) return p;
+  }
+  return projectOf(n);
+}
+/** The same for all of its lines at once: id → project (`names`: what a line can be filed under). */
+function projectsIn(n, names = allProjects().filter(PR.canTag)) {
+  const own = projectOf(n), up = [], out = new Map();
+  for (const it of J.itemsOf(n)) {
+    while (up.length && up[up.length - 1].indent >= it.indent) up.pop();
+    const p = PR.lineProject(it.text, names) || (up.length ? up[up.length - 1].p : own);
+    up.push({ indent: it.indent, p }); out.set(it.id, p);
+  }
+  return out;
+}
+/** The project of what's being written, or read: the line's, the document's. */
+function hereProject(line = '') {
+  if (!cur) return curProject || focusProject();
+  const id = line || (J.isOutline(cur) && journalUI.editing ? journalUI.editing.id : '');
+  return projectAt(cur, id) || (J.isJournal(cur) ? dayProject() : '');
+}
+/** Is a line elsewhere the project's (what's shown under a day: from earlier, linked to it)? One on a page for every project is, unless it's filed under another. */
+function lineInView() {
+  const p = cur && J.isJournal(cur) ? dayProject() : '', k = rosterKey(p), filed = new Map();
+  return p ? (n, it) => { if (J.isPage(n)) { const at = rosterKey(projectAt(n, it.id)); return !at || at === k; } if (!filed.has(n)) filed.set(n, DV.filedIds(J.itemsOf(n), p)); return filed.get(n).has(it.id); } : () => true;
+}
+/** How many of the day's lines aren't the project's. */
+const outside = (p) => { const its = DV.filedIds(cur.items, p); return cur.items.filter((x) => !its.has(x.id) && !DV.blank(x.text)).length; };
+/** Under the day, or a page's title: the project it's for, to change it. */
+function projectRow(n) {
+  if (!allProjects().length) return '';
+  const chip = (label, none = false) => `<button type="button" class="jn-forb${none ? ' none' : ''}" aria-haspopup="menu">${none ? '' : '<span aria-hidden="true">🏗</span> '}${esc(label)} <i aria-hidden="true">▾</i></button>`;
+  if (J.isPage(n)) { const p = projectOf(n); return `<div class="jn-for">${chip(p || '＋ Project', !p)}${p ? '' : '<span>A page for every project</span>'}</div>`; }
+  const p = dayProject(), k = p ? outside(p) : 0;
+  return `<div class="jn-for">${chip(p || 'All projects')}${k > 0 ? `<button type="button" class="jn-else">${k} more line${k === 1 ? '' : 's'} outside it ›</button>` : ''}</div>`;
+}
+function showAllProjects() { journalUI.done(); allTogether = true; drawFor(); }
+function drawFor() { renderDay(); if (IS_DESKTOP && !J.journalLines(shownDay()).length) journalUI.focusEnd(); }          // (nothing on it yet: ready to write, as when it's opened)
+/** The project a day is shown for, or a page is in, from a menu. */
+async function pickProject(btn) {
+  const n = cur, page = J.isPage(n), on = page ? projectOf(n) : dayProject(), last = lastProject();
+  if (btn.classList.contains('jn-else')) return showAllProjects();
+  const names = allProjects().filter((x) => page || PR.canTag(x)), order = [...names.filter((x) => x === on || x === last), ...names.filter((x) => x !== on && x !== last)].slice(0, 40);
+  const v = await menu(btn, [{ note: page ? 'This page is for' : 'Show what’s for' }, ...order.map((x) => ({ label: x, value: 'p:' + x, checked: x === on })), { label: page ? 'Every project' : 'All projects', value: 'all', checked: !on }, ...(on ? ['-', { label: `Open ${on}`, value: 'go' }] : [])]);
+  if (!v || cur !== n) return;
+  const to = v.startsWith('p:') ? v.slice(2) : '';
+  if (v === 'go') return goProject(on);
+  if (to === on) return;
+  if (!page) { if (!to) return showAllProjects(); journalUI.done(); nowIn(to); drawFor(); return; }
+  if (pageTaken(n.title, to, n)) return toast(to ? `${to} has a page called “${noteTitle(n)}” already` : `There’s a page called “${noteTitle(n)}” for every project already`);
+  const back = putIn([n], to);
+  if (to) nowIn(to);
+  renderDay(); drawBrain(true);
+  toast(to ? `It’s in ${to} now` : 'It’s for every project now', 'Undo', () => { back(); if (cur === n) { renderDay(); drawBrain(true); } });
+}
+
 const journalCtx = () => ({
-  note: cur, all: () => all, today: () => J.dayKey(),
-  change: (coalesce) => pushUndo(coalesce), saved: () => save(),
-  openDay: (day) => openDay(day), openPage: (title) => openPage(title), searchTag: (tag) => searchFor('#' + tag),
+  note: shownDay(), all: () => all, today: () => J.dayKey(),
+  change: (coalesce) => pushUndo(coalesce), saved: () => daySaved(),
+  head: projectRow, pickProject, inView: lineInView, refs: refsOf,
+  say: (() => { const p = cur && (J.isPage(cur) ? projectOf(cur) : dayProject()); return p && PR.canTag(p) ? (t) => DV.plain(t, p) : null; })(),
+  hint: (n) => (J.isJournal(n) && dayProject() ? `Write today’s notes and tasks for ${dayProject()} here…` : ''),
+  newPage: () => { const p = hereProject(); return p ? `New page in ${p}` : 'New page'; },
+  openDay: (day) => openDay(day), openPage: (title, a) => openPage(title, linkFrom(a)), searchTag: (tag) => searchFor('#' + tag),
   saveOther: (n) => { noteStore.put(JSON.parse(JSON.stringify(n))); renderList(); syncSoon(); },
   syncBadge, openSync: () => syncDialog(),
   mine: () => { mineTicked.clear(); drawMine(); },
   // the project a line is filed under ('' none yet; null: there are no projects)
-  lineTag: (text) => { const names = allProjects().filter(PR.canTag); return names.length ? PR.lineProject(text, names) : null; }, tagLine,
-  pageNames, findLines, openLine, renamePage, openFile: openLinkedFile, soundMenu,
-  showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch(),
+  lineTag: (text) => { const names = allProjects().filter(PR.canTag); return names.length ? PR.lineProject(text, names) || (cur && J.isJournal(cur) ? dayProject() : '') : null; }, tagLine,
+  pageNames: (q) => pageNames(q), findLines, openLine, renamePage, openFile: openLinkedFile, soundMenu,
+  showRefs: (id) => quickSearch('((' + id + '))'), search: () => quickSearch('', J.isJournal(cur) ? dayProject() : projectOf(cur)),
   // a big area to write in with the Pencil, on the iPad; elsewhere you type on the lines
   writePad: () => PENCIL, brain: () => drawBrain(), addAlias: () => otherNames(), star: () => starPage(cur), writing: (on) => lineBar(on), phone: IS_PHONE, inputMode: () => (kbdOn() ? 'text' : 'none'),
 });
@@ -1403,13 +1505,38 @@ function lineById(id) {
   return null;
 }
 J.setLineFinder((id) => { const r = lineById(id); return r ? r.item.text : null; });
-/** [[ suggestions: pages, documents and tags whose names have what's typed. */
+/**
+ * The page a link leads to, from something in `project`: the project's page with that name (or called that as well), then one that's for
+ * every project; a page of another project isn't it. From something in no project: one for every project, then the first one made.
+ */
+function pageFor(name, project = '') {
+  const k = rosterKey(project), pages = all.filter(J.isPage), of = (f) => J.pageNamed(pages.filter(f), name);
+  return (k && of((n) => rosterKey(projectOf(n)) === k)) || of((n) => !projectOf(n)) || (k ? null : J.pageNamed(pages.sort((x, y) => ((x.created || '') < (y.created || '') ? -1 : 1)), name)) || null;
+}
+/** A page with that name is in the project (or for every project) already. */
+const pageTaken = (title, project, but = null) => { const t = tidy(title).toLowerCase(), k = rosterKey(project); return !!t && all.some((n) => n !== but && J.isPage(n) && tidy(n.title).toLowerCase() === t && rosterKey(n.project) === k); };
+/** Does a link to `page`'s name, from something in a project, lead to it? (project → yes or no) */
+function leadsTo(page) {
+  const names = [page.title, ...J.aliasesOf(page)].map(tidy).filter(Boolean), known = new Map();
+  return (p) => { const k = rosterKey(p); if (!known.has(k)) known.set(k, names.some((x) => pageFor(x, p) === page)); return known.get(k); };
+}
+/** The lines that link to a page. */
+function refsOf(page) {
+  const leads = leadsTo(page), names = allProjects().filter(PR.canTag);
+  return J.linkedRefs(all, [page.title, ...J.aliasesOf(page)], page).map((g) => { const at = projectsIn(g.note, names); return { ...g, lines: g.lines.filter((l) => leads(at.get(l.item.id) || '')) }; }).filter((g) => g.lines.length);
+}
+/** The project of the line (or document) a link is in. */
+function linkFrom(a) {
+  const at = a && a.closest && a.closest('[data-item]'), li = a && a.closest && a.closest('.jn-item');
+  return (at && projectAt(all.find((x) => x.id === at.dataset.note), at.dataset.item)) || hereProject(li ? li.dataset.id : '');
+}
+/** [[ suggestions: pages, documents and tags whose names have what's typed; the project's first. */
 function pageNames(q) {
-  const t = q.trim().toLowerCase(), seen = new Set(), out = [];
+  const t = q.trim().toLowerCase(), seen = new Set(), out = [], here = hereProject(), k = rosterKey(here), away = (n) => { const p = projectOf(n); return !!k && !!p && rosterKey(p) !== k; };
   const add = (name, note, also = '') => { const k = name.toLowerCase(); if (!name || seen.has(k) || J.isDayName(name) || (t && !k.includes(t) && !also)) return; seen.add(k); out.push({ value: name, label: name, note }); };
   for (const p of allProjects()) if (PR.canTag(p)) add(p, 'Project');
-  for (const n of [...all].sort((a, b) => J.isPage(b) - J.isPage(a) || (b.updated > a.updated ? 1 : -1))) {          // (pages first: a submittal can have the same name)
-    if (J.isPage(n)) { add(n.title.trim(), 'Page'); for (const a of J.aliasesOf(n)) if (t && a.toLowerCase().includes(t) && !n.title.toLowerCase().includes(t)) add(n.title.trim(), 'Also called ' + a, a); }
+  for (const n of [...all].sort((a, b) => J.isPage(b) - J.isPage(a) || away(a) - away(b) || (b.updated > a.updated ? 1 : -1))) {          // (pages first: a submittal can have the same name)
+    if (J.isPage(n) && away(n)) { if (t) add(n.title.trim(), `New here · ${projectOf(n)} has one`); } else if (J.isPage(n)) { add(n.title.trim(), 'Page'); for (const a of J.aliasesOf(n)) if (t && a.toLowerCase().includes(t) && !n.title.toLowerCase().includes(t)) add(n.title.trim(), 'Also called ' + a, a); }
     else if (!J.isJournal(n) && (n.title || '').trim()) add(n.title.trim(), typeOf(n).label);
   }
   for (const n of all) if (J.isOutline(n)) for (const it of J.itemsOf(n)) for (const m of it.text.matchAll(/\[\[([^\]]+)\]\]|(?:^|\s)#([\p{L}\p{N}_\-/]+)/gu)) add((m[1] || m[2]).trim(), 'Linked to');
@@ -1435,7 +1562,10 @@ function openLine(noteId, itemId) {
   const n = r ? r.note : all.find((x) => x.id === noteId);
   if (!n) return toast('That line isn’t here any more');
   if (!cur || cur.id !== n.id) location.hash = '#/n/' + n.id;
-  if (itemId) requestAnimationFrame(() => requestAnimationFrame(() => journalUI.flash(itemId)));
+  if (itemId) requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (cur === n && J.isJournal(n) && dayProject() && !shownDay().items.some((x) => x.id === itemId)) { allTogether = true; renderDay(); }      // (it's another project's)
+    journalUI.flash(itemId);
+  }));
 }
 /** A page's new title: the links to it ([[Old]], #Old) change with it. */
 function renamePage(title) {
@@ -1443,11 +1573,11 @@ function renamePage(title) {
   const old = (cur.title || '').trim(), t = title.replace(/[[\]]/g, '').replace(/\s+/g, ' ').trim();
   if (!t) { renderDay(); return; }
   if (t === old) return;
-  if (all.some((n) => n !== cur && J.isPage(n) && n.title.trim().toLowerCase() === t.toLowerCase())) { toast(`There’s a page called “${t}” already`); renderDay(); return; }
+  if (pageTaken(t, cur.project, cur)) { toast(`There’s a page called “${t}” already`); renderDay(); return; }
   pushUndo();
-  cur.title = t;
   let k = 0;
   if (old && !projectNamed(old)) {
+    const leads = leadsTo(cur);          // (a page with this name in another project keeps its links)
     const esc1 = old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const link = new RegExp(`\\[\\[${esc1}\\]\\]`, 'gi'), tag = new RegExp(`(^|\\s)#(?:\\[\\[${esc1}\\]\\]|${esc1})(?=$|[\\s,.;:!?)])`, 'giu');
     const tagTo = /^[\p{L}\p{N}_\-/]+$/u.test(t) ? '#' + t : `#[[${t}]]`;
@@ -1456,16 +1586,17 @@ function renamePage(title) {
       let changed = false;
       for (const it of J.itemsOf(n)) {
         const v = it.text.replace(link, `[[${t}]]`).replace(tag, (_, a) => a + tagTo);
-        if (v !== it.text) { it.text = v; changed = true; k++; }
+        if (v !== it.text && (n === cur || leads(projectAt(n, it.id)))) { it.text = v; changed = true; k++; }
       }
       if (changed && n !== cur) { n.updated = now(); noteStore.put(JSON.parse(JSON.stringify(n))); }
     }
-    for (const n of all) if (!J.isOutline(n)) {
+    for (const n of all) if (!J.isOutline(n) && leads(projectOf(n))) {
       let changed = false;
       for (const b of n.blocks || []) if (b.type === 'text' && Array.isArray(b.fmt)) for (const r of b.fmt) if (r[2] && pageOf(r[2].a).toLowerCase() === old.toLowerCase()) { r[2] = { ...r[2], a: 'page:' + t }; changed = true; k++; }
       if (changed) { n.updated = now(); noteStore.put(JSON.parse(JSON.stringify(n))); }
     }
   }
+  cur.title = t;
   save();
   renderDay();
   renderList();
@@ -1595,6 +1726,7 @@ S.initSync({
     n.title = data.title || '';
     if (data.folder) n.folder = data.folder; else delete n.folder;
     if (result.project) n.project = result.project; else delete n.project;
+    for (const k of ['star', 'kept']) if (result[k]) n[k] = 1; else delete n[k];
     n.items = data.items.length ? data.items : [J.newItem()];
     n.updated = (data.updated || '') > (n.updated || '') ? data.updated : now();
     db.put(JSON.parse(JSON.stringify(n)));
@@ -1611,8 +1743,9 @@ S.initSync({
   /** A page made on both devices before they synced: one page, with both's lines. */
   mergeDup(n) {
     if (!J.isPage(n)) return false;
-    const t = n.title.trim().toLowerCase(), m = all.find((x) => x !== n && J.isPage(x) && x.title.trim().toLowerCase() === t);
+    const t = n.title.trim().toLowerCase(), m = all.find((x) => x !== n && J.isPage(x) && x.title.trim().toLowerCase() === t && rosterKey(x.project) === rosterKey(n.project));
     if (!m) return false;
+    for (const k of ['star', 'kept']) if (n[k]) m[k] = 1;
     m.items = [...J.itemsOf(m).filter((x) => x.text.trim()), ...J.itemsOf(n).filter((x) => x.text.trim())];
     m.updated = now();
     noteStore.put(JSON.parse(JSON.stringify(m)));
@@ -1902,7 +2035,9 @@ function quickSearch(initial = '', project = '') {
       say.textContent = r.groups.length ? [r.lines && many(r.lines, 'line'), `${r.lines ? 'in ' : ''}${many(r.groups.length, 'document')}`, r.groups.length > 1 && !r.part && '· the latest first'].filter(Boolean).join(' ') : '';
       [ul.innerHTML, rows] = F_.listHTML(r.groups, words, { open, max });
       const name = tidy(q.replace(/["“”[\]]/g, ''));
-      if (r.groups.length && name.length > 2 && !J.pageNamed(all, name) && !projectNamed(name)) { ul.insertAdjacentHTML('beforeend', `<li class="qs-i qs-make" role="option" data-i="${rows.push({ make: name }) - 1}"><span class="qs-ic" aria-hidden="true">📄</span><span class="qs-t">Make a page called “${esc(name)}”</span><span class="qs-w">It gathers these lines, and new ones</span></li>`); }
+      const pin = project || focusProject();
+      if (r.groups.length && name.length > 2 && !pageFor(name, pin) && !projectNamed(name)) { ul.insertAdjacentHTML('beforeend', `<li class="qs-i qs-make" role="option" data-i="${rows.push({ make: name }) - 1}"><span class="qs-ic" aria-hidden="true">📄</span><span class="qs-t">Make a page called “${esc(name)}”</span><span class="qs-w">${pin ? `In ${esc(pin)}: it gathers its lines, and new ones` : 'It gathers these lines, and new ones'}</span></li>`); }
+      if (r.groups.length && project) ul.insertAdjacentHTML('beforeend', `<li class="qs-i qs-make qs-wide" role="option" data-i="${rows.push({ wide: 1 }) - 1}"><span class="qs-ic" aria-hidden="true">🔍</span><span class="qs-t">Search every project for “${esc(tidy(q))}”</span></li>`);
       if (!r.groups.length) ul.innerHTML = `<li class="qs-none">Nothing${project ? ` in ${esc(project)}` : ''} has ${words.length > 1 ? `all of these: ${esc(words.join(', '))}` : `“${esc(words[0])}”`}${kind ? ' of this kind' : ''}.${project ? ' <button type="button" class="pp-l qs-all">Search everything</button>' : ''}</li>`;
     }
     if (keep) ul.scrollTop = top; else ul.scrollTop = 0;
@@ -1910,11 +2045,13 @@ function quickSearch(initial = '', project = '') {
   };
   const light = (show) => { for (const x of ul.children) { const on = x.dataset.i !== undefined && +x.dataset.i === sel; x.classList.toggle('qs-on', on); if (x.dataset.i !== undefined) x.setAttribute('aria-selected', on); if (on && show) x.scrollIntoView({ block: 'nearest' }); } };
   const pick = (i) => {
-    const r = rows[i];
+    let r = rows[i];
     if (!r) return;
+    if (!r.at && rows[i + 1] && rows[i + 1].id === r.id && rows[i + 1].at && J.isJournal(all.find((x) => x.id === r.id))) r = rows[i + 1];      // (a day: at the line found, that may be another project's)
     if (r.more !== undefined) { if (r.more) open.add(r.more); else max += 40; draw(true); return; }
+    if (r.wide) { const q = input.value; d.addEventListener('close', () => quickSearch(q), { once: true }); d.close(); return; }
     d.close();
-    if (r.make) return makePage(r.make, project);
+    if (r.make) return makePage(r.make, project || focusProject());
     openAt(r.id, r.at);
   };
   const move = (k) => { ul.classList.add('keys'); if (rows.length) { sel = (sel + k + rows.length) % rows.length; light(true); } };
@@ -1983,40 +2120,47 @@ async function openDay(day = J.dayKey()) {
   }
   location.hash = '#/n/' + n.id;
 }
-/** [[A page]] or #a-page: the page (or document) with that title, or a new page (kept once it's written on). */
-async function openPage(title) {
-  const name = String(title).trim(), t = name.toLowerCase(), pr = projectNamed(name);
+/** [[A page]] or #a-page: the page (or document) with that title, or a new page (kept once it's written on), in the project the link is in. */
+async function openPage(title, project = hereProject()) {
+  const name = String(title).trim(), t = name.toLowerCase(), pr = projectNamed(name), k = rosterKey(project);
   if (J.isDayName(name)) return openDay(name);
   if (pr) return goProject(pr);
-  const n = J.pageNamed(all, name) || all.find((x) => !J.isOutline(x) && noteTitle(x).trim().toLowerCase() === t);
+  const doc = (f) => all.find((x) => !J.isOutline(x) && f(x) && noteTitle(x).trim().toLowerCase() === t);
+  const n = pageFor(name, project) || (k && doc((x) => rosterKey(projectOf(x)) === k)) || doc(() => true);
   if (n) { location.hash = '#/n/' + n.id; return; }
-  const p = newNote('page');
-  p.title = name;
+  const p = Object.assign(newNote('page'), { title: name, project: projectNamed(project) });
   delete p.folder;
   all.unshift(p);
   location.hash = '#/n/' + p.id;
+  sayOther(p);
+}
+/** A new page whose name another project's page has as well: said, with the way there. */
+function sayOther(p) {
+  const o = p.project && all.find((x) => x !== p && J.isPage(x) && projectOf(x) && tidy(x.title).toLowerCase() === tidy(p.title).toLowerCase());
+  if (o) toast(`A new page, for ${p.project}. ${projectOf(o)} has a “${noteTitle(o)}” too`, 'Open that one', () => { location.hash = '#/n/' + o.id; }, 7000);
 }
 // ---------- pages: all of them, what each gathers, and the buttons for writing on one ----------
 
 /** A page or day as a Markdown file, as Logseq and others keep them: a bullet a line, a tab for each step in. */
 const saveMarkdown = (n) => shareFile(new File([J.itemsOf(n).filter((it) => it.text.trim()).map((it) => `${'\t'.repeat(it.indent)}- ${it.text.replace(/\n/g, '\n' + '\t'.repeat(it.indent) + '  ')}`).join('\n') + '\n'], `${noteTitle(n).replace(/[\\/:*?"<>|]/g, '-')}.md`, { type: 'text/markdown' }));
 /** A page made on purpose: kept though nothing's written on it yet (it gathers lines all the same). */
-async function makePage(raw, project = '') {
+async function makePage(raw, project = focusProject()) {
   const name = tidy(String(raw).replace(/[[\]]/g, ' ')), pr = projectNamed(name);
   if (!name) return;
   if (pr) return goProject(pr);
-  const was = J.pageNamed(all, name);
+  const was = pageFor(name, project);
   if (was) { location.hash = '#/n/' + was.id; return; }
   const p = Object.assign(newNote('page'), { title: name === name.toLowerCase() ? name[0].toUpperCase() + name.slice(1) : name, project, kept: 1 });
   delete p.folder;
   all.unshift(p);
   openNote(p.id);
   location.hash = '#/n/' + p.id;
+  sayOther(p);
   await flush(p);
   renderList();
 }
 async function newPageIn(project) {
-  const r = await dialog({ title: 'New page', body: '<input id="page-name" class="info-input" placeholder="What it’s about: Boilers, Façade mockup…" aria-label="The page’s name" autocomplete="off"><p class="dlg-hint">It starts with every line your meetings and notes already have about it.</p>',
+  const r = await dialog({ title: project ? `New page in ${project}` : 'New page', body: '<input id="page-name" class="info-input" placeholder="What it’s about: Boilers, Façade mockup…" aria-label="The page’s name" autocomplete="off"><p class="dlg-hint">It starts with every line your meetings and notes already have about it.</p>',
     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Make it', value: 'ok', primary: true }], onOpen: (d) => d.querySelector('#page-name').focus() });
   if (r.value === 'ok') makePage(r.form.querySelector('#page-name').value, project);
 }
@@ -2041,12 +2185,12 @@ async function otherNames() {
 
 /** Under a page: every line that says its name, from every meeting, note, page and day. It's looked up a moment after the page is drawn. */
 const brainBox = el('<section class="jn-refs jn-brain" aria-label="Mentioned in"></section>');
-let brain = { id: '', kind: '', open: new Set(), max: 8, rows: [], html: '', t: 0, at: 0 };
+let brain = { id: '', kind: '', wide: false, open: new Set(), max: 8, rows: [], html: '', t: 0, at: 0 };
 function drawBrain(again = false) {
   const slot = $('.jn-brain', journalBox);
   if (!slot || !cur) return;
   const fresh = brain.id !== cur.id;
-  if (fresh) { clearTimeout(brain.t); brain = { id: cur.id, kind: '', open: new Set(), max: 8, rows: [], html: '', t: 0, at: 0 }; brainBox.innerHTML = ''; }
+  if (fresh) { clearTimeout(brain.t); brain = { id: cur.id, kind: '', wide: false, open: new Set(), max: 8, rows: [], html: '', t: 0, at: 0 }; brainBox.innerHTML = ''; }
   if (slot !== brainBox) slot.replaceWith(brainBox);
   if (fresh || again) { clearTimeout(brain.t); brain.t = setTimeout(fillBrain, 20); }
   else if (Date.now() - brain.at > 4000) { clearTimeout(brain.t); brain.t = setTimeout(() => { if (journalUI.editing) drawBrain(); else fillBrain(); }, 1500); }
@@ -2056,16 +2200,17 @@ function fillBrain() {
   brain.at = Date.now();
   const names = [tidy(cur.title), ...J.aliasesOf(cur)].filter((x) => x.length > 1);
   if (!names.length) { brainBox.innerHTML = brain.html = ''; return; }
-  const linked = new Set(J.linkedRefs(all, names, cur).flatMap((g) => g.lines.flatMap((l) => [l.item, ...l.sub]).map((x) => x.id)));
-  const r = F_.mentions(findDocs().filter((d) => d.id !== cur.id), names, { kind: brain.kind, skip: (id, p) => !!(p.at && p.at.item && linked.has(p.at.item)) });
+  const linked = new Set(refsOf(cur).flatMap((g) => g.lines.flatMap((l) => [l.item, ...l.sub]).map((x) => x.id))), its = projectOf(cur);
+  const look = (docs) => F_.mentions(docs.filter((d) => d.id !== cur.id), names, { kind: brain.kind, skip: (id, p) => !!(p.at && p.at.item && linked.has(p.at.item)) });
+  const r = look(findDocs(brain.wide ? '' : its)), more = its && !brain.wide ? look(findDocs()).lines - r.lines : 0;          // (a project's page: what the project has on it)
   const [list, rows] = F_.listHTML(r.groups, r.words, { open: brain.open, max: brain.max, lines: 6 });
-  const html = PG.mentionsHTML({ count: r.lines, docs: r.groups.length, kind: brain.kind, html: list, names }, F_.chipsHTML(r.sum, brain.kind));
+  const html = PG.mentionsHTML({ count: r.lines, docs: r.groups.length, kind: brain.kind, html: list, names, project: its, wide: brain.wide, more }, F_.chipsHTML(r.sum, brain.kind));
   brain.rows = rows;
   if (html !== brain.html) brainBox.innerHTML = brain.html = html;
 }
 brainBox.addEventListener('click', (e) => {
   const k = e.target.closest('[data-kind]'), li = e.target.closest('.qs-i'), r = li && brain.rows[+li.dataset.i];
-  if (k) { brain.kind = k.dataset.kind; brain.open = new Set(); brain.max = 8; fillBrain(); } else if (e.target.closest('[data-aka]')) otherNames();
+  if (k) { brain.kind = k.dataset.kind; brain.open = new Set(); brain.max = 8; fillBrain(); } else if (e.target.closest('[data-wide]')) { brain.wide = !brain.wide; brain.kind = ''; brain.open = new Set(); brain.max = 8; fillBrain(); } else if (e.target.closest('[data-aka]')) otherNames();
   else if (r && r.more !== undefined) { if (r.more) brain.open.add(r.more); else brain.max += 20; fillBrain(); } else if (r) openAt(r.id, r.at);
 });
 
@@ -2103,22 +2248,29 @@ jnBar.addEventListener('click', (e) => { const b = e.target.closest('[data-jn]')
 // every page, on one screen: #/pages
 const pagesBox = $('#note-pages');
 let atPages = false, pagesShown = '', pagesTop = 0, pagesAll = false;
-/** How many lines link to each name: Map(name, in small letters → { name, count }). */
+/** Where the links go: { to: Map(page id → how many lines link to it), none: names with no page yet, as { name, project, count } }. */
 function linkCounts() {
-  const m = new Map(), add = (raw) => { const name = tidy(raw), k = name.toLowerCase(), x = m.get(k); if (x) x.count++; else if (name) m.set(k, { name, count: 1 }); };
+  const to = new Map(), none = new Map(), known = new Map(), names = allProjects().filter(PR.canTag);
+  const add = (raw, project) => {
+    const name = tidy(raw), k = rosterKey(project) + '|' + name.toLowerCase();
+    if (!name) return;
+    if (!known.has(k)) known.set(k, pageFor(name, project));
+    const page = known.get(k);
+    if (page) to.set(page.id, (to.get(page.id) || 0) + 1); else if (none.has(k)) none.get(k).count++; else none.set(k, { name, project, count: 1 });
+  };
   for (const n of all) {
-    if (J.isOutline(n)) { for (const it of J.itemsOf(n)) if (/\[\[|#/.test(it.text)) for (const x of it.text.matchAll(/\[\[([^\]]+)\]\]|(?:^|\s)#([\p{L}\p{N}_\-/]+)/gu)) add(x[1] || x[2]); }
-    else for (const b of n.blocks || []) if (b.type === 'text' && Array.isArray(b.fmt)) for (const r of b.fmt) if (r[2] && pageOf(r[2].a)) add(pageOf(r[2].a));
+    if (J.isOutline(n)) { const at = projectsIn(n, names); for (const it of J.itemsOf(n)) if (/\[\[|#/.test(it.text)) { const p = at.get(it.id); for (const x of it.text.matchAll(/\[\[([^\]]+)\]\]|(?:^|\s)#([\p{L}\p{N}_\-/]+)/gu)) add(x[1] || x[2], p); } }
+    else for (const b of n.blocks || []) if (b.type === 'text' && Array.isArray(b.fmt)) for (const r of b.fmt) if (r[2] && pageOf(r[2].a)) add(pageOf(r[2].a), projectOf(n));
   }
-  return m;
+  return { to, none: [...none.values()] };
 }
 function pagesData() {
-  const q = tidy($('.pg-in', pagesBox).value), low = q.toLowerCase(), sort = pref('pageSort', 'new'), links = linkCounts(), of = (x) => (links.get(x.toLowerCase()) || { count: 0 }).count;
-  const pages = all.filter(J.isPage).map((n) => { const also = J.aliasesOf(n), title = noteTitle(n); return { id: n.id, title, project: n.project || '', also: also.join(', '), say: clip(J.journalLines(n).map((l) => l.trim().replace(/^- /, '')).filter((l) => !/^[\w-]+::/.test(l)).map((l) => lineText(l).replace(/^#+\s+|\[\[|\]\]/g, '')).join(' · '), 110), links: [title, ...also].reduce((k, x) => k + of(x), 0), star: !!n.star, at: n.updated || n.created, date: numDate(n.updated || n.created) }; });
+  const q = tidy($('.pg-in', pagesBox).value), low = q.toLowerCase(), sort = pref('pageSort', 'new'), links = linkCounts(), its = focusProject(), k = rosterKey(its);
+  const pages = all.filter(J.isPage).map((n) => { const also = J.aliasesOf(n), title = noteTitle(n); return { id: n.id, title, project: projectOf(n), its: rosterKey(projectOf(n)) === k, also: also.join(', '), say: clip(J.journalLines(n).map((l) => l.trim().replace(/^- /, '')).filter((l) => !/^[\w-]+::/.test(l)).map((l) => lineText(l).replace(/^#+\s+|\[\[|\]\]/g, '')).join(' · '), 110), links: links.to.get(n.id) || 0, star: !!n.star, at: n.updated || n.created, date: numDate(n.updated || n.created) }; });
   const by = { new: (a, b) => (a.at < b.at ? 1 : -1), az: (a, b) => a.title.localeCompare(b.title), links: (a, b) => b.links - a.links || a.title.localeCompare(b.title) };
-  const words = low.split(/\s+/).filter(Boolean), found = pages.filter((p) => words.every((w) => `${p.title} ${p.also} ${p.project}`.toLowerCase().includes(w))).sort(low ? (a, b) => (b.title.toLowerCase() === low) - (a.title.toLowerCase() === low) || a.title.length - b.title.length : by[sort] || by.new);
-  const wanted = [...links.values()].filter((x) => !/^[\d/-]+$/.test(x.name) && !projectNamed(x.name) && !J.pageNamed(all, x.name) && !all.some((n) => !J.isOutline(n) && noteTitle(n).trim().toLowerCase() === x.name.toLowerCase())).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 24);
-  return { q, exact: !!q && !!(J.pageNamed(all, q) || projectNamed(q)), stars: pages.filter((p) => p.star).sort(by.az), pages: found, total: pages.length, wanted, sort, all: pagesAll };
+  const words = low.split(/\s+/).filter(Boolean), found = pages.filter((p) => words.every((w) => `${p.title} ${p.also} ${p.project}`.toLowerCase().includes(w))).sort(low ? (a, b) => (b.title.toLowerCase() === low) - (a.title.toLowerCase() === low) || (k ? b.its - a.its : 0) || a.title.length - b.title.length : by[sort] || by.new);
+  const wanted = links.none.filter((x) => (!k || !x.project || rosterKey(x.project) === k) && !/^[\d/-]+$/.test(x.name) && !projectNamed(x.name) && !all.some((n) => !J.isOutline(n) && noteTitle(n).trim().toLowerCase() === x.name.toLowerCase())).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 24);
+  return { q, project: its, pick: allProjects().length > 0, exact: !!q && !!(pageFor(q, its) || projectNamed(q)), stars: pages.filter((p) => p.star && (!k || p.its || !p.project)).sort(by.az), pages: found, total: pages.length, wanted, sort, all: pagesAll };
 }
 function drawPages() {
   if (!atPages) return;
@@ -2159,10 +2311,21 @@ pagesBox.addEventListener('click', (e) => {
   else if (what === 'sort') { setPref('pageSort', arg); drawPages(); }
   else if (what === 'all') { pagesAll = true; drawPages(); }
   else if (what === 'make') makePage(q);
-  else if (what === 'want') openPage(b.dataset.name);
-  else if (what === 'find') quickSearch(q);
+  else if (what === 'want') openPage(b.dataset.name, b.dataset.project || focusProject());
+  else if (what === 'everything') { allTogether = true; drawPages(); $('#note-scroll').scrollTop = 0; }
+  else if (what === 'project') pagesProject(b);
+  else if (what === 'find') quickSearch(q, focusProject());
 });
-$('#new-pages').addEventListener('click', () => { if (atPages) $('#note-scroll').scrollTop = 0; location.hash = '#/pages'; });
+/** The project whose pages are shown. */
+async function pagesProject(btn) {
+  const on = focusProject(), last = lastProject(), names = allProjects();
+  const v = await menu(btn, [{ note: 'Show the pages of' }, ...[...names.filter((x) => x === last), ...names.filter((x) => x !== last)].slice(0, 40).map((x) => ({ label: x, value: 'p:' + x, checked: x === on })), { label: 'All projects', value: 'all', checked: !on }, ...(on ? ['-', { label: `Open ${on}`, value: 'go' }] : [])]);
+  if (!v || !atPages) return;
+  if (v === 'go') return goProject(on);
+  if (v === 'all') allTogether = true; else nowIn(v.slice(2));
+  drawPages();
+}
+$('#new-pages').addEventListener('click', () => { allTogether = false; if (atPages) { $('#note-scroll').scrollTop = 0; drawPages(); } location.hash = '#/pages'; });
 
 // ---------- links and Markdown in notes and minutes ----------
 // What's typed the way it's written on a page becomes what it means: **bold**, *italic*, ~~struck~~, ==highlighted==, # a heading,
@@ -2190,7 +2353,7 @@ function lkUpdate(ta) {
   const s = ta.selectionStart, m = s === ta.selectionEnd && !ta.readOnly && /\[\[([^[\]\n]{0,60})$/.exec(ta.value.slice(0, s));
   if (!m) return lkClose();
   const q = m[1], list = pageNames(q);
-  if (q.trim() && !list.some((x) => x.value.toLowerCase() === q.trim().toLowerCase())) list.push({ value: q.trim(), label: q.trim(), note: 'New page' });
+  if (q.trim() && !list.some((x) => x.value.toLowerCase() === q.trim().toLowerCase())) list.push({ value: q.trim(), label: q.trim(), note: hereProject() ? `New page in ${hereProject()}` : 'New page' });
   if (!lk) {
     lk = { el: el('<div class="jn-ac" role="listbox"></div>') };
     document.body.append(lk.el);
@@ -2229,9 +2392,9 @@ function linkKey(ta) {
   if (!t || t.includes('\n') || t.length > 80) { ta.setRangeText('[[', ta.selectionEnd, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); return; }
   const has = R.fmtOf(ta).some((r) => r[0] < e && r[1] > s && pageOf(r[2].a));
   if (has) { linkTo(ta, s, e, t, ''); return; }
-  const was = J.pageNamed(all, t) || J.pageNamed(all, t.replace(/s$/i, '')) || J.pageNamed(all, t + 's'), page = was ? was.title.trim() : t.replace(/[[\]]/g, '');
+  const its = hereProject(), was = pageFor(t, its) || pageFor(t.replace(/s$/i, ''), its) || pageFor(t + 's', its), page = was ? was.title.trim() : t.replace(/[[\]]/g, '');
   linkTo(ta, s, e, t, page);
-  toast(was ? `Linked to the page “${page}”` : `Linked to “${page}”, a new page`, 'Open', () => openPage(page));
+  toast(was ? `Linked to the page “${page}”` : `Linked to “${page}”, a new page${its ? ` in ${its}` : ''}`, 'Open', () => openPage(page, its));
 }
 /** Where the cursor is in a link: a button under it that opens it (a tap in the words only puts the cursor there). */
 const linkGo = el('<button type="button" class="ln-go" hidden></button>');
@@ -2285,7 +2448,7 @@ function dropEmptyDays() {
     noteStore.delete(n.id).catch(() => {});
   }
 }
-$('#new-day').addEventListener('click', () => openDay());
+$('#new-day').addEventListener('click', async () => { allTogether = false; if (cur && J.isJournal(cur) && cur.day === J.dayKey()) { renderDay(); $('#note-scroll').scrollTop = 0; } await openDay(); });
 $('#new-meets').addEventListener('click', () => { if (atMeetings) $('#note-scroll').scrollTop = 0; location.hash = '#/meetings'; });
 document.addEventListener('keydown', (e) => {          // Alt+← / Alt+→: the day before, the day after
   if (!cur || !J.isJournal(cur) || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || /TEXTAREA|INPUT/.test(e.target.tagName)) return;
@@ -4728,6 +4891,8 @@ function openNote(id) {
   if (!n || cardJump !== n.id) drawCard(null);          // an open card closes
   cardJump = '';
   cur = n || null;
+  dayView = null;
+  if (cur) { dayInProject(cur); nowIn(projectOf(cur)); }
   if (left && J.isOutline(left) && left !== cur && (J.isPage(left) || left.day !== J.dayKey()) && !J.journalLines(left).length) dropEmptyDays();
   hist = { undo: [], redo: [], lastT: 0 };
   lastFocus = null;
@@ -4746,7 +4911,7 @@ function openNote(id) {
   $('#note-scroll').scrollTop = 0;
   // a new, empty note: ready to write in
   if (J.isOutline(cur)) {
-    if (!J.journalLines(cur).length && IS_DESKTOP) requestAnimationFrame(() => { if (J.isPage(cur) && !cur.title) $('.jn-title').focus(); else journalUI.focusEnd(); });
+    if (!J.journalLines(shownDay()).length && IS_DESKTOP) requestAnimationFrame(() => { if (J.isPage(cur) && !cur.title) $('.jn-title').focus(); else journalUI.focusEnd(); });
     return;
   }
   if (!cur.title && cur.blocks.length === 1 && !cur.blocks[0].text) requestAnimationFrame(() => { const ta = $('.tb-ta'); if (ta && matchMedia('(pointer: fine)').matches) ta.focus(); });
@@ -6920,6 +7085,8 @@ function meetingName(n) {
   const s = meetingOf(n).series ? seriesLabel(n) : noteTitle(n);
   return n.project && !s.toLowerCase().includes(n.project.toLowerCase()) ? `${n.project} · ${s}` : s;
 }
+/** What a project's Today leaves out, and the way to it. */
+const elsewhere = (k, late) => (k ? `<button type="button" class="my-else">${k} more in other projects${late ? ` <span class="my-late">${late} overdue</span>` : ''} ›</button>` : '');
 /** The cards on today's page: one's own action items, and other people's. */
 function drawMine() { drawMyItems(); drawWaiting(); }
 function drawMyItems() {
@@ -6933,9 +7100,10 @@ function drawMyItems() {
       <button type="button" class="my-later">Don’t show this</button></div>` : '';
     return;
   }
-  const list = itemsFor(ownerKeys()), done = (x) => !x.only && x.a.status === 'closed', late = (x) => isOverdue({ done: done(x), due: x.due });
+  const p = dayProject(), every = itemsFor(ownerKeys()), list = p ? every.filter((x) => rosterKey(x.n.project) === rosterKey(p)) : every, away = every.filter((x) => !list.includes(x)), done = (x) => !x.only && x.a.status === 'closed', late = (x) => isOverdue({ done: done(x), due: x.due });
   const k = list.filter((x) => !done(x)).length, lk = list.filter(late).length;
-  if (!list.length) { box.innerHTML = partyNames().length ? `<p class="my-none">No open action items for ${esc(name)}. <button type="button" class="my-other">Change the name</button></p>` : ''; return; }
+  const others = elsewhere(away.filter((x) => !done(x)).length, away.filter(late).length);
+  if (!list.length) { box.innerHTML = partyNames().length ? `<p class="my-none">No open action items for ${esc(name)}${p ? ` in ${esc(p)}` : ''}. ${others} <button type="button" class="my-other">Change the name</button></p>` : ''; return; }
   box.innerHTML = `<details class="jn-carry" ${pref('mineOpen', 'on') === 'on' ? 'open' : ''}><summary>My action items <span class="jn-count">${k}</span>${lk ? ` <span class="my-late">${lk} overdue</span>` : ''}</summary><ul role="list">${list.map((x) => {
     const { a, n, num } = x, own = tidy(a.nextOwner) && nameKey(nextOwnerOf(a)) !== nameKey(a.owner) ? nextOwnerOf(a) : '';
     return `<li class="my-i${done(x) ? ' jn-ticked' : ''}${late(x) ? ' my-over' : ''}" data-note="${esc(n.id)}" data-ai="${esc(a.id)}">
@@ -6944,7 +7112,7 @@ function drawMyItems() {
         <div class="my-m">${x.only ? `Next action on ${esc(num)} ${esc(tidy(a.text))}` : esc(num)} · ${esc(meetingName(n))}${a.status === 'hold' ? ' · <b>On hold</b>' : ''}</div>
         ${x.next && !x.only ? `<div class="my-m my-n">Next: ${esc(x.next)}${nextWhoWhen(own, a.nextDue)}</div>` : ''}</div>
       ${isISODay(x.due) && !late(x) && !done(x) ? `<button type="button" class="my-d my-cal" aria-haspopup="menu" aria-label="Due ${esc(fmtDue(x.due))}: put it on my calendar">${esc(fmtDue(x.due))}</button>` : `<span class="my-d"${late(x) ? ' title="Overdue"' : ''}>${esc(fmtDue(x.due))}</span>`}</li>`;
-  }).join('')}</ul></details>`;
+  }).join('')}</ul>${others}</details>`;
 }
 /** Tick one (closed in its meeting), or untick it. */
 function tickMine(id, aid) {
@@ -7009,6 +7177,7 @@ journalBox.addEventListener('click', (e) => {
   if (!me) return;
   const li = e.target.closest('.my-i'), c = e.target.closest('[data-me]');
   if (c) setOwner(c.dataset.me);
+  else if (e.target.closest('.my-else')) showAllProjects();
   else if (e.target.closest('.my-other')) ownerDialog();
   else if (e.target.closest('.my-later')) { setPref('ownerAsk', 'off'); drawMine(); }
   else if (li && e.target.closest('.my-cal')) {
@@ -7072,9 +7241,10 @@ function drawWaiting() {
   if (curCompany !== null) return drawCompany();
   const box = $('.jn-wait', journalBox);
   if (!box) return;
-  const everyone = waitingOn(), ids = (f) => new Set(everyone.flatMap((p) => p.items.filter(f).map((x) => mineKey(x.n, x.a)))).size;
-  if (!everyone.length) { box.innerHTML = ''; return; }
-  const k = ids(() => true), lk = ids(isLate), today = todayISO(), done = chased(), by = pref('waitBy', 'person');
+  const its = dayProject(), k0 = rosterKey(its), of = (f) => waitingOn().map((p) => ({ ...p, items: p.items.filter(f) })).filter((p) => p.items.length), everyone = its ? of((x) => rosterKey(x.n.project) === k0) : waitingOn();
+  const count = (l, f) => new Set(l.flatMap((p) => p.items.filter(f).map((x) => mineKey(x.n, x.a)))).size, ids = (f) => count(everyone, f), away = its ? of((x) => rosterKey(x.n.project) !== k0) : [], others = elsewhere(count(away, () => true), count(away, isLate));
+  if (!everyone.length) { box.innerHTML = others ? `<p class="my-none">Nobody owes anything in ${esc(its)}. ${others}</p>` : ''; return; }
+  const k = ids(() => true), lk = ids(isLate), today = todayISO(), done = chased(), by = its ? 'person' : pref('waitBy', 'person');
   if (!lk) waitLate = false;
   const people = everyone.map((p) => ({ ...p, items: waitLate ? p.items.filter(isLate) : p.items })).filter((p) => p.items.length);
   const row = (x, names = '') => {
@@ -7096,11 +7266,11 @@ function drawWaiting() {
       .map(([name, l]) => `<section class="wt-p"><div class="wt-h">${projectNamed(name) ? `<button type="button" class="wt-who" data-proj="${esc(name)}" title="Open the project’s page">` : '<div class="wt-who">'}${esc(name)} <small>${counts(l.map((e) => e.x))}</small>${projectNamed(name) ? '</button>' : '</div>'}</div><ul role="list">${l.map((e) => row(e.x, `<div class="wt-names">${e.who.map((p) =>
         `<button type="button" class="wt-chip" data-who="${esc(p.key)}" data-project="${esc(name)}" title="Follow up on this project">✉ ${esc(p.name)}</button>`).join('')}</div>`)).join('')}</ul></section>`);
   } else groups = people.map((p) => `<section class="wt-p"><div class="wt-h"><button type="button" class="wt-who" data-who="${esc(p.key)}" title="Their email address, and other ways the name is written">${esc(p.name)} <small>${p.company && nameKey(p.company) !== nameKey(p.name) ? esc(p.company) + ' · ' : ''}${counts(p.items)}</small></button>
-      <button type="button" class="wt-mail" data-who="${esc(p.key)}" aria-label="Follow up with ${esc(p.name)}">✉ Follow up</button></div><ul role="list">${p.items.map((x) => row(x)).join('')}</ul></section>`);
+      <button type="button" class="wt-mail" data-who="${esc(p.key)}"${its ? ` data-project="${esc(its)}"` : ''} aria-label="Follow up with ${esc(p.name)}">✉ Follow up</button></div><ul role="list">${p.items.map((x) => row(x)).join('')}</ul></section>`);
   const more = waitAll ? 0 : groups.length - WAIT_MAX, tab = (v, label, on) => `<button type="button" data-wt="${v}" aria-pressed="${on}">${label}</button>`;
   box.innerHTML = `<details class="jn-carry" ${pref('waitOpen', 'on') === 'on' ? 'open' : ''}><summary>Waiting on others <span class="jn-count">${k}</span>${lk ? ` <span class="my-late">${lk} overdue</span>` : ''}</summary>
-    <div class="wt-tabs" role="group" aria-label="How they’re listed">${tab('person', 'By person', by !== 'project')}${tab('project', 'By project', by === 'project')}${lk ? tab('late', 'Overdue only', waitLate) : ''}</div>
-    ${(more > 0 ? groups.slice(0, WAIT_MAX) : groups).join('')}${more > 0 ? `<button type="button" class="wt-more">Show ${more} more</button>` : ''}</details>`;
+    <div class="wt-tabs" role="group" aria-label="How they’re listed">${its ? '' : tab('person', 'By person', by !== 'project') + tab('project', 'By project', by === 'project')}${lk ? tab('late', 'Overdue only', waitLate) : ''}</div>
+    ${(more > 0 ? groups.slice(0, WAIT_MAX) : groups).join('')}${more > 0 ? `<button type="button" class="wt-more">Show ${more} more</button>` : ''}${others}</details>`;
 }
 /** Who someone is: their address, and the other ways their name is written (two names on the list can be one person). */
 async function personDialog(key, name = '', company = '') {
@@ -7208,6 +7378,7 @@ function leaving() {
 }
 journalBox.addEventListener('click', (e) => {
   if (!e.target.closest('.jn-wait')) return;
+  if (e.target.closest('.my-else')) return showAllProjects();
   const tab = e.target.closest('[data-wt]'), mail = e.target.closest('.wt-mail, .wt-chip'), who = e.target.closest('button.wt-who'), li = e.target.closest('.wt-i');
   if (tab) { if (tab.dataset.wt === 'late') waitLate = !waitLate; else setPref('waitBy', tab.dataset.wt); drawWaiting(); }
   else if (mail) followUp(mail.dataset.who, mail.dataset.project ?? null);
@@ -7240,6 +7411,7 @@ function openProject(raw) {
   if (curProject === name) return drawProject();
   openNote(null);                        // what was open is saved and closed
   curProject = name;
+  nowIn(name);
   document.body.classList.add('show-note');
   document.body.classList.remove('no-note', 'frozen');
   $('#note-pane').dataset.type = 'project';
@@ -7814,6 +7986,7 @@ async function renameProject(name) {
   Reflect.deleteProperty(at, k); at[k2] = t;
   setPref('projAt', JSON.stringify(at));
   setSavedProjects(savedProjects().map((p) => (rosterKey(p) === k ? to : p)));
+  nowIn(to);
   syncSoon();
   curProject = to; projHTML = '';
   history.replaceState(null, '', '#/p/' + encodeURIComponent(to));
@@ -7940,22 +8113,50 @@ async function bringIn(project = '') {
   if (!c) return;
   toast(project ? `${c} document${c === 1 ? ' is' : 's are'} in ${project}` : `${c} note${c === 1 ? '' : 's'} restored`, came.length ? null : 'Undo', came.length ? null : undo);
 }
+/** A whole day filed under a project: every line of it that isn't under one. */
+function fileDay(n, project) {
+  const list = J.itemsOf(n);
+  let k = 0;
+  for (const it of list) if (!DV.blank(it.text) && !projectAt(n, it.id)) { it.text = PR.tagged(it.text, project); k++; }          // (what's under it goes with it)
+  return k;
+}
+/** A day that was put in a project (before 1.66): its lines are filed under it instead, so that a day can have several projects'. */
+function dayInProject(n) {
+  if (!J.isJournal(n) || !n.project) return;
+  const p = projectNamed(n.project);
+  delete n.project;
+  if (PR.canTag(p)) fileDay(n, p);
+  save();
+}
+async function pickDayProject(btn, n) {
+  const names = allProjects().filter(PR.canTag);
+  const v = await menu(btn, [{ note: 'File every line of this day that isn’t in a project under' }, ...names.slice(0, 40).map((x) => ({ label: x, value: x }))]);
+  if (!v || cur !== n) return;
+  journalUI.done();
+  pushUndo();
+  const k = fileDay(n, v);
+  renderDay(); save();
+  toast(k ? `${k} line${k === 1 ? '' : 's'} filed under ${v}` : 'Every line of this day is in a project already', k ? 'Undo' : null, undo);
+}
 /** ＋ Project, on a line of a day or page: what's on the line (and under it) shows on the project's page. */
 async function tagLine(btn, itemId) {
-  const n = cur, find = () => (cur === n && n ? J.itemsOf(n).find((x) => x.id === itemId) : null);
-  if (!find()) return;
+  const n = cur, find = () => (cur === n && n ? J.itemsOf(n).find((x) => x.id === itemId) : null), view = n && J.isJournal(n) ? dayProject() : '';
+  if (!find()) { if (view) toast('Write something on the line first: then it can go to another project'); return; }
   const names = allProjects().filter(PR.canTag), on = PR.lineProject(find().text, names);
   const v = await menu(btn, [{ note: 'File this line under' }, ...names.slice(0, 40).map((x) => ({ label: x, value: 'p:' + x, checked: x === on })), ...(on ? ['-', { label: `Take it off ${on}`, value: 'off' }] : [])]);
   const it = find();
   if (!v || !it || v === 'p:' + on) return;
   journalUI.done();
   pushUndo();
+  const was = it.text;
   it.text = v === 'off' ? PR.untag(it.text, on) : PR.tagged(it.text, v.slice(2), on);
   renderDay();
   save();
   const shown = IS_DESKTOP && $(`.jn-item[data-id="${CSS.escape(itemId)}"] .jn-md`, journalBox);
   if (shown) shown.focus({ preventScroll: true });           // (Enter goes on writing it)
-  if (v !== 'off') toast(`Filed under ${v.slice(2)}`, 'Open', () => goProject(v.slice(2)));
+  const gone = view && !shownDay().items.some((x) => x.id === itemId) ? () => { const x = n.items.find((y) => y.id === itemId); if (!x || cur !== n) return; pushUndo(); x.text = was; renderDay(); save(); } : null;          // (it isn't on this project's day any more)
+  if (v === 'off' && gone) toast(`Taken off ${on}: it’s under All projects`, 'Undo', gone);
+  else if (v !== 'off') toast(`Filed under ${v.slice(2)}`, gone ? 'Undo' : 'Open', gone || (() => goProject(v.slice(2))));
 }
 
 /** A series at a glance: its meetings, and every action item with where it stands now and where it came from. */
@@ -8805,7 +9006,7 @@ $('#note-menu').addEventListener('click', async (e) => {
   const v = await menu(e.currentTarget, [
     { label: 'ⓘ Document info…', value: 'info' },
     ...(!J.isOutline(cur) && !cur.agendaOf && !RL.isRecord(cur) ? [{ label: '📋 Log an RFI, submittal or change…', value: 'record' }] : []),
-    ...(cur.agendaOf || RL.isRecord(cur) ? [] : [{ label: cur.project ? '🗂 Move to another project…' : '🗂 Move to a project…', value: 'project' }]),
+    ...(J.isJournal(cur) ? (allProjects().some(PR.canTag) ? [{ label: '🏗 File the whole day under a project…', value: 'day-project' }] : []) : cur.agendaOf || RL.isRecord(cur) ? [] : [{ label: cur.project ? '🗂 Move to another project…' : '🗂 Move to a project…', value: 'project' }]),
     ...(RL.isRecord(cur) || (projApart() && projectOf(cur)) ? [] : [{ label: '📁 Move to folder…', value: 'move' }]),
     ...(typeOf(cur).id === 'agenda' && !cur.agendaOf ? [{ label: '✓ Turn into meeting minutes', value: 'to-minutes' }] : []),
     ...(cur.agendaOf && all.some((x) => x.id === cur.agendaOf) ? [{ label: '→ Open the minutes', value: 'open:' + cur.agendaOf }] : []),
@@ -8832,9 +9033,10 @@ $('#note-menu').addEventListener('click', async (e) => {
     { label: '🗑 Delete note', value: 'delete', danger: true },
   ]);
   if (v === 'info') editInfo();
-  else if (v === 'md') saveMarkdown(cur);
+  else if (v === 'md') saveMarkdown(shownDay());
   else if (v === 'move') moveToFolder($('#note-menu'), cur);
   else if (v === 'project') moveToProject($('#note-menu'), cur);
+  else if (v === 'day-project') pickDayProject($('#note-menu'), cur);
   else if (v === 'record') logLine();
   else if (v === 'run') startRun();
   else if (v === 'to-minutes') toMinutes();
@@ -8862,16 +9064,17 @@ $('#note-menu').addEventListener('click', async (e) => {
     toast(TEMPLATES[cur.type] ? `New “${tl}” documents start with the usual sections` : `New “${tl}” documents start with no sections`);
   }
   else if (v === 'sent') markSent(cur, !sentOn(cur));
-  else if (v === 'html') exportHTML(cur);
+  else if (v === 'html') exportHTML(shownDay());
   else if (v === 'email') emailNote(cur);
-  else if (v === 'pdf') savePDF(cur);
+  else if (v === 'pdf') savePDF(shownDay());
   else if (v === 'copy') {
-    try { await copyNote(cur); toast('Copied'); } catch { toast('Could not copy'); }
+    try { await copyNote(shownDay()); toast('Copied'); } catch { toast('Could not copy'); }
   } else if (v === 'copy-to') {
     const w = recipients(cur);
     try { await navigator.clipboard.writeText(w.to.join('; ')); toast(`Copied ${w.to.length} address${w.to.length === 1 ? '' : 'es'}${w.none.length ? `. None yet for ${FU.names(w.none)}` : ''}`, null, null, 6000); } catch { toast('Could not copy'); }
   } else if (v === 'delete') {
-    if (!(await confirmBox(`Delete “${noteTitle(cur)}”?`))) return;
+    const p = J.isJournal(cur) ? dayProject() : '', hid = p ? outside(p) : 0;
+    if (!(await confirmBox(`Delete “${noteTitle(cur)}”?${hid > 0 ? ` All of the day goes: also ${hid} line${hid === 1 ? '' : 's'} outside ${p}.` : ''}`))) return;
     const n = cur, its = projApart() ? projectOf(n) : '';
     clearTimeout(saveT); saveT = null;
     all = all.filter((x) => x !== n);
@@ -8927,6 +9130,10 @@ async function start() {
   }
   seedRosters();
   renderOwner();
+  if (pref('lastProject', null) === null) {          // (new in 1.66: the one last worked in, to begin with)
+    const n = all.filter((x) => projectOf(x)).sort((x, y) => ((x.updated || '') < (y.updated || '') ? 1 : -1))[0];
+    if (n) setPref('lastProject', projectNamed(projectOf(n)));
+  }
   dropEmptyDays();
   const back = await S.finishSignIn().catch((e) => 'error: ' + e.message);      // back from signing in to Microsoft
   if (back === 'in') setTimeout(setSynced, 0);

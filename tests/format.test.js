@@ -207,17 +207,17 @@ const parts = {
 
     log('The journal');
     await p.click('#new-day'); await p.waitForSelector('.jn-item');
-    const items = async () => (await p.note()).items.map((x) => '  '.repeat(x.indent) + x.text);
+    const its = (await p.textContent('.jn-forb')).replace(/🏗|▾/g, '').trim(), tag = ` [[${its}]]`, items = async () => (await p.note()).items.map((x) => '  '.repeat(x.indent) + x.text);          // (the day is for the project last opened: its lines are filed under it)
     await p.click('.jn-items .jn-item:last-child'); await p.waitForSelector('.jn-ta');
     await p.keyboard.type('Call the '); await p.keyboard.press('Control+b'); await p.keyboard.type('architect'); await p.keyboard.press('Control+b'); await p.keyboard.type(' today');
-    ok((await items())[0] === 'Call the **architect** today', 'Ctrl+B in a line: bold, as Markdown', await items());
+    ok(its && (await items())[0] === 'Call the **architect** today' + tag, 'Ctrl+B in a line: bold, as Markdown', await items());
     await p.keyboard.press('Control+ArrowLeft'); await p.keyboard.press('ArrowRight'); await p.keyboard.press('Control+i'); 
-    ok((await items())[0] === 'Call the **architect** *today*', 'Ctrl+I in a word', await items());
-    await p.keyboard.press('Control+i'); ok((await items())[0] === 'Call the **architect** today', 'again: off', await items());
-    await p.keyboard.press('Control+u'); ok((await items())[0] === 'Call the **architect** <u>today</u>', 'Ctrl+U', await items());
+    ok((await items())[0] === 'Call the **architect** *today*' + tag, 'Ctrl+I in a word', await items());
+    await p.keyboard.press('Control+i'); ok((await items())[0] === 'Call the **architect** today' + tag, 'again: off', await items());
+    await p.keyboard.press('Control+u'); ok((await items())[0] === 'Call the **architect** <u>today</u>' + tag, 'Ctrl+U', await items());
     await p.keyboard.press('End'); await p.keyboard.press('Enter');
     await p.pasteHTML('<p><b>Site</b> walk</p><ul><li>Roof <i>ok</i><ul><li><a href="https://example.com/x">photo</a></li></ul></li></ul>');
-    ok(J((await items()).slice(1)) === J(['**Site** walk', 'Roof *ok*', '  [photo](https://example.com/x)']), 'a formatted paste: lines, with bold, italics, links and indents', await items());
+    ok(J((await items()).slice(1)) === J(['**Site** walk' + tag, 'Roof *ok*' + tag, '  [photo](https://example.com/x)']), 'a formatted paste: lines, with bold, italics, links and indents', await items());
     await p.keyboard.press('Escape');
     ok(await p.evaluate(() => { const h = document.querySelector('.jn-items').innerHTML; return /<u>today<\/u>/.test(h) && /<b>Site<\/b>/.test(h); }), 'and shown so');
     ok(!p.errs.length, 'no errors', p.errs);

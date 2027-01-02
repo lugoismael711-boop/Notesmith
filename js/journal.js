@@ -290,24 +290,29 @@ export function openTasksBefore(all, day) {
 
 /**
  * Draw a day in `box`. `ctx`: { note, all(), change(coalesce) (before a change: for undo), saved() (after),
- * openDay(day), openPage(title), searchTag(tag), saveOther(note), today(), mine() (today's page is drawn: fill .jn-mine and .jn-wait) }.
+ * openDay(day), openPage(title, el (where the link is)), searchTag(tag), saveOther(note), today(), mine() (today's page is drawn: fill .jn-mine and .jn-wait) }.
+ * A day can be shown as one project sees it: then `note` has only its lines, and (js/app.js) head(note) is the row under the day or title, inView(note, item)
+ * says whether a line elsewhere is the project's, say(text) is a line without the project's name, refs(note) the lines that lead to a page.
  */
 export function renderJournal(box, ctx) {
   // what's being written in the writing area stays, if the page is drawn again meanwhile (a sync…)
   const op = box.querySelector('.jn-pad'), keep = op && op.value ? { v: op.value, f: document.activeElement === op, s: op.selectionStart } : null;
   if (keep) queueMicrotask(() => { const p = box.querySelector('.jn-pad'); if (!p || p.value) return; p.value = keep.v; if (keep.f) { p.focus({ preventScroll: true }); p.setSelectionRange(keep.s, keep.s); } });
   const n = ctx.note, items = itemsOf(n), today = ctx.today(), isToday = isJournal(n) && n.day === today;
-  const carried = isToday ? openTasksBefore(ctx.all(), today) : [];
+  const inView = ctx.inView ? ctx.inView() : () => true, say = ctx.say || ((t) => t);
+  const carried = isToday ? openTasksBefore(ctx.all(), today).filter((x) => inView(x.note, x.item)) : [];
   counts = refCounts(ctx.all());
-  const refs = linkedRefs(ctx.all(), isPage(n) ? [n.title, ...aliasesOf(n)] : n.day, n);
+  hint = ctx.hint ? ctx.hint(n) : '';
+  const refs = isPage(n) ? (ctx.refs ? ctx.refs(n) : linkedRefs(ctx.all(), [n.title, ...aliasesOf(n)], n))
+    : linkedRefs(ctx.all().filter((x) => x.id !== n.id), n.day, n).map((g) => ({ ...g, lines: g.lines.filter((l) => inView(g.note, l.item)) })).filter((g) => g.lines.length);
   const refsHTML = refs.length ? `<section class="jn-refs" aria-label="Linked references"><h3>${isPage(n) ? 'Linked references' : 'Linked to this day'} <span class="jn-rcount">${refs.reduce((k, g) => k + g.lines.length, 0)}</span></h3>${refs.map((g) =>
     `<div class="jn-rg"><a href="#" class="jn-src" data-note="${esc(g.note.id)}">${esc(noteName(g.note))}</a><ul role="list">${g.lines.map(({ item, sub }) =>
-      [item, ...sub].map((it) => { const tk = taskOf(it.text), l = mdLine(it.text);
+      [item, ...sub].map((it) => { const tk = taskOf(it.text), l = mdLine(say(it.text));
         return `<li class="jn-rl ${tk ? 'jn-task' : ''} ${tk && tk.done ? 'jn-isdone' : ''}" style="--ind:${it.indent - item.indent}" data-note="${esc(g.note.id)}" data-item="${esc(it.id)}">${tk ? `<span class="jn-box jn-rbox" aria-hidden="true" data-done="${tk.done}"></span>` : '<span class="jn-dot" aria-hidden="true"></span>'}<span class="jn-md ${l.cls}">${l.html}</span></li>`; }).join('')).join('')}</ul></div>`).join('')}</section>` : '';
   if (isPage(n)) {
     box.innerHTML = `<div class="jn-nav jn-pagehead"><span class="jn-pageicon" aria-hidden="true">📄</span>
       <input class="jn-title" value="${esc(n.title || '')}" placeholder="Page title" aria-label="Page title" autocomplete="off" spellcheck="false">
-      <button type="button" class="jn-star" aria-pressed="${!!n.star}" aria-label="Favorite" title="${n.star ? 'A favorite: tap to take it off' : 'Keep it at the top of your pages'}">${n.star ? '★' : '☆'}</button>${ctx.syncBadge ? ctx.syncBadge() : ''}<button type="button" class="jn-find" aria-label="Search everything" title="Search pages, days and lines (Ctrl+K)">🔍</button></div>
+      <button type="button" class="jn-star" aria-pressed="${!!n.star}" aria-label="Favorite" title="${n.star ? 'A favorite: tap to take it off' : 'Keep it at the top of your pages'}">${n.star ? '★' : '☆'}</button>${ctx.syncBadge ? ctx.syncBadge() : ''}<button type="button" class="jn-find" aria-label="Search everything" title="Search pages, days and lines (Ctrl+K)">🔍</button></div>${ctx.head ? ctx.head(n) : ''}
       <ul class="jn-items" role="list"></ul>${padHTML(ctx, true)}${refsHTML}<div class="jn-brain"></div>`;
     const ul = box.querySelector('.jn-items');
     for (const it of items) ul.append(itemEl(it, items.length === 1, true));
@@ -318,17 +323,17 @@ export function renderJournal(box, ctx) {
   }
   box.innerHTML = `<div class="jn-nav">
       <button type="button" class="jn-prev" aria-label="The day before" title="The day before (Alt+←)">‹</button>
-      <h2 class="jn-day">${esc(dayLabel(n.day))}${isToday ? ' <span class="jn-today-pill">Today</span>' : ''}</h2>
+      <h2 class="jn-day">${esc(ctx.phone ? dayDate(n.day).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...(n.day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) }) : dayLabel(n.day))}${isToday ? ' <span class="jn-today-pill">Today</span>' : ''}</h2>
       <button type="button" class="jn-next" aria-label="The day after" title="The day after (Alt+→)">›</button>
       <span class="jn-gap"></span>
       ${isToday ? '' : '<button type="button" class="jn-go-today">Today</button>'}
       ${ctx.syncBadge ? ctx.syncBadge() : ''}<button type="button" class="jn-find" aria-label="Search everything" title="Search pages, days and lines (Ctrl+K)">🔍</button>
       <label class="jn-cal" title="Go to a day">📅<input type="date" class="jn-pick" value="${esc(n.day)}" aria-label="Go to a day"></label>
-    </div>
+    </div>${ctx.head ? ctx.head(n) : ''}
     <ul class="jn-items" role="list"></ul>${padHTML(ctx, false)}
     <p class="jn-help">${ctx.phone ? 'Return: a new line' : 'Enter: a new line · Tab: indent · Ctrl+Enter: make it a task, then done'} · <code>TODO</code> or <code>[ ]</code> a task · <code>#</code> heading · <code>**bold**</code> · <code>[[</code> a page · <code>((</code> a line from another day · <code>#tag</code> · <code>/</code> everything else${ctx.phone ? '' : ' · Ctrl+K search'}</p>
     ${carried.length ? `<details class="jn-carry" open><summary>Still to do from earlier days <span class="jn-count">${carried.length}</span></summary><ul role="list">${carried.map(({ note, item }) => {
-      const l = mdLine(taskOf(item.text).rest);
+      const l = mdLine(say(taskOf(item.text).rest));
       return `<li class="jn-ci" data-note="${esc(note.id)}" data-item="${esc(item.id)}"><button type="button" class="jn-box" aria-pressed="false" aria-label="Done"></button><span class="jn-md ${l.cls}">${l.html}</span><a href="#" class="jn-from" data-day="${esc(note.day)}">${esc(dayShort(note.day))}</a></li>`;
     }).join('')}</ul></details>` : ''}${refsHTML}${isToday ? '<div class="jn-mine"></div><div class="jn-wait"></div>' : ''}`;
   if (isToday && ctx.mine) ctx.mine();       // the action items of meetings you're responsible for (js/app.js)
@@ -345,7 +350,7 @@ const padHTML = (ctx, page) => ctx.writePad && ctx.writePad() ? `<div class="jn-
       placeholder="✍ Write here with Apple Pencil: as much as you like, on as many lines as you like"></textarea>
     <div class="jn-padbar"><span>It goes on the ${page ? 'page' : 'day'} as new lines when you tap ↵ Add, press Return, or tap anywhere else.</span><button type="button" class="jn-padadd">↵ Add</button></div>
   </div>` : '<button type="button" class="jn-newline">＋ New line</button>';
-let counts = new Map();
+let counts = new Map(), hint = '';
 // Folded lines (▸): what's under them is out of the way. Each device keeps its own.
 const folds = new Set((() => { try { return JSON.parse(localStorage.getItem('jnFolds') || '[]'); } catch { return []; } })());
 const keepFolds = () => { try { localStorage.setItem('jnFolds', JSON.stringify([...folds].slice(-800))); } catch { /* not kept */ } };
@@ -379,7 +384,7 @@ function fillItem(li, it, only = false, page = false) {
   li.classList.toggle('jn-isdone', !!(t && t.done));
   li.innerHTML = `<button type="button" class="jn-fold" tabindex="-1" aria-expanded="true"></button><span class="jn-dot" aria-hidden="true"></span>${t ? `<button type="button" class="jn-box" aria-pressed="${t.done}" aria-label="${t.done ? 'Done' : 'To do'}"></button>` : ''}` +
     (it.text.trim() ? `<div class="jn-md ${l.cls}" tabindex="0">${l.html}</div>`
-      : `<div class="jn-md jn-empty" tabindex="0">${only ? (page ? 'Write on this page…' : 'Write today’s notes and tasks here…') : ''}</div>`) +
+      : `<div class="jn-md jn-empty" tabindex="0">${only ? (page ? 'Write on this page…' : hint || 'Write today’s notes and tasks here…') : ''}</div>`) +
     (k ? `<button type="button" class="jn-refn" title="Referred to ${k} time${k === 1 ? '' : 's'}: show where" data-ref="${esc(it.id)}">${k}</button>` : '');
   showSounds(li);
 }
@@ -555,7 +560,7 @@ export function wireJournal(box, getCtx) {
     if (!m || ta.selectionStart !== ta.selectionEnd) return acClose();
     const c = ctx(), q = m[1];
     let list = kind === 'cmd' ? commands(q) : kind === 'page' ? (c.pageNames ? c.pageNames(q) : []) : (c.findLines ? c.findLines(q, editing.id) : []);
-    if (kind === 'page' && q.trim() && !list.some((x) => x.value.toLowerCase() === q.trim().toLowerCase())) list = [...list, { value: q.trim(), label: q.trim(), note: 'New page' }];
+    if (kind === 'page' && q.trim() && !list.some((x) => x.value.toLowerCase() === q.trim().toLowerCase())) list = [...list, { value: q.trim(), label: q.trim(), note: c.newPage ? c.newPage() : 'New page' }];
     if (kind === 'cmd' && !list.length) return acClose();
     if (!ac) {
       ac = { el: document.createElement('div') }; ac.el.className = 'jn-ac'; ac.el.setAttribute('role', 'listbox'); document.body.append(ac.el);
@@ -774,8 +779,8 @@ export function wireJournal(box, getCtx) {
   box.addEventListener('click', (e) => {
     const c = ctx();
     const a = e.target.closest('a');
-    if (a && a.classList.contains('jn-page')) { e.preventDefault(); c.openPage(a.dataset.page); return; }
-    if (a && a.classList.contains('jn-tag')) { e.preventDefault(); c.openPage(a.dataset.tag); return; }
+    if (a && a.classList.contains('jn-page')) { e.preventDefault(); c.openPage(a.dataset.page, a); return; }
+    if (a && a.classList.contains('jn-tag')) { e.preventDefault(); c.openPage(a.dataset.tag, a); return; }
     if (a && a.classList.contains('jn-from')) { e.preventDefault(); c.openDay(a.dataset.day); return; }
     if (a && a.classList.contains('jn-file')) { e.preventDefault(); c.openFile(a.dataset.path, e.shiftKey); return; }
     if (a && a.classList.contains('jn-src')) { e.preventDefault(); c.openLine(a.dataset.note, null); return; }
@@ -791,6 +796,8 @@ export function wireJournal(box, getCtx) {
     if (e.target.closest('.jn-go-today')) return c.openDay(c.today());
     if (e.target.closest('.jn-find')) return c.search();
     if (e.target.closest('.jn-star')) return c.star();
+    const fb = e.target.closest('.jn-forb, .jn-else');
+    if (fb) return c.pickProject(fb);
     if (e.target.closest('.jn-brain')) return;                       // (js/app.js)
     const fo = e.target.closest('.jn-fold, .jn-has > .jn-dot');
     if (fo) { fold(fo.closest('.jn-item').dataset.id); return; }

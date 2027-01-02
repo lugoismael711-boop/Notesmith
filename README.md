@@ -8,6 +8,9 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
 
 - **Daily journal** (📅 Today): a page for each day, for day-to-day notes and tasks, written in Markdown.
   - On a computer, Notesmith opens on **today's page**, ready to type (turn it off in ⋯ › *Open on today’s journal*).
+  - **Today is for the project you had open last.** You see its lines, its tasks from earlier days, and its action items, and what you write is filed under it by itself. **🏗** under the date changes the project, or shows **All projects**; *3 more lines outside it* and *4 more in other projects* show those too. It's still one page for each day, on every device.
+    - Give a line to another project with the button by it (it leaves this project's day; Undo brings it back), or file all of a day's other lines at once: ⋯ › **File the whole day under a project**.
+    - What you print, send, copy or save is what's shown. 🔍 on the day looks in the project first.
   - One line at a time, like an outline: **Enter** starts the next line, **Tab** / **Shift+Tab** indents or outdents (with the lines under it), **Alt+Shift+↑/↓** moves a line, **Shift+Enter** a new line within a line, **Esc** stops writing.
   - **Tasks:** start a line with `TODO` or `[ ]`, or press **Ctrl+Enter** (again for done, again for a plain line). Tick the box to finish one. A task's next line is a task too; Enter on an empty one makes it a plain line.
   - **Tasks still open from earlier days** show on today's page. Tick one there and it's done on its own day.
@@ -82,8 +85,9 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **＋ New note, 📷 Photo** and **🎙 Record** make things that are the project's already. Photos go on one note for the day; a recording gets a note of its own. **🔍** searches just this project (see *Search*, below).
   - **File a line under a project:** writing on a day or page, tap **＋ Project** by the line (or type `[[Maple St]]`). It shows in the project's notes, and a recording on it in the project's recordings. With only the project's name on a line, the lines under it are what's filed.
 - **A knowledge base, like Logseq.** A page for each thing worth remembering (a system, a trade, a product, a lesson). Pages link to each other, and each gathers everything said about it.
-  - **📄 Pages**, beside Meetings, has them all: type a name to find one or make it (Enter). In order of the latest, A to Z or the most linked, with your **favorites** (☆, at a page's top) first, and the names you've linked to that have no page yet: tap one to make it.
-  - **Mentioned in**, under a page, has every line that says its name, from every meeting, action item, note, day, photo and log, the latest first, with the lines under it. What was said under a topic with the page's name is there too. So a new page starts with what your notes already know. Tap a line to open it where it is, or show only meetings, action items, and so on.
+  - **Pages belong to a project.** One you make goes in the project you're working in (from its Today, its notes, its page). **🏗** under a page's title moves it, or makes it *a page for every project*. Two projects can each have a *Boiler* page: a link leads to the one in its own project, then to one for every project.
+  - **📄 Pages**, beside Meetings, has the project's pages and those for every project (**🏗** there shows another project's, or all): type a name to find one or make it (Enter). In order of the latest, A to Z or the most linked, with your **favorites** (☆, at a page's top) first, and the names you've linked to that have no page yet: tap one to make it.
+  - **Mentioned in**, under a page, has every line that says its name, from every meeting, action item, note, day, photo and log, the latest first, with the lines under it. What was said under a topic with the page's name is there too. So a new page starts with what your notes already know. On a project's page, its own project's lines show first; *more outside it* shows the rest. Tap a line to open it where it is, or show only meetings, action items, and so on.
   - **Other names:** ＋ Other names (under the page), or a line `alias:: DFB, heating plant`. Lines with one of them show too, and a link to one of them opens the page.
   - **`[[`** starts a link to a page: pick one as you type, or Enter makes a new one. Click a link to open the page. A **`#tag`** is a page too.
   - **Links work in notes, agendas and minutes too:** type `[[`, or press **[[ ]]** over the keyboard to link the word you're on (or the words picked); again takes the link off. With the cursor in a link, a button under it opens it. What you print, send or export has the plain words.
@@ -93,7 +97,7 @@ It's a free web app that you install to the Home Screen, or as an app on a Windo
   - **On iPhone and iPad**, a row of buttons comes up while you write a line: in and out, to-do, [[ ]], a project, up and down, and ＋ for the rest (on the iPad, ⌫, Enter and ⌨ too: a line is for writing with the Pencil, and ⌨ brings the keyboard, as in a note).
   - **A project's pages** have a card of their own on its page, with **＋ New page**. A search with no page by that name offers to make one.
   - **⋯ › Save as Markdown (.md)** saves a page or a day the way Logseq keeps them.
-  - **A page** is written like a day: lines, tasks, Markdown. Under it, **Linked references** lists every line, on any day or page, that links to it (with the lines under each). Click one to go there. Rename a page (its title at the top) and every link to it changes too.
+  - **A page** is written like a day: lines, tasks, Markdown. Under it, **Linked references** lists every line, on any day or page, that links to it (with the lines under each). Click one to go there. Rename a page (its title at the top) and every link that leads to it changes too.
   - **`((`** shows a line from another day or page, where you're writing: type a few of its words and pick it. Click it to go to the line. A line shown elsewhere has a count at its right: click it to see where.
   - **🔍 or Ctrl+K searches everything** (see *Search*, below).
   - ＋ New › **Page** makes a page too. Pages are in the list of documents, and can be filed in folders.
@@ -349,6 +353,7 @@ When you change the app, bump `VERSION` in both `js/app.js` and `sw.js`. The new
 | `js/merge.js` | Two devices' versions of a document put together |
 | `js/photos.js` | Taking in photos, the viewer, and markup on photos |
 | `js/find.js` | Search: which lines have the words, and how they're shown; and every line that says a page's name |
+| `js/dayview.js` | A day as one project sees it: its lines, and putting what's written back among the others |
 | `js/pages.js` | 📄 Pages: all of them on one screen, and what a page shows under it |
 | `js/files.js` | Files on the page: linking or copying them, keeping up with changes, and the previews (PDF, Excel, Word, CSV, text, pictures, video, sound) |
 | `js/db.js` | Storage on the device (IndexedDB) and cleanup of unused photos |
@@ -389,6 +394,8 @@ node tests/meetings.test.js             # every meeting on one page
 node tests/run.test.js                  # running a meeting, and the companies
 node tests/find.test.js                 # searching
 node tests/pages.test.js                # pages, links and Markdown in notes
+node tests/today.test.js                # Today, pages and what they gather, by project
+node tests/dayview.test.js              # a project's lines of a day, thousands of random edits (no browser)
 node tests/logs.test.js                 # RFIs, submittals and changes
 node tests/kinds.test.js                # a setup for each kind of meeting, and your own calendar
 node tests/cards.test.js                # a meeting's action items as cards

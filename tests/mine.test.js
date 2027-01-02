@@ -30,6 +30,8 @@ const seed = (p) => p.evaluate(async () => {
 const rows = (p) => p.$$eval('.my-i', (els) => els.map((e) => ({ t: e.querySelector('.my-t').textContent, m: [...e.querySelectorAll('.my-m')].map((x) => x.textContent), d: e.querySelector('.my-d').textContent, box: !!e.querySelector('.my-box'), over: e.classList.contains('my-over'), done: e.classList.contains('jn-ticked') })));
 const inDb = (p, id, aid) => p.evaluate(async ([id, aid]) => { const db = await new Promise((r) => { const q = indexedDB.open('notesmith'); q.onsuccess = () => r(q.result); }); const n = await new Promise((r) => { const q = db.transaction('notes').objectStore('notes').get(id); q.onsuccess = () => r(q.result); }); db.close(); return n.meeting.actions.find((a) => a.id === aid).status; }, [id, aid]);
 
+/** Today opens on the project last worked in: every project's. */
+const every = async (p) => { if (await p.$('.jn-forb:not(:has-text("All projects"))')) { await p.click('.jn-forb'); await p.click('.menu [data-v="all"]'); await p.waitForSelector('.jn-forb:has-text("All projects")'); } };
 async function computer(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 }, serviceWorkers: 'block', acceptDownloads: true });
   await ctx.addInitScript(() => { delete window.showSaveFilePicker; });
@@ -41,6 +43,8 @@ async function computer(browser) {
   ok(J(chips) === J(['Jane Doe 4', 'Kim Park 4', 'J. Doe 1', 'Jane Doerr 1']), 'today asks whose notebook it is, with the names on the open items', chips);
   if (OUT) await p.screenshot({ path: OUT + '/ask.png' });
   await p.click('.my-ask [data-me="Jane Doe"]'); await p.waitForSelector('.my-i');
+  ok((await rows(p)).every((x) => /45 Malta/.test(x.m[0])) && /^1 more in other projects 1 overdue ›$/.test((await p.textContent('.jn-mine .my-else')).trim()), 'today is for the project last worked in; how many more there are is said', await p.textContent('.jn-mine'));
+  await p.click('.jn-mine .my-else'); await p.waitForSelector('.jn-forb:has-text("All projects")');
   let r = await rows(p);
   ok(J(r.map((x) => x.t)) === J(['Follow up on the review', 'Order the hoist', 'Shared one', 'Check the cut sheets', 'Waiting']), 'your open items, from every meeting, by target: not those closed, taken off, given to someone else or a like name’s', r.map((x) => x.t));
   ok(r[0].over && r[1].over && !r[2].over && r[2].d === 'ASAP' && (await p.textContent('.jn-mine summary')).replace(/\s+/g, ' ') === 'My action items 5 2 overdue', 'what’s overdue stands out', await p.textContent('.jn-mine summary'));
@@ -108,7 +112,7 @@ async function computer(browser) {
 async function phone(browser) {
   const ctx = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block' }), p = await ctx.newPage(), errs = []; p.setDefaultTimeout(8000); p.on('pageerror', (e) => errs.push(e.stack));
   await p.goto(URL_); await p.waitForSelector('#new-day'); await seed(p); await p.reload(); await p.tap('#new-day'); await p.waitForSelector('.my-ask');
-  await p.tap('.my-ask [data-me="Jane Doe"]'); await p.waitForSelector('.my-i');
+  await p.tap('.my-ask [data-me="Jane Doe"]'); await p.waitForSelector('.my-i'); await every(p);
   ok(await p.evaluate(() => { const s = document.querySelector('#note-scroll'); return s.scrollWidth <= s.clientWidth + 1 && [...document.querySelectorAll('.my-i')].every((e) => e.getBoundingClientRect().right <= innerWidth); }), 'iPhone: it fits');
   if (OUT) { await p.locator('.jn-mine').scrollIntoViewIfNeeded(); await p.screenshot({ path: OUT + '/phone-mine.png' }); }
   await p.tap('.my-i >> nth=1 >> .my-t'); await p.waitForFunction(() => window.__notesmith.current.id === 'x1'); await p.waitForSelector('.ai-row.ai-flash');
