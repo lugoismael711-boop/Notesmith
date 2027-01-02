@@ -2385,3 +2385,6 @@ html.phone .ft tbody th { min-width: 100px; max-width: 128px; }
 html.phone .note-bar .icon { min-width: 40px; padding-left: 4px; padding-right: 4px; white-space: nowrap; }
 .fs .jn-page::before, .fs .jn-page::after, .ft .jn-page::before, .ft .jn-page::after { content: none; }
 .pp-top:has(> .pg-back) { margin-bottom: 10px; }
+.t-email { background: #d3e7e1; color: #1c5547; } html.aged .t-email { background: #c6d8c9; color: #2b5040; }
+#note-record.is-mail { cursor: default; } .ml-p { color: inherit; text-decoration: underline; text-decoration-color: rgba(0, 0, 0, 0.25); text-underline-offset: 2px; } .ml-p:hover { color: var(--accent); }
+.mail-here { box-shadow: inset 0 0 0 2px var(--accent) !important; background: rgba(26, 86, 219, 0.1) !important; } #note-proj.mail-here { border-radius: 12px; background: rgba(255, 255, 255, 0.35) !important; }

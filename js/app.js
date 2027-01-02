@@ -31,12 +31,13 @@ import * as MT from './meetings.js';
 import * as DC from './decide.js';
 import * as FS from './facts.js';
 import * as GR from './graph.js';
+import * as ML from './mail.js';
 import * as C from './cards.js';
 import { openFocus, focusOpen, pickVideo } from './focus.js';
 import { canRecord, startRecording, stopRecording, recording, recordingNote, recSeconds, leftover, dropLeftover, recClock, clock } from './record.js';
 import { $, $$, el, esc, dialog, confirmBox, toast, menu, shareFile, IS_COMPUTER } from './ui.js';
 
-export const VERSION = '1.69.0';
+export const VERSION = '1.70.0';
 
 // ---------- state ----------
 
@@ -205,6 +206,7 @@ export const TYPES = [
   { id: 'clue', label: 'Clue tracker', game: true },
   { id: 'page', label: 'Page' },                              // written as lines, like a journal day; [[Its title]] links to it
   { id: 'journal', label: 'Daily journal', hidden: true },     // a day's page: opened from 📅 Today, not ＋ New
+  { id: 'email', label: 'Email', hidden: true },               // dropped on a project (js/mail.js)
   { id: 'rfi', label: 'RFI', hidden: true }, { id: 'submittal', label: 'Submittal', hidden: true }, { id: 'change', label: 'Change', hidden: true },      // in a project's logs (js/records.js)
 ];
 const CUSTOM = 'custom:';                 // a type you added: 'custom:Punch list'
@@ -618,6 +620,7 @@ function nextMeetingOf(project, exceptId, series = '') {
 }
 function meetingHTML(n) {
   if (RL.isRecord(n)) return `<table class="m">${[...RL.facts(n, recordWords()), ...RL.history(RL.recOf(n), isMe, fmtDue).map((x, i) => [i ? '' : 'History', x])].map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>`;
+  if (n.mail) return `<table class="m">${ML.mailWords(n.mail, mailDay).map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table>`;
   if (!isMeeting(n)) return '';
   const m = meetingOf(n), rows = [];
   const sl = seriesLabel(n);
@@ -774,7 +777,7 @@ function snippet(n) {
 function searchText(n) {
   const m = meetingOf(n);
   const r = RL.isRecord(n) ? RL.recOf(n) : null;
-  return [n.title, typeOf(n).label, ...(r ? [RL.label(n), r.ref, r.result, ...r.moves.map((x) => x.who), r.from ? r.from.label : ''] : []), n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
+  return [n.title, typeOf(n).label, ...(r ? [RL.label(n), r.ref, r.result, ...r.moves.map((x) => x.who), r.from ? r.from.label : ''] : []), ...(n.mail ? ML.mailWords(n.mail, mailDay).map(([, v]) => v) : []), n.project || '', (n.folder || '').replace(/\//g, ' '), m.location, m.purpose, ...m.attendees.map(personLabel),
     ...m.actions.map((a) => `${a.text} ${a.owner}`),
     ...(n.clue ? clueTexts(n.clue) : []),
     ...(J.isOutline(n) ? J.journalLines(n) : []), ...(n.said ? Object.values(n.said).flatMap((s) => (s.words || []).map((w) => w[1])) : []),
@@ -1292,11 +1295,13 @@ $('#new-note').addEventListener('click', async (e) => {
     { label: '＋ New type…', value: 'add' },
     { label: '＋ New project…', value: 'project' },
     { label: '＋ RFI, submittal or change…', value: 'record' },
+    { label: '✉ Email, from a file…', value: 'mail' },
     '-',
     { note: 'Games' },
     ...allTypes().filter((t) => t.game).map((t) => ({ label: '🔎 ' + t.label, value: 't:' + t.id })),
   ]);
   if (!v) return;
+  if (v === 'mail') return pickMails(curProject || focusProject());
   if (v === 'add') { const id = await askTypeName(); if (id) newDocument(id); }
   else if (v === 'project') addProject();
   else if (v === 'record') recordDialog(null, { project: curProject || (cur ? projectOf(cur) : '') });
@@ -2036,6 +2041,7 @@ function passagesOf(n, only = null, project = '') {
     else if (b.type === 'photo') put(b.desc, { kind: 'file', at: { blk: b.id }, label: 'Photo', ctx: head });
     else put(b.name, { kind: 'file', at: { blk: b.id }, label: 'File', ctx: head });
   }
+  if (n.mail) for (const [k, v] of ML.mailWords(n.mail, mailDay)) if (k !== 'Sent') put(v, { label: k, ...(k === 'From' ? {} : { weak: true }) });
   put(m.purpose, { label: 'Purpose' }); put(m.location, { label: 'Where', weak: true });
   put(m.attendees.map(personLabel).join(', '), { label: 'Who came', weak: true });
   if (RL.isRecord(n)) { const r = RL.recOf(n); put([r.ref, r.result].filter(Boolean).join(' · '), { label: RL.label(n) }); for (const x of r.moves) put([x.who, x.note].filter(Boolean).join(': '), { label: `${RL.label(n)} · ${fmtDue(x.at)}` }); }
@@ -2184,16 +2190,17 @@ async function openLinkedFile(path, reveal = false) {
   else if (r) toast(r);
 }
 /** Files or folders dropped on a page or a day, in the program: links to them, on the line they're dropped on. */
-function dropLinks(e) {
-  const dt = e.dataTransfer, out = [];
+async function dropLinks(e) {
+  const dt = e.dataTransfer, out = [], brief = [], n = cur, at = journalUI.lineAt(e.clientX, e.clientY);          // (brief: dragged out of Outlook, say, and only there for a moment)
   for (const it of dt && dt.items ? [...dt.items] : []) {
     if (it.kind !== 'file') continue;
     const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null, file = it.getAsFile(), path = file ? window.notesmithDesktop.pathOf(file) : '';
-    if (path) out.push({ path, dir: !!(entry && entry.isDirectory) });
+    if (path && F.fleeting(path)) brief.push(file); else if (path) out.push({ path, dir: !!(entry && entry.isDirectory) });
   }
-  if (!out.length && dt && dt.files) for (const f of dt.files) { const path = window.notesmithDesktop.pathOf(f); if (path) out.push({ path, dir: false }); }
+  for (const f of brief) { const path = await window.notesmithDesktop.keepFile(f.name, await f.arrayBuffer(), ['Attachments']).catch(() => ''); if (path) out.push({ path, dir: false }); }
+  if (cur !== n) return;
   if (!out.length) return toast('Those can’t be linked: drop files or folders from the computer');
-  journalUI.addLinks(out, journalUI.lineAt(e.clientX, e.clientY));
+  journalUI.addLinks(out, at);
 }
 function renderDay() {
   if (!cur || !J.isOutline(cur)) { journalBox.hidden = true; journalBox.innerHTML = ''; return; }
@@ -2345,12 +2352,15 @@ jnBar.addEventListener('click', (e) => { const b = e.target.closest('[data-jn]')
 function factKinds() {
   const out = new Map(Object.entries(FS.STARTERS).map(([name, facts]) => [FS.factKey(name), { name, facts: [...facts], count: 0 }]));
   for (const [k, x] of Object.entries(readMap('factKinds'))) if (x && x.name) out.set(k, { name: String(x.name), facts: (Array.isArray(x.facts) ? x.facts : []).map(String), count: 0 });
+  const ways = new Map();          // (a kind of your own: called what most of its pages call it)
   for (const n of all) {
     const kind = J.isPage(n) ? FS.factsOf(J.itemsOf(n)).kind : '', k = FS.factKey(kind);
     if (!k) continue;
-    if (!out.has(k)) out.set(k, { name: kind, facts: [], count: 0 });
+    if (!out.has(k)) { out.set(k, { name: kind, facts: [], count: 0 }); ways.set(k, new Map()); }
     out.get(k).count++;
+    if (ways.has(k)) ways.get(k).set(kind, (ways.get(k).get(kind) || 0) + 1);
   }
+  for (const [k, w] of ways) out.get(k).name = [...w].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
   return out;
 }
 /** What a fact says, as it's shown: a page's name in it leads there. */
@@ -2530,7 +2540,10 @@ function mapData() {
   const calls = (n) => [n.id, [n.title, ...J.aliasesOf(n)].map(tidy).filter(Boolean)], by = new Map();
   for (const d of findDocs(its)) { const key = rosterKey(d.project), l = by.get(key) || by.set(key, []).get(key), self = ids.has(d.id) ? d.title + ': ' : ''; for (const p of d.passages) l.push(`${self}${p.ctx || (p.kind === 'text' && p.label) || ''} ${p.text}`); }
   for (const [key, lines] of by) for (const [pair, w] of GR.together(pages.filter((n) => !key || !projectOf(n) || rosterKey(projectOf(n)) === key).map(calls), lines)) { const [a, b] = pair.split(' '); put(a, b, w, true); }
-  const kinds = new Map(), nodes = pages.map((n) => { const kind = FS.factsOf(J.itemsOf(n)).kind, key = FS.factKey(kind); if (key && !kinds.has(key)) kinds.set(key, { name: kind, color: MAP_COLORS[kinds.size % MAP_COLORS.length] }); return { id: n.id, title: noteTitle(n), kind, color: key ? kinds.get(key).color : MAP_PLAIN, star: !!n.star, project: projectOf(n) }; });
+  const kindOf = new Map(pages.map((n) => [n.id, FS.factKey(FS.factsOf(J.itemsOf(n)).kind)])), known = factKinds(), on = new Set(kindOf.values()), first = Object.keys(FS.STARTERS).map(FS.factKey), rank = (k) => (first.indexOf(k) + 1 || 99);
+  // the kinds on it, always in the same order, so each keeps its color
+  const kinds = new Map([...known].filter(([k]) => on.has(k)).sort(([a, x], [b, y]) => rank(a) - rank(b) || x.name.localeCompare(y.name)).map(([k, x], i) => [k, { name: x.name, color: MAP_COLORS[i % MAP_COLORS.length] }]));
+  const nodes = pages.map((n) => { const key = kindOf.get(n.id), kind = key ? kinds.get(key).name : ''; return { id: n.id, title: noteTitle(n), kind, color: key ? kinds.get(key).color : MAP_PLAIN, star: !!n.star, project: projectOf(n) }; });
   return { nodes, edges: [...edges.values()], legend: kinds.size ? [...kinds.values(), ...(nodes.some((x) => !x.kind) ? [{ name: 'No kind yet', color: MAP_PLAIN }] : [])] : [] };
 }
 function drawMap() {
@@ -3302,7 +3315,7 @@ async function attachToAction(a, items) {
     try {
       const h = it.handle ? await it.handle : null;
       if (h && h.kind === 'directory') continue;
-      const rec = await F.newRecord(it.path ? { path: it.path } : h ? { handle: h } : { file: it.file });
+      const rec = await F.recordOf(it);
       add.push({ id: uid('f'), media: rec.id, name: rec.name });
     } catch (e) { toast(`${(it.file && it.file.name) || 'A file'}: ${(e && e.message) || e}`); }
   }
@@ -6454,7 +6467,7 @@ async function addFiles(items, t = null) {
     try {
       const h = it.handle ? await it.handle : null;
       if (h && h.kind === 'directory') { folders++; continue; }
-      const rec = await F.newRecord(it.path ? { path: it.path } : h ? { handle: h } : { file: it.file });
+      const rec = await F.recordOf(it);
       if (!rec.handle && !rec.path) copies++;
       blocks.push({ id: uid('b'), type: 'file', media: rec.id, name: rec.name });
     } catch (e) {
@@ -7086,6 +7099,7 @@ function endDrop() {
   showDrop(null);
   dropStops = new Map();
   document.body.classList.remove('dragging-files');
+  lightUp(null);
   for (const x of $$('.ai-notes.drop-here, .ac-card.drop-here')) x.classList.remove('drop-here');
 }
 document.addEventListener('dragenter', (e) => {
@@ -7095,6 +7109,7 @@ document.addEventListener('dragenter', (e) => {
   for (const n of $$('.blk-file.fl-on')) n.classList.remove('fl-on');    // a PDF's cover comes back: drops land on the page
 });
 document.addEventListener('dragover', (e) => {
+  if (noFile(e) && mailPlace(e)) { e.preventDefault(); return; }
   if (!draggingFiles(e)) return;
   e.preventDefault();                  // a file dropped anywhere in Notesmith must never open in its place
   const onItem = !innerDrag && cur && !cur.agendaOf && e.target.closest && e.target.closest('.ai-row .ai-notes, .ac-card');
@@ -7107,8 +7122,9 @@ document.addEventListener('dragover', (e) => {
     dropT = setTimeout(endDrop, 1500);
     return;
   }
-  const ok = !innerDrag && dropOK(e);
-  e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
+  const ok = !innerDrag && dropOK(e), mp = innerDrag ? null : mailPlace(e);
+  lightUp(mp && mp.on);
+  e.dataTransfer.dropEffect = ok || mp ? 'copy' : 'none';
   showDrop(ok && !J.isOutline(cur) ? dropTarget(e) : null);
   clearTimeout(dropT);
   dropT = setTimeout(endDrop, 1500);   // in case the window never hears it was dragged away
@@ -7120,6 +7136,7 @@ document.addEventListener('dragleave', (e) => {
   if (!dragDepth) endDrop();
 });
 document.addEventListener('drop', (e) => {
+  if (noFile(e) && mailPlace(e)) { e.preventDefault(); toast('This Outlook didn’t hand over the email. Drag it to your desktop first, then from there to the project.', null, null, 9000); return; }
   if (!draggingFiles(e)) return;
   e.preventDefault();
   const onItem = !innerDrag && cur && !cur.agendaOf && e.target.closest && e.target.closest('.ai-row .ai-notes, .ac-card');
@@ -7128,18 +7145,101 @@ document.addEventListener('drop', (e) => {
     attachToAction(actionOf(onItem), F.droppedItems(e.dataTransfer));
     return;
   }
-  const t = dropAt, ok = dropOK(e);
+  const t = dropAt, ok = dropOK(e), mp = innerDrag ? null : mailPlace(e), came = mp ? F.droppedItems(e.dataTransfer) : [], mails = came.filter((x) => ML.isMail(x.file));
   endDrop();
   if (innerDrag) return;               // a picture on the page, dragged: it stays where it was
+  if (mails.length) { takeMails(mails.map((x) => x.file), mp.name); if (mails.length < came.length) toast('Only the emails were added: drop other files on a note or meeting'); return; }
+  if (mp && !mp.also) { toast('Emails can be dropped here. Drop other files on a note or meeting: they’re kept on its page'); return; }
   if (ok && J.isOutline(cur)) {        // a page or a day: links to the files (in the program), not copies
     const files = [...e.dataTransfer.files], pics = files.filter((f) => /^image\//.test(f.type) || /\.hei[cf]$/i.test(f.name));
     if (pics.length && pics.length === files.length) addLinePhotos(pics, journalUI.lineAt(e.clientX, e.clientY));
     else if (F.IN_PROGRAM) dropLinks(e); else toast('Photos can be dropped here. Other files: in the Notesmith program on your computer, where they’re linked, and open from the page');
     return;
   }
+  if (!ok && F.droppedItems(e.dataTransfer).some((x) => ML.isMail(x.file))) { toast('Drop the email on a project’s name in the list, or on its page'); return; }
   if (!ok) { toast(cur ? 'Drop files on the page' : 'Open a note, then drop files on its page'); return; }
   addFiles(F.droppedItems(e.dataTransfer), t);     // read now: what was dropped is only there during the event
 });
+
+// ---------- emails (js/mail.js): dropped on a project, each becomes a note there ----------
+
+const mailDay = (iso) => fmtCreated(iso), mailFrom = (n) => (n.mail && n.mail.from ? tidy(n.mail.from.name || n.mail.from.email) : '');
+const PICTURE = /\.(jpe?g|png|gif|webp|bmp|heic|heif|tiff?)$/i, LOGO = 150000;          // (px: a picture in an email's words that's smaller is a signature's logo)
+/** What came with an email, one by one: an email inside it is its words, and its own files. */
+function* mailFiles(m) {
+  for (const f of m.files) {
+    if (!f.mail) { yield f; continue; }
+    yield { name: `${ML.bareSubject(f.mail.subject) || f.name || 'Email'}.txt`, type: 'text/plain', data: new TextEncoder().encode(ML.mailAsText(f.mail)) };
+    for (const x of mailFiles(f.mail)) if (!x.inline) yield x;
+  }
+}
+/** An email's note: who sent it, to whom and when over its words; its files and pictures; then the messages it answers. Returns the files left out. */
+async function mailNote(m, project, whole) {
+  const n = newNote('email'), blocks = [], left = [], say = (text, head = '') => { const { text: t, links } = ML.withLinks(text), b = { id: uid('b'), type: 'text', text: t, ...(head ? { head } : {}) }; if (links.length) setFmt(b, links.map(([s, e, u]) => [s, e, { a: u }])); blocks.push(b); };
+  delete n.folder;
+  n.title = ML.bareSubject(m.subject) || (tidy(m.from.name) ? `Email from ${tidy(m.from.name)}` : 'Email');
+  n.project = project ? rememberProject(project) : '';
+  n.mail = ML.keptOf(m);
+  if (m.sent) n.created = m.sent;
+  say(m.text);
+  const keep = async (f) => { const r = await F.recordOf({ file: new File([f.data], f.name, { type: f.type || '', lastModified: Date.parse(m.sent) || Date.now() }) }, ['Emails', n.project]); blocks.push({ id: uid('b'), type: 'file', media: r.id, name: r.name }); };
+  for (const f of mailFiles(m)) {
+    if (!f.data.length) continue;
+    if (ML.unsafe(f.name)) { left.push(f.name); continue; }
+    if (/^image\/(?!svg|vnd)/.test(f.type) || PICTURE.test(f.name)) {
+      try {
+        const r = await photoFromFile(new File([f.data], f.name, { type: f.type || '', lastModified: Date.parse(m.sent) || Date.now() }));
+        if (f.inline && r.w * r.h < LOGO) await media.delete(r.id); else blocks.push({ id: uid('b'), type: 'photo', media: r.id, name: r.name, desc: '', taken: r.taken, added: r.added, w: r.w, h: r.h });
+        continue;
+      } catch { if (f.inline) continue; }
+    }
+    await keep(f);
+  }
+  if (!m.text && !m.before && whole) await keep({ name: whole.name, type: whole.type, data: new Uint8Array(await whole.arrayBuffer()) });          // (nothing to read in it: the email itself)
+  if (m.before) say(m.before, 'Earlier in this thread');
+  n.blocks = normalize(blocks);
+  return { n, left };
+}
+/** Emails dropped on a project, or picked: a note for each. One that's there already isn't added again. */
+async function takeMails(files, project = '', open = false) {
+  const made = [], had = [], left = [], wrong = [];
+  toast(files.length > 1 ? `Reading ${files.length} emails…` : 'Reading the email…');
+  for (const f of files) {
+    try {
+      const m = await ML.readMail(f), twin = all.find((n) => n.mail && rosterKey(n.project) === rosterKey(project) && (m.id ? n.mail.id === m.id : n.mail.sent === m.sent && n.mail.subject === m.subject && !!m.sent));
+      if (twin) { had.push(twin); continue; }
+      const r = await mailNote(m, project, f);
+      all.unshift(r.n); made.push(r.n); left.push(...r.left);
+      putNote(r.n);
+    } catch (e) { wrong.push(`${f.name}: ${(e && e.message) || e}`); }
+  }
+  if (made.length) askPersist();
+  drawProject(); drawPages();
+  const n = made[0] || had[0], where = project ? `in ${project}` : 'in your notes', go = () => { location.hash = '#/n/' + n.id; }, out = left.length ? ` Left out, as Outlook does: ${clip(left.join(', '), 60)}.` : '';
+  if (!n) return void toast(`That couldn’t be read. ${clip(wrong[0] || '', 120)}`, null, null, 9000);
+  if (open && made.length === 1) { go(); if (out) toast(out.trim(), null, null, 9000); else $('#toast').hidden = true; return; }
+  const many = made.length > 1 ? `${made.length} emails are ${where}` : made.length ? `“${clip(noteTitle(n), 48)}” is ${where}` : files.length > 1 ? `Those emails are ${where} already` : `That email is ${where} already`;
+  toast(many + (made.length && had.length ? `. ${had.length === 1 ? 'One was' : `${had.length} were`} there already` : '') + (wrong.length ? `. ${wrong.length} couldn’t be read` : '') + (out && '.' + out), made.length > 1 ? null : 'Open', go, 9000);
+}
+/** From a file: one saved from Outlook or Mail (.msg, .eml). */
+async function pickMails(project) {
+  const files = [];
+  for (const it of await F.pickFiles()) { try { files.push(await F.asFile(it)); } catch (e) { toast((e && e.message) || 'That file can’t be read'); } }
+  const mails = files.filter(ML.isMail);
+  if (mails.length) takeMails(mails, project, true); else if (files.length) toast('Pick an email saved as a file: its name ends in .msg or .eml');
+}
+/** Where an email dropped here goes: { name (the project), on (what lights up) }. A project in the list, a project's page, a day, a page. */
+function mailPlace(e) {
+  const t = e.target && e.target.closest ? e.target : null, row = t && t.closest('[data-open-project]');
+  if (row) return { name: row.dataset.openProject, on: row };
+  if (!t || !t.closest('#note-pane')) return null;
+  if (curProject) return { name: curProject, on: projBox };
+  if (cur && J.isOutline(cur)) return { name: J.isJournal(cur) ? dayProject() : projectOf(cur), on: null, also: true };          // (other files go on its lines)
+  return !cur && (atPages || atMeetings) ? { name: focusProject(), on: null } : null;
+}
+const lightUp = (el) => { for (const x of $$('.mail-here')) if (x !== el) x.classList.remove('mail-here'); if (el) el.classList.add('mail-here'); };
+// an Outlook that only hands over its own list, not the email
+const noFile = (e) => !!e.dataTransfer && !draggingFiles(e) && [...(e.dataTransfer.types || [])].some((t) => /maillist|mailrow|outlook|x-moz-message/i.test(t));
 
 // ---------- installing on a computer (Edge, Chrome) ----------
 
@@ -8158,6 +8258,8 @@ const recordChips = (aid) => all.filter((n) => RL.isRecord(n) && n.rec && n.rec.
 /** On its page, under the title: how it stands. A tap changes it. */
 function renderRecord() {
   const box = $('#note-record');
+  box.classList.toggle('is-mail', !!(cur && cur.mail));
+  if (cur && cur.mail) { box.innerHTML = ML.mailHTML(cur.mail, mailDay); box.hidden = !box.innerHTML; return; }
   if (!cur || !RL.isRecord(cur)) { box.hidden = true; box.innerHTML = ''; return; }
   const r = RL.recOf(cur), row = (k, v) => `<div class="mt-row"><span class="mt-k">${esc(k)}</span><span class="mt-v">${v}</span></div>`, past = RL.history(r, isMe, fmtDue);
   box.innerHTML = RL.facts(cur, recordWords()).map(([k, v]) => row(k, r.from && (r.from.note || r.from.rec) && /^(Raised at|From)$/.test(k) ? `<button type="button" class="mt-all rl-from">${esc(v)} ›</button>` : `<span>${esc(v)}</span>`)).join('') +
@@ -8374,7 +8476,7 @@ function projectData(name) {
   }
   projPhotos = newest(photos); projFiles = newest(files);
   const pics = (n) => n.blocks.filter((b) => b.type === 'photo').length, dated = (l) => newest(l).map((x) => ({ ...x, date: numDate(x.at) }));
-  const notes = [...docs.filter((n) => !isMeeting(n) && !RL.isRecord(n) && !J.isPage(n)).map((n) => ({ note: n.id, title: noteTitle(n), small: [typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: n.created })),
+  const notes = [...docs.filter((n) => !isMeeting(n) && !RL.isRecord(n) && !J.isPage(n) && !n.mail).map((n) => ({ note: n.id, title: noteTitle(n), small: [typeOf(n).label, pics(n) && many(pics(n), 'photo')].filter(Boolean).join(' · '), at: n.created })),
     ...filed.lines.map((l) => ({ note: l.note.id, line: l.item.id, title: lineText(l.text), done: l.done, small: fromWhere(l.note), at: dayIn(l.note) }))];
   const came = (n) => { const p = meetingOf(n).attendees, m = p.filter((a) => a.at); return m.length ? `${m.filter((a) => a.at !== 'absent').length} attended` : p.length ? many(p.length, 'person').replace('persons', 'people') : ''; };
   const held = (n) => { const c = openActions(n); return { note: n.id, title: noteTitle(n), small: [typeOf(n).id === 'agenda' ? 'Agenda' : 'Minutes', came(n), typeOf(n).id === 'agenda' && c && `${c} open`, sentOn(n) && `sent ${fmtDue(sentOn(n))}`].filter(Boolean).join(' · '), at: meetingDate(n), copy: (agendaCopyOf(n) || {}).id || '' }; };
@@ -8396,7 +8498,8 @@ function projectData(name) {
     items: items.map((x) => { const names = partiesOf(noBrackets(x.a.owner)); return { note: x.n.id, ai: x.a.id, num: x.num, text: x.a.text.trim(), owner: tidy(x.a.owner) || 'Nobody yet', you: names.length > 0 && names.every((p) => me.has(nameKey(p))), hold: x.a.status === 'hold',
       where: several ? tidy(meetingOf(x.n).series) || noteTitle(x.n) : '', next: pendingNext(x.n, x.a), due: fmtDue(x.due), late: isLate(x) }; }),
     photoCount: photos.length, photos: projPhotos.slice(0, projAll.has('photos') ? photoMax : 4).map((p, i) => ({ i, media: p.b.media, desc: p.b.desc || (p.line && lineText(wordsFor(((p.n.items || []).find((x) => x.id === p.line) || {}).text || '', name).text)) || '' })),
-    pages: count && dated(docs.filter(J.isPage).map((n) => ({ note: n.id, title: noteTitle(n), small: clip(J.journalLines(n).map((l) => lineText(l.trim().replace(/^- /, ''))).filter(FS.notFact).join(' · ').replace(/\[\[|\]\]/g, ''), 90) || 'Nothing written yet', at: n.updated || n.created }))), notes: dated(notes), recordings: dated(recs), kinds, people, companies: [...new Map(people.filter((p) => !p.you && p.company).sort((a, b) => b.company.length - a.company.length).map((p) => [CO.coKey(p.company), p.company])).values()].sort((a, b) => a.localeCompare(b)),
+    pages: count && dated(docs.filter(J.isPage).map((n) => ({ note: n.id, title: noteTitle(n), small: clip(J.journalLines(n).map((l) => lineText(l.trim().replace(/^- /, ''))).filter(FS.notFact).join(' · ').replace(/\[\[|\]\]/g, ''), 90) || 'Nothing written yet', at: n.updated || n.created }))), notes: dated(notes), canDrop: F.IN_PROGRAM,
+    mails: dated(docs.filter((n) => n.mail).map((n) => { const k = n.blocks.filter((b) => b.type === 'file' || b.type === 'photo').length; return { note: n.id, title: noteTitle(n), small: [mailFrom(n), k && many(k, 'file')].filter(Boolean).join(' · '), at: n.created }; })), recordings: dated(recs), kinds, people, companies: [...new Map(people.filter((p) => !p.you && p.company).sort((a, b) => b.company.length - a.company.length).map((p) => [CO.coKey(p.company), p.company])).values()].sort((a, b) => a.localeCompare(b)),
     files: projFiles.map((x, i) => ({ i, name: x.f.name || 'File', small: x.small, date: numDate(x.at) })),
   };
 }
@@ -8490,6 +8593,7 @@ projBox.addEventListener('click', async (e) => {
   const [what, arg] = b.dataset.do.split(':'), name = curProject, n = b.dataset.note && all.find((x) => x.id === b.dataset.note);
   if (what === 'note') newDocument('note', { project: name });
   else if (what === 'page') newPageIn(name);
+  else if (what === 'mail-in') pickMails(name);
   else if (what === 'photos-add') projectAddPhotos(name);
   else if (what === 'rec') { if (recording()) stopRecording(); else startRec(); }
   else if (what === 'find') quickSearch('', name);
@@ -9253,6 +9357,7 @@ function noteText(n) {
   let actStart = 0, actLines = null;
   const out = [noteTitle(n), [typeOf(n).label, n.project, fmtCreated(n.created)].filter(Boolean).join(' · ')];
   if (RL.isRecord(n)) out.push(...RL.facts(n, recordWords()).map(([k, v]) => `${k}: ${v}`));
+  if (n.mail) out.push(...ML.mailWords(n.mail, mailDay).map(([k, v]) => `${k}: ${v}`));
   if (isMeeting(n)) {
     const m = meetingOf(n), no = meetingNo(n), sl = seriesLabel(n);
     if (sl) out.push('Meeting: ' + sl);
@@ -9625,7 +9730,7 @@ async function copyNote(n) {
   if (J.isOutline(n) || !window.ClipboardItem || !navigator.clipboard.write) return navigator.clipboard.writeText(text);
   const font = clipFont(), p = (h, st = 'margin:0') => `<p style="${st}">${h}</p>`, m = isMeeting(n) ? meetingOf(n) : null, out = [p(`<b>${esc(noteTitle(n))}</b>`)];
   if (m) for (const x of [m.when ? fmtCreated(m.when) : '', m.location, m.purpose, m.attendees.map((a) => a.name + (a.company ? ` (${a.company})` : '')).join(', ')]) if (x) out.push(p(esc(x)));
-  if (RL.isRecord(n)) for (const [k, v] of RL.facts(n, recordWords())) out.push(p(`${esc(k)}: ${esc(v)}`));
+  for (const [k, v] of RL.isRecord(n) ? RL.facts(n, recordWords()) : n.mail ? ML.mailWords(n.mail, mailDay) : []) out.push(p(`${esc(k)}: ${esc(v)}`));
   for (const b of n.blocks) {
     if (b.head) out.push(p(`<b>${esc(b.head)}</b>`, 'margin:10pt 0 2pt'));
     const t = b.type === 'text' ? b.text.replace(/\s+$/, '') : '';
