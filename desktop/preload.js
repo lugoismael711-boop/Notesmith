@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('notesmithDesktop', {
   pick: (multiple) => ipcRenderer.invoke('pick', !!multiple),
   save: (name, data) => ipcRenderer.invoke('save', { name, data }),
   saveRecording: (name, data) => ipcRenderer.invoke('save-recording', { name, data }),
+  keepFile: (name, data, where) => ipcRenderer.invoke('keep-file', { name, data, where }),
   pdf: (html, name, files, print) => ipcRenderer.invoke('pdf', { html, name, files, print }),
   email: (o) => ipcRenderer.invoke('email', o),
   draft: (o) => ipcRenderer.invoke('draft', o),

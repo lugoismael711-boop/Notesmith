@@ -179,6 +179,22 @@ export async function relink(rec, { handle = null, file = null, path = '' }) {
  * What was dropped: [{ file, handle (a promise) }] or { folder: true }. Read during the drop event itself:
  * the handles must be asked for before the event ends.
  */
+// dragged out of Outlook (or a zip): a place in Windows' temporary files, gone before long
+export const fleeting = (p) => /\\AppData\\Local\\(?:Temp|Packages|Microsoft\\(?:Windows\\INetCache|Olk))\\/i.test(p);
+/** A file dropped, picked or from an email, kept: linked where it is, or (in the program) in Documents › Notesmith when it has no place of its own. */
+export async function recordOf(item, where = null) {
+  const h = item.handle ? await item.handle : null;
+  if (item.path) return newRecord({ path: item.path });
+  if (h && h.kind !== 'directory') return newRecord({ handle: h });
+  if (IN_PROGRAM && D.keepFile && (item.keep || where)) { try { const path = await D.keepFile(item.file.name, await item.file.arrayBuffer(), where || ['Attachments']); if (path) return await newRecord({ path }); } catch { /* kept in Notesmith instead */ } }
+  return newRecord({ file: item.file });
+}
+/** What's in a file dropped or picked, to read now. */
+export async function asFile(item) {
+  if (item.file) return item.file;
+  if (item.handle) return (await item.handle).getFile();
+  return new File([await D.read(item.path)], baseName(item.path));
+}
 export function droppedItems(dt) {
   const out = [];
   for (const it of dt && dt.items ? [...dt.items] : []) {
@@ -186,11 +202,11 @@ export function droppedItems(dt) {
     const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
     if (entry && entry.isDirectory) { out.push({ folder: true }); continue; }
     const file = it.getAsFile();
-    if (IN_PROGRAM) { const path = file ? D.pathOf(file) : ''; if (path || file) out.push(path ? { file, path } : { file }); continue; }
+    if (IN_PROGRAM) { const path = file ? D.pathOf(file) : ''; if (path || file) out.push(path && !fleeting(path) ? { file, path } : { file, ...(path ? { keep: true } : {}) }); continue; }
     const handle = CAN_LINK ? it.getAsFileSystemHandle().catch(() => null) : null;
     if (file || handle) out.push({ file, handle });
   }
-  if (!out.length && dt && dt.files) for (const file of dt.files) { const path = IN_PROGRAM ? D.pathOf(file) : ''; out.push(path ? { file, path } : { file, handle: null }); }
+  if (!out.length && dt && dt.files) for (const file of dt.files) { const path = IN_PROGRAM ? D.pathOf(file) : ''; out.push(path && !fleeting(path) ? { file, path } : { file, handle: null, ...(path ? { keep: true } : {}) }); }
   return out;
 }
 

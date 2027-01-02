@@ -185,17 +185,20 @@ ipcMain.handle('save', async (_e, { name, data }) => {
   return r.filePath;
 });
 
-// a recording made in Notesmith: kept in Documents › Notesmith › Recordings (a name already there: “… (2)”)
-ipcMain.handle('save-recording', async (_e, { name, data }) => {
-  const dir = path.join(app.getPath('documents'), 'Notesmith', 'Recordings');
+// kept in Documents › Notesmith: a recording made in Notesmith (Recordings), an email's files (Emails › the project), a file dragged
+// out of another program (Attachments). A name already there: “… (2)”.
+ipcMain.handle('save-recording', (_e, { name, data }) => keepIn(['Recordings'], name || 'Recording.m4a', data));
+ipcMain.handle('keep-file', (_e, { name, data, where }) => keepIn([['Emails', 'Attachments'].includes((where || [])[0]) ? where[0] : 'Attachments', ...(where || []).slice(1, 2).filter(Boolean).map((x) => safeName(x).replace(/^\.+|[. ]+$/g, '') || 'Project')], name, data));
+async function keepIn(folders, name, data) {
+  const dir = path.join(app.getPath('documents'), 'Notesmith', ...folders);
   await fsp.mkdir(dir, { recursive: true });
-  const clean = safeName(path.basename(String(name || 'Recording.m4a'))), ext = path.extname(clean), base = clean.slice(0, clean.length - ext.length);
+  const clean = safeName(String(name || 'File').split(/[\\/]/).pop()).replace(/^\.+/, '') || 'File', ext = path.extname(clean), base = clean.slice(0, clean.length - ext.length);
   for (let i = 1; i < 200; i++) {
     const p = path.join(dir, i === 1 ? clean : `${base} (${i})${ext}`);
     try { await fsp.writeFile(p, Buffer.from(data), { flag: 'wx' }); return p; } catch (e) { if (e.code !== 'EEXIST') throw e; }
   }
-  throw new Error('The recordings folder is full of that name');
-});
+  throw new Error('The folder is full of that name');
+}
 
 // ---------- PDF and email ----------
 
