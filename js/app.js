@@ -2352,12 +2352,15 @@ jnBar.addEventListener('click', (e) => { const b = e.target.closest('[data-jn]')
 function factKinds() {
   const out = new Map(Object.entries(FS.STARTERS).map(([name, facts]) => [FS.factKey(name), { name, facts: [...facts], count: 0 }]));
   for (const [k, x] of Object.entries(readMap('factKinds'))) if (x && x.name) out.set(k, { name: String(x.name), facts: (Array.isArray(x.facts) ? x.facts : []).map(String), count: 0 });
+  const ways = new Map();          // (a kind of your own: called what most of its pages call it)
   for (const n of all) {
     const kind = J.isPage(n) ? FS.factsOf(J.itemsOf(n)).kind : '', k = FS.factKey(kind);
     if (!k) continue;
-    if (!out.has(k)) out.set(k, { name: kind, facts: [], count: 0 });
+    if (!out.has(k)) { out.set(k, { name: kind, facts: [], count: 0 }); ways.set(k, new Map()); }
     out.get(k).count++;
+    if (ways.has(k)) ways.get(k).set(kind, (ways.get(k).get(kind) || 0) + 1);
   }
+  for (const [k, w] of ways) out.get(k).name = [...w].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
   return out;
 }
 /** What a fact says, as it's shown: a page's name in it leads there. */
@@ -2537,7 +2540,10 @@ function mapData() {
   const calls = (n) => [n.id, [n.title, ...J.aliasesOf(n)].map(tidy).filter(Boolean)], by = new Map();
   for (const d of findDocs(its)) { const key = rosterKey(d.project), l = by.get(key) || by.set(key, []).get(key), self = ids.has(d.id) ? d.title + ': ' : ''; for (const p of d.passages) l.push(`${self}${p.ctx || (p.kind === 'text' && p.label) || ''} ${p.text}`); }
   for (const [key, lines] of by) for (const [pair, w] of GR.together(pages.filter((n) => !key || !projectOf(n) || rosterKey(projectOf(n)) === key).map(calls), lines)) { const [a, b] = pair.split(' '); put(a, b, w, true); }
-  const kinds = new Map(), nodes = pages.map((n) => { const kind = FS.factsOf(J.itemsOf(n)).kind, key = FS.factKey(kind); if (key && !kinds.has(key)) kinds.set(key, { name: kind, color: MAP_COLORS[kinds.size % MAP_COLORS.length] }); return { id: n.id, title: noteTitle(n), kind, color: key ? kinds.get(key).color : MAP_PLAIN, star: !!n.star, project: projectOf(n) }; });
+  const kindOf = new Map(pages.map((n) => [n.id, FS.factKey(FS.factsOf(J.itemsOf(n)).kind)])), known = factKinds(), on = new Set(kindOf.values()), first = Object.keys(FS.STARTERS).map(FS.factKey), rank = (k) => (first.indexOf(k) + 1 || 99);
+  // the kinds on it, always in the same order, so each keeps its color
+  const kinds = new Map([...known].filter(([k]) => on.has(k)).sort(([a, x], [b, y]) => rank(a) - rank(b) || x.name.localeCompare(y.name)).map(([k, x], i) => [k, { name: x.name, color: MAP_COLORS[i % MAP_COLORS.length] }]));
+  const nodes = pages.map((n) => { const key = kindOf.get(n.id), kind = key ? kinds.get(key).name : ''; return { id: n.id, title: noteTitle(n), kind, color: key ? kinds.get(key).color : MAP_PLAIN, star: !!n.star, project: projectOf(n) }; });
   return { nodes, edges: [...edges.values()], legend: kinds.size ? [...kinds.values(), ...(nodes.some((x) => !x.kind) ? [{ name: 'No kind yet', color: MAP_PLAIN }] : [])] : [] };
 }
 function drawMap() {
