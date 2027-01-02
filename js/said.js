@@ -1,7 +1,8 @@
 // What was said in a recording, and what was written while it was made: kept with the document (n.said), under the
 // recording's player, by the time. Tap a line and the recording plays from there. The words come from js/hear.js, on a
 // computer with the Windows program; they're there on every device.
-// n.said = { <the recording's id>: { words: [[second, words]], at (when they were typed out), wrote: [[second, where, words]] } }
+// n.said = { <the recording's id>: { words: [[second, words]], at (when they were typed out), wrote: [[second, where, words]],
+//   who: [[second, voice]] (from then on, it's that voice: 0, 1…), names: { voice: name } } }
 import { esc } from './ui.js';
 
 export const clockOf = (sec) => { const s = Math.max(0, Math.floor(sec)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
@@ -12,6 +13,48 @@ export function saidIn(notes, id) {
   return hit;
 }
 export const wordsOf = (s) => (s && Array.isArray(s.words) ? [...s.words].sort((a, b) => a[0] - b[0]) : null);
+
+// ---------- who said it ----------
+
+const turnsOf = (s) => (s && Array.isArray(s.who) ? [...s.who].sort((a, b) => a[0] - b[0]) : []);
+const voiceAt = (turns, sec) => { let v = -1; for (const [t, x] of turns) if (t <= sec + 0.01) v = x; else break; return v < 0 && turns.length ? turns[0][1] : v; };
+const changes = (list) => list.filter(([, v], i) => !i || v !== list[i - 1][1]);
+/** The voices in it, in the order they're first heard: [{ v, name (yours, or ''), label, secs of them (as words: the more, the longer) }]. None, if it isn't known, or there's one and it has no name. */
+export function voicesOf(s) {
+  const turns = turnsOf(s), words = wordsOf(s) || [], out = new Map(), names = (s && s.names) || {};
+  if (turns.length) for (const [sec, text] of words) { const v = voiceAt(turns, sec), x = out.get(v) || { v, name: String(names[v] || ''), label: names[v] ? String(names[v]) : `Voice ${v + 1}`, much: 0, best: [sec, 0] }; x.much += text.length; if (text.length > x.best[1]) x.best = [sec, text.length]; out.set(v, x); }
+  const l = [...out.values()];
+  return l.length > 1 || (l[0] && l[0].name) ? l : [];
+}
+/** Who says what's said at a second: one of voicesOf(), or null. */
+export const whoAt = (s, sec, voices = voicesOf(s)) => { if (!voices.length) return null; const v = voiceAt(turnsOf(s), sec); return voices.find((x) => x.v === v) || null; };
+/** It's someone else who says the line at a second. → the recording's `who` */
+export const nowSaidBy = (s, sec, v) => { const t = turnsOf(s); return changes((wordsOf(s) || []).map(([x]) => [x, Math.abs(x - sec) < 0.01 ? v : voiceAt(t, x)])); };
+/** A number for a voice there isn't yet. */
+export const nextVoice = (s) => Math.max(-1, ...turnsOf(s).map((x) => x[1]), ...Object.keys((s && s.names) || {}).map(Number)) + 1;
+/**
+ * What's kept once the voices are told apart. parts: [[second, words, voice, the second of the line it's of]]. `was`: what's kept now. `keep`: its words
+ * stay (put right by hand, and all), each line cut where the voice changes; or else they're the new ones, and a voice keeps its name.
+ */
+export function withVoices(parts, was, keep) {
+  const lines = new Map(), out = [], had = keep ? wordsOf(was) : null;
+  for (const p of parts) { const l = lines.get(p[3]); if (l) l.push(p); else lines.set(p[3], [p]); }
+  for (const [sec, text] of had || [...lines.keys()].map((x) => [x, ''])) {
+    const l = lines.get(sec);
+    if (l && (!had || l.map((p) => p[1]).join(' ') === text)) { l.forEach((p) => { const b = out[out.length - 1]; out.push([b && p[0] <= b[0] ? Math.round(b[0] * 10 + 1) / 10 : p[0], p[1], p[2]]); }); continue; }
+    const by = new Map();                          // put right since: whose most of it is
+    for (const p of l || []) by.set(p[2], (by.get(p[2]) || 0) + p[1].length);
+    out.push([sec, text, by.size ? [...by].sort((a, b) => b[1] - a[1])[0][0] : (parts.filter((p) => p[0] <= sec + 0.05).pop() || parts[0])[2]]);
+  }
+  const names = {}, old = turnsOf(was), called = (was && was.names) || {};
+  if (old.length) for (const v of new Set(out.map((x) => x[2]))) {
+    const by = new Map();
+    for (const [sec, text, x] of out) if (x === v) { const o = voiceAt(old, sec); by.set(o, (by.get(o) || 0) + text.length); }
+    const [o] = [...by].sort((a, b) => b[1] - a[1])[0];
+    if (called[o]) names[v] = called[o];
+  }
+  return { words: out.map(([a, b]) => [a, b]), who: changes(out.map(([a, , v]) => [a, v])), ...(Object.keys(names).length ? { names } : {}) };
+}
 
 // ---------- what was written, and when ----------
 
@@ -104,7 +147,8 @@ export function wireSaid(c) {
     e.stopPropagation();
     const id = box.dataset.rec, st = stateOf(id);
     if (e.target.closest('.sd-top')) { st.open = !st.open; st.key = ''; draw(box); ctx.resized(box); return; }
-    const b = e.target.closest('[data-do]'), l = e.target.closest('.sd-l'), lines = linesOf(id);
+    const b = e.target.closest('[data-do]'), l = e.target.closest('.sd-l'), lines = linesOf(id), vb = e.target.closest('.sd-v');
+    if (vb) { ctx.act('name', id, +vb.dataset.voice, vb, box); return; }
     if (b) { ctx.act(b.dataset.do, id, lines[st.sel] || null, b, box); return; }
     if (!l) return;
     const k = +l.dataset.k, again = st.sel === k;
@@ -134,16 +178,16 @@ export function wireSaid(c) {
   }, true);
   document.addEventListener('scroll', (e) => { const l = e.target.classList && e.target.classList.contains('sd-list') ? e.target : null; if (l && l.isConnected) stateOf(l.parentElement.dataset.rec).top = l.scrollTop; }, true);
 }
-/** The lines of a recording by the time: what was said, and ✎ what was written. */
+/** The lines of a recording by the time: what was said (`who`: by whom, one of voicesOf()), and ✎ what was written. */
 export function linesOf(id) {
-  const said = wordsOf(ctx.said(id)) || [];
-  return [...said.map(([sec, text], i) => ({ sec, text, i })), ...ctx.wrote(id).map(([sec, where, text]) => ({ sec, text, where, mine: true }))].sort((a, b) => a.sec - b.sec || (a.mine ? 1 : -1));
+  const s = ctx.said(id), said = wordsOf(s) || [], voices = voicesOf(s);
+  return [...said.map(([sec, text], i) => ({ sec, text, i, who: whoAt(s, sec, voices) })), ...ctx.wrote(id).map(([sec, where, text]) => ({ sec, text, where, mine: true }))].sort((a, b) => a.sec - b.sec || (a.mine ? 1 : -1));
 }
 const btns = (l) => l.map(([w, t, title = '']) => `<button type="button" data-do="${w}"${title ? ` aria-label="${esc(title)}" title="${esc(title)}"` : ''}>${esc(t)}</button>`).join('');
 function foot(box, id, lines) {
   const f = box.querySelector('.sd-foot'), st = stateOf(id), l = lines[st.sel];
   if (!f) return;
-  f.innerHTML = l ? `<b class="sd-t">${clockOf(l.sec)}</b>${btns(ctx.acts(id, box, l))}` : `<span class="sd-tip">Tap a line to hear it</span>${btns([['copyall', 'Copy it all']])}`;
+  f.innerHTML = l ? `<b class="sd-t">${clockOf(l.sec)}</b>${btns(ctx.acts(id, box, l))}` : `<span class="sd-tip">Tap a line to hear it${lines.some((x) => x.who && !x.who.name) ? ', or a voice to name it' : ''}</span>${btns([['copyall', 'Copy it all']])}`;
 }
 function draw(box) {
   const id = box.dataset.rec, st = stateOf(id), s = ctx.said(id), lines = linesOf(id), words = wordsOf(s), info = ctx.status(id, !!words) || {};
@@ -151,11 +195,21 @@ function draw(box) {
   if (key === st.key && box.childElementCount) return false;
   st.key = key;
   const had = box.childElementCount, mine = lines.filter((l) => l.mine).length, first = words && words[0];
-  const name = words ? 'What was said' : 'What you wrote';
+  const name = words ? 'What was said' : 'What you wrote', voices = [...new Set(lines.filter((l) => l.who).map((l) => l.who.label))];
+  const asked = new Set();
+  let by = '';
+  /** Who's talking, over what they say: where it changes. */
+  const whoHTML = (l) => {
+    if (!l.who || l.who.label === by) return '';
+    by = l.who.label;
+    const ask = !l.who.name && !asked.has(by);
+    asked.add(by);
+    return `<div role="listitem" class="sd-vr"><button type="button" class="sd-v" data-voice="${l.who.v}" data-c="${voices.indexOf(by) % 6}"${l.who.name ? '' : ' data-new'}><b>${esc(by)}</b>${ask ? '<span>Who’s this?</span>' : ''}</button></div>`;
+  };
   if (st.sel >= lines.length) st.sel = -1;
   box.hidden = !lines.length && !info.say && !(info.btn || []).length && !words;
-  box.innerHTML = (lines.length ? `<button type="button" class="sd-top" aria-expanded="${st.open}"><b>${name}</b><span class="sd-peek">${st.open || !first ? `${lines.length - mine ? `${lines.length - mine} line${lines.length - mine === 1 ? '' : 's'}` : ''}${mine ? `${lines.length - mine ? ', ' : ''}${mine} you wrote` : ''}` : `“${esc(first[1].slice(0, 120))}”`}</span></button>` : words ? '<p class="sd-say">No words were heard in it.</p>' : '') +
-    (st.open && lines.length ? `<div class="sd-list" role="list" tabindex="-1">${lines.map((l, k) => `<button type="button" role="listitem" class="sd-l${l.mine ? ' sd-mine' : ''}${k === st.sel ? ' on' : ''}" data-k="${k}"><span class="sd-t">${clockOf(l.sec)}</span><span class="sd-w">${l.mine ? '<i aria-label="You wrote">✎</i> ' : ''}${esc(l.text)}</span></button>`).join('')}</div><div class="sd-foot"></div>` : '') +
+  box.innerHTML = (lines.length ? `<button type="button" class="sd-top" aria-expanded="${st.open}"><b>${name}</b><span class="sd-peek">${st.open || !first ? `${lines.length - mine ? `${lines.length - mine} line${lines.length - mine === 1 ? '' : 's'}${voices.length > 1 ? `, ${voices.length} voices` : ''}` : ''}${mine ? `${lines.length - mine ? ', ' : ''}${mine} you wrote` : ''}` : `“${esc(first[1].slice(0, 120))}”`}</span></button>` : words ? '<p class="sd-say">No words were heard in it.</p>' : '') +
+    (st.open && lines.length ? `<div class="sd-list" role="list" tabindex="-1">${lines.map((l, k) => `${whoHTML(l)}<button type="button" role="listitem" class="sd-l${l.mine ? ' sd-mine' : ''}${k === st.sel ? ' on' : ''}" data-k="${k}"><span class="sd-t">${clockOf(l.sec)}</span><span class="sd-w">${l.mine ? '<i aria-label="You wrote">✎</i> ' : ''}${esc(l.text)}</span></button>`).join('')}</div><div class="sd-foot"></div>` : '') +
     (info.say || (info.btn || []).length ? `<p class="sd-say" role="status"><span>${esc(info.say || '')}</span>${btns(info.btn || [])}</p>` : '');
   foot(box, id, lines);
   const list = box.querySelector('.sd-list');
@@ -193,5 +247,9 @@ export function changedWords(a, b) {
   const cut = (l) => l.slice(s, l.length - e).join(' ').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
   return [cut(A), cut(B)];
 }
-/** All of it, to paste somewhere: a line each, with its time. */
-export const asText = (id) => (wordsOf(ctx.said(id)) || linesOf(id).map((l) => [l.sec, l.text])).map(([s, t]) => `${clockOf(s)}  ${t}`).join('\n');
+/** All of it, to paste somewhere: a line each, with its time, and who's talking where it changes. */
+export function asText(id) {
+  const all = linesOf(id), said = all.filter((l) => !l.mine);
+  let by = '';
+  return (said.length ? said : all).map((l) => { const w = l.who && l.who.label !== by ? `${l.who.label}: ` : ''; if (l.who) by = l.who.label; return `${clockOf(l.sec)}  ${w}${l.text}`; }).join('\n');
+}

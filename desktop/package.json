@@ -1,7 +1,7 @@
 {
   "name": "notesmith-desktop",
   "productName": "Notesmith",
-  "version": "1.74.0",
+  "version": "1.75.0",
   "description": "Notesmith for Windows: meeting agendas and minutes with linked files, and one-click email",
   "author": "Notesmith",
   "private": true,
@@ -29,7 +29,9 @@
       "main.js",
       "preload.js",
       "speech.js",
+      "speech-files.js",
       "typist.js",
+      "voices.js",
       "quick.js",
       "quick-preload.js",
       "quick-box.js",

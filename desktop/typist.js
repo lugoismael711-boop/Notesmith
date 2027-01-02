@@ -1,11 +1,12 @@
 // What was said in a recording, typed out on this computer (sherpa-onnx, with NVIDIA's Parakeet model): nothing is sent anywhere.
 // It runs apart from the rest of the program (a utility process), so nothing waits for it, and it's let go when there's no more to do.
-// In: { do: 'unpack', file, dir, sum } · { do: 'open', dir } · { do: 'start', id, rate } · { do: 'chunk', id, n, samples } · { do: 'end', id } · { do: 'drop', id }.
-// Out: { is: 'unpacking', done, total } · { is: 'unpacked', why } · { is: 'open' } · { is: 'took', id, n } · { is: 'lines', id, lines: [[second, words]], upTo } · { is: 'done', id } · { is: 'bad', id, why }.
+// In: { do: 'unpack', file, dir, sum } · { do: 'open', dir } · { do: 'start', id, rate, voices (their folder, to say who's talking too) } · { do: 'chunk', id, n, samples } · { do: 'end', id } · { do: 'drop', id }.
+// Out: { is: 'unpacking', done, total } · { is: 'unpacked', why } · { is: 'open' } · { is: 'took', id, n } · { is: 'lines', id, lines: [[second, words]], upTo } · { is: 'step', id, step: 'voices' } · { is: 'who', id, parts: [[second, words, voice, the second of its line]] or null, why } · { is: 'done', id } · { is: 'bad', id, why }.
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { openVoices, listener, whose } = require('./voices.js');
 
 const MIN = 18, MAX = 28;          // seconds typed out at a time: cut where it's quietest
 
@@ -21,19 +22,49 @@ function quietest(a, rate) {
   return best;
 }
 
-/** The words with their times, as lines: a sentence or two each, and a new one after a silence. → [[second, words]] */
-function linesOf(r, from) {
-  const out = [], T = r.timestamps || [], D = r.durations || [], k = (r.tokens || []).length;
-  let text = '', at = 0;
-  const put = () => { const t = text.replace(/\s+/g, ' ').trim(); if (/[\p{L}\p{N}]/u.test(t)) out.push([Math.round((from + at) * 10) / 10, t]); text = ''; };
-  for (let i = 0; i < k; i++) {
-    const t = r.tokens[i], word = /^[\s▁]/.test(t), gap = i ? T[i] - (T[i - 1] + (D[i - 1] || 0.1)) : 0;
-    if (word && text && ((/[.?!…]["”']?$/.test(text) && (text.length >= 45 || gap > 0.5)) || gap > 2 || (text.length > 240 && /[,;:]$/.test(text)))) put();
-    if (!text) at = T[i] || 0;
-    text += t.replace(/▁/g, ' ');
+const ends = (t) => /[.?!…]["”']?$/.test(t);
+/** The words heard, and when: [{ t, s, e }] (from and to, in seconds of the recording). */
+function wordsIn(r, from) {
+  const out = [], T = r.timestamps || [], D = r.durations || [];
+  (r.tokens || []).forEach((x, i) => {
+    const t = x.replace(/▁/g, ' '), s = from + (T[i] || 0), e = s + (D[i] || 0.1), w = out[out.length - 1];
+    if (!w || /^\s/.test(t)) out.push({ t, s, e }); else { w.t += t; w.e = e; }
+  });
+  if (!out.length && r.text) out.push({ t: r.text, s: from, e: from });
+  return out;
+}
+/** Words as lines: a sentence or two each, and a new one after a silence. → [[its first word, the one after its last]] */
+function linesIn(words) {
+  const out = [];
+  let from = 0, text = '';
+  words.forEach((w, i) => {
+    const gap = i ? w.s - words[i - 1].e : 0;
+    if (i && text && ((ends(text) && (text.length >= 45 || gap > 0.5)) || gap > 2 || (text.length > 240 && /[,;:]$/.test(text)))) { out.push([from, i]); from = i; text = ''; }
+    text += w.t;
+  });
+  if (words.length) out.push([from, words.length]);
+  return out;
+}
+const words1 = (words, a, b) => words.slice(a, b).map((w) => w.t).join('').replace(/\s+/g, ' ').trim();
+const second = (s) => Math.round(s * 10) / 10;
+/** → [[second, words]] */
+const linesOf = (r, from) => { const w = wordsIn(r, from); return linesIn(w).map(([a, b]) => [second(w[a].s), words1(w, a, b)]).filter((l) => /[\p{L}\p{N}]/u.test(l[1])); };
+/** The lines again, each only what one voice says. `turns`: who talked when (voices.js). → [[second, words, voice, the second of the line it's of]] */
+function byVoice(pieces, turns) {
+  const all = pieces.flat(), v = whose(all.map((w) => ({ s: w.s, e: w.e, end: ends(w.t) })), turns), out = [];
+  let k = 0;
+  for (const words of pieces) {
+    for (const [a, b] of linesIn(words)) {
+      if (!/[\p{L}\p{N}]/u.test(words1(words, a, b))) continue;
+      for (let i = a; i < b;) {
+        let j = i + 1;
+        while (j < b && v[k + j] === v[k + i]) j++;
+        out.push([second(words[i].s), words1(words, i, j), v[k + i], second(words[a].s)]);
+        i = j;
+      }
+    }
+    k += words.length;
   }
-  put();
-  if (!k && r.text) { text = r.text; put(); }
   return out;
 }
 
@@ -50,13 +81,15 @@ function open(dir) {
   return (samples, rate) => { const st = rec.createStream(); st.acceptWaveform({ samples, sampleRate: rate }); rec.decode(st); return rec.getResult(st); };
 }
 
-/** Takes a recording a chunk at a time, and says its lines as they're typed out. */
-function typist(hear, rate, say) {
-  let buf = new Float32Array(0), done = 0;          // what's waiting, and how many samples are typed out
-  const run = (n) => { const a = buf.slice(0, n), from = done / rate; buf = buf.slice(n); done += n; say(linesOf(hear(a, rate), from), done / rate); };
+/** Takes a recording a chunk at a time, and says its lines as they're typed out. `voices` (voices.js's listener): and then who said them. */
+function typist(hear, rate, say, voices = null) {
+  let buf = new Float32Array(0), done = 0, bad = '';          // what's waiting, and how many samples are typed out
+  const pieces = [], run = (n) => { const a = buf.slice(0, n), from = done / rate, r = hear(a, rate); buf = buf.slice(n); done += n; if (voices) pieces.push(wordsIn(r, from)); say(linesOf(r, from), done / rate); };
+  const listen = (f) => { if (voices && !bad) try { return f(); } catch (e) { bad = String((e && e.message) || e); } return null; };      // (what's said is there without it)
   return {
-    take(a) { const b = new Float32Array(buf.length + a.length); b.set(buf); b.set(a, buf.length); buf = b; while (buf.length >= MAX * rate) run(quietest(buf, rate)); },
+    take(a) { listen(() => voices.take(a)); const b = new Float32Array(buf.length + a.length); b.set(buf); b.set(a, buf.length); buf = b; while (buf.length >= MAX * rate) run(quietest(buf, rate)); },
     end() { if (buf.length > rate * 0.2) run(buf.length); },
+    who() { const turns = listen(() => voices.end()) || [], parts = turns.length && listen(() => byVoice(pieces, turns)); return { parts: parts || null, why: bad || (voices && !turns.length ? 'no voices were heard' : '') }; },
   };
 }
 
@@ -108,19 +141,20 @@ async function* readable(s) {
   }
 }
 
-module.exports = { linesOf, quietest, typist, open, unpack };
+module.exports = { linesOf, wordsIn, byVoice, quietest, typist, open, unpack };
 
 if (process.parentPort) {
   const out = (m) => process.parentPort.postMessage(m), jobs = new Map();
-  let hear = null;
+  let hear = null, voices = null;
+  const ears = (dir) => { if (dir && !voices) try { voices = openVoices(dir); } catch (e) { console.warn('voices', e); } return dir ? voices : null; };
   try { os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* as it is, then */ }
   process.parentPort.on('message', ({ data: m }) => {
     if (m.do === 'unpack') return unpack(m.file, m.dir, m.sum, (done, total) => out({ is: 'unpacking', done, total })).then(() => out({ is: 'unpacked', why: '' }), (e) => out({ is: 'unpacked', why: String((e && e.message) || e) }));
     try {
       if (m.do === 'open') { hear = hear || open(m.dir); out({ is: 'open' }); }
-      else if (m.do === 'start') jobs.set(m.id, typist(hear, m.rate, (lines, upTo) => out({ is: 'lines', id: m.id, lines, upTo })));
+      else if (m.do === 'start') { const v = ears(m.voices); jobs.set(m.id, Object.assign(typist(hear, m.rate, (lines, upTo) => out({ is: 'lines', id: m.id, lines, upTo }), v && listener(v, m.rate)), { v: !!m.voices })); }
       else if (m.do === 'chunk') { const j = jobs.get(m.id); if (j) j.take(Float32Array.from(m.samples, (v) => v / 32768)); out({ is: 'took', id: m.id, n: m.n }); }
-      else if (m.do === 'end') { const j = jobs.get(m.id); if (j) { j.end(); jobs.delete(m.id); out({ is: 'done', id: m.id }); } }
+      else if (m.do === 'end') { const j = jobs.get(m.id); if (j) { j.end(); if (j.v) { out({ is: 'step', id: m.id, step: 'voices' }); out({ is: 'who', id: m.id, ...j.who() }); } jobs.delete(m.id); out({ is: 'done', id: m.id }); } }
       else if (m.do === 'drop') jobs.delete(m.id);
     } catch (e) { if (m.id) jobs.delete(m.id); out({ is: 'bad', id: m.id || '', why: String((e && e.message) || e) }); }
   });

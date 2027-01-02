@@ -162,15 +162,15 @@ export async function* sound(blob) {
 
 // ---------- one after another ----------
 
-/** What the program says of it: can (it does this), ready (the speech files are here), size, getting: { done, total, step }. */
-export const engine = { can: false, ready: false, size: 0, getting: null };
-/** The one being typed out: { id, lines, upTo, long }, or null. */
+/** What the program says of it: can (it does this), ready (the speech files are here), size (what's left to download), getting: { done, total, step }; voices (the files that tell who's talking are here), tells (it can). */
+export const engine = { can: false, ready: false, size: 0, getting: null, voices: false, tells: false };
+/** The one being typed out: { id, lines, upTo, long, step ('voices': who said it), parts (each what one voice says: desktop/typist.js) }, or null. */
 export let now = null;
 const bad = new Map(), away = new Set();
 let hooks = null, working = false, told = new Map(), waiting = null, took = 0, gone = '';
 /**
  * hooks: on() (this computer does it); next(skip) → { id, blob() } or null: a recording to type out; hold() (not now: one is being made);
- * words(id, lines): it's done; say(id): something about it changed (''…: about them all).
+ * words(id, lines, parts): it's done; say(id): something about it changed (''…: about them all).
  */
 export async function wireHear(h) {
   hooks = h;
@@ -186,6 +186,8 @@ function heard(m) {
   if (!now || (m.id && m.id !== now.id)) return;
   if (m.is === 'took') took = m.n + 1;
   if (m.is === 'lines') { now.lines.push(...m.lines); now.upTo = m.upTo; hooks.say(now.id); }
+  if (m.is === 'step') { now.step = m.step; hooks.say(now.id); }
+  if (m.is === 'who') { now.parts = m.parts; if (m.why) console.warn('who’s talking', m.why); }
   if (m.is === 'done') told.set(m.id, '');
   if (m.is === 'bad' && m.id) gone = m.why || 'it stopped';
   if (waiting) waiting();
@@ -197,7 +199,7 @@ export async function getFiles() {
   const why = await D.get();
   Object.assign(engine, await D.info());
   hooks.say('');
-  if (!why) typeSoon();
+  if (engine.ready) typeSoon();
   return why;
 }
 export const stopGetting = () => D.stop();
@@ -227,7 +229,7 @@ async function work() {
 /** Until `ok`, or the part that types is gone. */
 async function until(ok) { while (!ok()) { if (gone) throw new Error(gone); await new Promise((r) => { waiting = r; }); waiting = null; } }
 async function one(x) {
-  const me = now = { id: x.id, lines: [], upTo: 0, long: 0 };
+  const me = now = { id: x.id, lines: [], upTo: 0, long: 0, step: '', parts: null };
   let n = 0;
   gone = ''; took = 0; told.delete(x.id);
   hooks.say(x.id);
@@ -242,7 +244,7 @@ async function one(x) {
     }
     if (n) { D.send({ do: 'end', id: x.id }); await until(() => told.has(x.id)); }
     now = null;
-    await hooks.words(x.id, me.lines);
+    await hooks.words(x.id, me.lines, me.parts);
   } catch (e) {
     console.warn('typing out', e);
     if (n) D.send({ do: 'drop', id: x.id });

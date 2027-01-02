@@ -72,7 +72,7 @@ app.on('browser-window-created', (_e, w) => w.once('closed', () => { if (w === w
 
 const CHECK = process.argv.indexOf('--check-speech');
 app.whenReady().then(() => {
-  if (CHECK > 0) { const [dir, wav, out] = process.argv.slice(CHECK + 1), say = (t, code) => { fs.writeFileSync(out, t); app.exit(code); }; speech.check(dir, wav).then((t) => say(t, 0), (e) => say('It failed: ' + ((e && e.stack) || e), 1)); return; }
+  if (CHECK > 0) { const [dir, wav, out, voices] = process.argv.slice(CHECK + 1), say = (t, code) => { fs.writeFileSync(out, t); app.exit(code); }; speech.check(dir, wav, voices).then((t) => say(t, 0), (e) => say('It failed: ' + ((e && e.stack) || e), 1)); return; }
   protocol.handle('app', (req) => {
     const u = new URL(req.url);
     const rel = decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname);
